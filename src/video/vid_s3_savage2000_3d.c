@@ -60,6 +60,28 @@ savage2000_texel_off(const savage2000_tile_t *t, int wlog, int hlog, uint32_t u,
     return off;
 }
 
+/* The same looked up: u and v each have their own bits of the offset, so it is a value for u with one
+   for v. A table for each kind of tile and size, made when a texture of that size is first used. */
+#define S2K_TAB_LOG 11
+
+static uint32_t *savage2000_tabs[5][S2K_TAB_LOG + 1][S2K_TAB_LOG + 1];
+
+static void
+savage2000_tab_make(int kind, int wlog, int hlog)
+{
+    const savage2000_tile_t *t = &savage2000_tiles[kind];
+    uint32_t                *p;
+
+    if ((wlog > S2K_TAB_LOG) || (hlog > S2K_TAB_LOG) || savage2000_tabs[kind][wlog][hlog])
+        return;
+    p = (uint32_t *) malloc(((1 << wlog) + (1 << hlog)) * sizeof(uint32_t));
+    for (int u = 0; u < (1 << wlog); u++)
+        p[u] = savage2000_texel_off(t, wlog, hlog, u, 0);
+    for (int v = 0; v < (1 << hlog); v++)
+        p[(1 << wlog) + v] = savage2000_texel_off(t, wlog, hlog, 0, v) ^ p[0];
+    savage2000_tabs[kind][wlog][hlog] = p;
+}
+
 /* Texture unit n's registers. */
 static void
 savage2000_tex_setup(savage_t *dev, int n, savage2000_tex_t *t)
@@ -84,6 +106,10 @@ savage2000_tex_setup(savage_t *dev, int n, savage2000_tex_t *t)
     for (int i = 0; i < 10; i++)
         t->addr[i] = r[2 + i];
     t->pal = S2K3D(0x4182);
+    if (t->on) {
+        for (int i = 0; i < (t->mip ? t->levels : 1); i++)
+            savage2000_tab_make(savage2000_fmt_tile[t->fmt], MAX(t->wlog - i, 0), MAX(t->hlog - i, 0));
+    }
 }
 
 /* A texel of a level as ARGB8888; *raw gets what the colour key looks at. */
@@ -94,9 +120,17 @@ savage2000_texel(savage_t *dev, const savage2000_tex_t *t, int level, int u, int
        Direct3D drivers leave them 0, its OpenGL driver points them at the next texture). */
     int      lv   = MIN(level, MAX(MAX(t->wlog, t->hlog) - 2, 0));
     int      sys  = t->addr[lv] & 1;
-    uint32_t off  = savage2000_texel_off(t->tile, MAX(t->wlog - level, 0), MAX(t->hlog - level, 0), u, v);
-    uint32_t addr = (t->addr[lv] & ~0xf) + off;
+    int      wlog = MAX(t->wlog - level, 0);
+    int      hlog = MAX(t->hlog - level, 0);
+    uint32_t addr = t->addr[lv] & ~0xf;
     uint32_t c;
+
+    if ((wlog <= S2K_TAB_LOG) && (hlog <= S2K_TAB_LOG)) {
+        const uint32_t *tab = savage2000_tabs[t->tile - savage2000_tiles][wlog][hlog];
+
+        addr += tab[u] ^ tab[(1 << wlog) + v];
+    } else
+        addr += savage2000_texel_off(t->tile, wlog, hlog, u, v);
 
     switch (t->fmt) {
         case 1: /* palette, 565 entries */
@@ -149,8 +183,86 @@ savage2000_texel(savage_t *dev, const savage2000_tex_t *t, int level, int u, int
     return c;
 }
 
+/* An S3TC block's four colours, kept while a triangle is drawn. */
+typedef struct {
+    uint32_t addr, idx;
+    uint32_t c[4];
+} savage2000_block_t;
+
+#define S2K_BLOCKS 4 /* a texture unit, a power of two */
+
+/* The four texels at (u[0] or u[1], v[0] or v[1]), for smoothing. */
+static inline void
+savage2000_texels(savage_t *dev, const savage2000_tex_t *t, int level, const int *u, const int *v, uint32_t *c, savage2000_block_t *blk)
+{
+    int             lv   = MIN(level, MAX(MAX(t->wlog, t->hlog) - 2, 0));
+    int             wlog = MAX(t->wlog - level, 0);
+    int             hlog = MAX(t->hlog - level, 0);
+    uint32_t        base = t->addr[lv] & ~0xf;
+    uint32_t        mask = dev->svga.vram_mask;
+    const uint8_t  *vram = dev->svga.vram;
+    const uint32_t *tab;
+    uint32_t        raw, a[4];
+
+    if ((t->addr[lv] & 1) || (wlog > S2K_TAB_LOG) || (hlog > S2K_TAB_LOG) || !((1 << t->fmt) & 0x0779)) {
+        for (int i = 0; i < 4; i++)
+            c[i] = savage2000_texel(dev, t, level, u[i & 1], v[i >> 1], &raw);
+        return;
+    }
+
+    tab = savage2000_tabs[t->tile - savage2000_tiles][wlog][hlog];
+    for (int i = 0; i < 4; i++)
+        a[i] = (base + (tab[u[i & 1]] ^ tab[(1 << wlog) + v[i >> 1]])) & mask;
+
+    switch (t->fmt) {
+        case 3:
+            for (int i = 0; i < 4; i++)
+                c[i] = *(const uint32_t *) &vram[a[i] & ~3];
+            break;
+        case 4:
+            for (int i = 0; i < 4; i++)
+                c[i] = savage_1555_to_argb(*(const uint16_t *) &vram[a[i] & ~1]);
+            break;
+        case 5:
+            for (int i = 0; i < 4; i++)
+                c[i] = savage_4444_to_argb(*(const uint16_t *) &vram[a[i] & ~1]);
+            break;
+        case 6:
+            for (int i = 0; i < 4; i++)
+                c[i] = savage_565_to_argb(*(const uint16_t *) &vram[a[i] & ~1]);
+            break;
+        default: { /* 0 and 10 DXT1; 8 and 9 with alpha in the block's first half */
+            int alpha = (t->fmt == 8) || (t->fmt == 9);
+
+            for (int i = 0; i < 4; i++) {
+                savage2000_block_t *b = &blk[(a[i] >> (alpha ? 4 : 3)) & (S2K_BLOCKS - 1)];
+
+                if (b->addr != a[i]) {
+                    uint32_t col = savage_3d_read(dev, 0, a[i] + (alpha ? 8 : 0), 4);
+
+                    b->addr = a[i];
+                    b->idx  = savage_3d_read(dev, 0, a[i] + (alpha ? 12 : 4), 4);
+                    for (int k = 0; k < 4; k++)
+                        b->c[k] = savage_dxt1_texel(col, 0xe4, k, 0, alpha);
+                }
+                c[i] = b->c[(b->idx >> ((((v[i >> 1] & 3) << 2) + (u[i & 1] & 3)) << 1)) & 3];
+                if (alpha)
+                    c[i] = (c[i] & 0xffffff) | (savage_s3tc_alpha(dev, 0, a[i], t->fmt, u[i & 1], v[i >> 1]) << 24);
+            }
+            break;
+        }
+    }
+}
+
+/* Two of a colour's channels in the halves of 64 bits: blue and red, or green and alpha. */
+static inline uint64_t
+savage2000_two(uint32_t c)
+{
+    return (c & 0xff) | ((uint64_t) (c & 0xff0000) << 16);
+}
+
 static uint32_t
-savage2000_sample(savage_t *dev, const savage2000_tex_t *t, int level, float u, float v, int linear)
+savage2000_sample(savage_t *dev, const savage2000_tex_t *t, int level, float u, float v, int linear, savage2000_block_t *blk)
 {
     int      wlog = MAX(t->wlog - level, 0);
     int      hlog = MAX(t->hlog - level, 0);
@@ -159,7 +271,7 @@ savage2000_sample(savage_t *dev, const savage2000_tex_t *t, int level, float u, 
     float    fu   = u * (float) tw;
     float    fv   = v * (float) th;
     uint32_t c[4], raw, a, b, out = 0;
-    int      u0, u1, v0, v1;
+    int      u0, v0, ui[2], vi[2];
     int      keyed = 0;
 
     if (!(fabsf(fu) < 1.0e8f) || !(fabsf(fv) < 1.0e8f)) /* also not a number */
@@ -180,124 +292,187 @@ savage2000_sample(savage_t *dev, const savage2000_tex_t *t, int level, float u, 
     v0 = (int) floorf(fv);
     a  = (uint32_t) ((fu - (float) u0) * 256.0f);
     b  = (uint32_t) ((fv - (float) v0) * 256.0f);
-    u1 = savage_3d_wrap(u0 + 1, tw, t->umode);
-    v1 = savage_3d_wrap(v0 + 1, th, t->vmode);
-    u0 = savage_3d_wrap(u0, tw, t->umode);
-    v0 = savage_3d_wrap(v0, th, t->vmode);
+    ui[0] = savage_3d_wrap(u0, tw, t->umode);
+    ui[1] = savage_3d_wrap(u0 + 1, tw, t->umode);
+    vi[0] = savage_3d_wrap(v0, th, t->vmode);
+    vi[1] = savage_3d_wrap(v0 + 1, th, t->vmode);
 
-    c[0] = savage2000_texel(dev, t, level, u0, v0, &raw);
-    c[1] = savage2000_texel(dev, t, level, u1, v0, &raw);
-    c[2] = savage2000_texel(dev, t, level, u0, v1, &raw);
-    c[3] = savage2000_texel(dev, t, level, u1, v1, &raw);
-    for (int sh = 0; sh < 32; sh += 8) {
-        uint32_t top = ((c[0] >> sh) & 0xff) * (256 - a) + ((c[1] >> sh) & 0xff) * a;
-        uint32_t bot = ((c[2] >> sh) & 0xff) * (256 - a) + ((c[3] >> sh) & 0xff) * a;
+    savage2000_texels(dev, t, level, ui, vi, c, blk);
+    for (int sh = 0; sh < 16; sh += 8) {
+        uint64_t top = savage2000_two(c[0] >> sh) * (256 - a) + savage2000_two(c[1] >> sh) * a;
+        uint64_t bot = savage2000_two(c[2] >> sh) * (256 - a) + savage2000_two(c[3] >> sh) * a;
 
-        out |= ((top * (256 - b) + bot * b + 0x8000) >> 16) << sh;
+        top = top * (256 - b) + bot * b + 0x0000800000008000ull;
+        out |= (uint32_t) (((top >> 16) & 0xff) | ((top >> 32) & 0xff0000)) << sh;
     }
     return keyed ? (out & 0xffffff) : out;
+}
+
+/* Colours in four 16-bit lanes: blue, green, red, alpha. */
+static inline simde__m128i
+savage2000_lanes(uint32_t c)
+{
+    return simde_mm_unpacklo_epi8(simde_mm_cvtsi32_si128((int) c), simde_mm_setzero_si128());
+}
+
+static inline simde__m128i
+savage2000_l64(const uint64_t *v)
+{
+    return simde_mm_loadl_epi64((const simde__m128i *) v);
+}
+
+static inline uint32_t
+savage2000_pack(simde__m128i v)
+{
+    return (uint32_t) simde_mm_cvtsi128_si32(simde_mm_packus_epi16(v, v));
+}
+
+/* (t + 127) / 255, for t up to 255 x 255 */
+static inline simde__m128i
+savage2000_div255(simde__m128i t)
+{
+    t = simde_mm_add_epi16(t, simde_mm_set1_epi16(127));
+    return simde_mm_srli_epi16(simde_mm_add_epi16(simde_mm_add_epi16(t, simde_mm_set1_epi16(1)), simde_mm_srli_epi16(t, 8)), 8);
+}
+
+static inline simde__m128i
+savage2000_mul(simde__m128i a, simde__m128i b)
+{
+    return savage2000_div255(simde_mm_mullo_epi16(a, b));
+}
+
+static inline simde__m128i
+savage2000_alpha(simde__m128i v)
+{
+    return simde_mm_shufflelo_epi16(v, 0xff);
 }
 
 /* One combiner: colour = X x Y + C x D and the same for alpha, every input 0-255.
    Sources: 0 and 1 the two textures, 2 diffuse, 3 the texture factor, 4 specular, 5 the combiner
    before, 6 how far the level of detail is between two mipmaps. */
-static inline int
-savage2000_arg(uint32_t v, int on, int compl)
+static inline simde__m128i
+savage2000_arg(const savage2000_arg_t *a, const simde__m128i *src)
 {
-    if (!on)
-        return compl ? 255 : 0;
-    return compl ? (int) (255 - v) : (int) v;
+    simde__m128i c = src[a->csrc];
+
+    if (a->crep)
+        c = savage2000_alpha(c);
+    return simde_mm_xor_si128(simde_mm_or_si128(simde_mm_and_si128(c, savage2000_l64(&a->con)),
+                                                simde_mm_and_si128(src[a->asrc], savage2000_l64(&a->aon))), savage2000_l64(&a->inv));
 }
 
-static inline int
-savage2000_mul(int a, int b)
+static void
+savage2000_arg_set(savage2000_arg_t *a, int csrc, int crep, int con, int cinv, int asrc, int aon, int ainv)
 {
-    return (a * b + 127) / 255;
+    a->csrc = csrc & 7;
+    a->crep = !!crep;
+    a->asrc = asrc & 7;
+    a->con  = con ? 0x000000ff00ff00ffull : 0;
+    a->aon  = aon ? 0x00ff000000000000ull : 0;
+    a->inv  = (cinv ? 0x000000ff00ff00ffull : 0) | (ainv ? 0x00ff000000000000ull : 0);
 }
 
-static uint32_t
-savage2000_combine(uint32_t cw, uint32_t aw, const uint32_t *src, int dot)
+/* A combiner's colour and alpha words. */
+static void
+savage2000_combine_setup(savage2000_tri_t *t, int c)
 {
-    uint32_t sa  = src[cw & 7], sb = src[(cw >> 4) & 7], sc = src[(cw >> 8) & 7], sd = src[(cw >> 12) & 7];
-    int      sub = (cw & 0x03f00000) == 0x02d00000; /* 1 x (1 - B) + C: taken to be C - B, a subtraction (the
-                                                       drivers write the same for adding a complemented B) */
-    uint32_t out = 0;
-    int      x, y, c, d;
+    uint32_t          cw = t->comb[c * 2], aw = t->comb[c * 2 + 1];
+    savage2000_arg_t *a  = t->arg[c];
+    int               cd = !!((cw >> 28) & 3);
+    int               ad = !!(aw & 0x100000); /* D is used; bit 21 is only always set, as bit 30 of the colour word */
+    uint64_t          cl = 0, al = 0;
+
+    for (int i = 0; i < 3; i++)
+        savage2000_arg_set(&a[i], cw >> (i * 4), cw & (0x10000 << i), cw & (0x200000 << (i * 2)), cw & (0x100000 << (i * 2)),
+                           aw >> (i * 3), aw & (0x2000 << (i * 2)), aw & (0x1000 << (i * 2)));
+    savage2000_arg_set(&a[3], cw >> 12, cw & 0x80000, cd && (cw & 0x8000000), !cd || (cw & 0x4000000), aw >> 9, ad && (aw & 0x80000),
+                       !ad || (aw & 0x40000));
+
+    if ((cw & 0x03f00000) == 0x02d00000) /* 1 x (1 - B) + C: taken to be C - B, a subtraction (the drivers
+                                            write the same for adding a complemented B) */
+        cl = 255;
+    else if (!cd && ((cw & 0x0c000000) == 0x0c000000))
+        cl = 128; /* add signed */
+    if ((aw & 0x3f000) == 0x2d000)
+        al = 255;
+    else if (!ad && ((aw & 0xc0000) == 0xc0000))
+        al = 128;
+    t->less[c] = cl * 0x0000000100010001ull | (al << 48);
+}
+
+static inline simde__m128i
+savage2000_combine(const savage2000_tri_t *t, int c, const simde__m128i *src, int dot)
+{
+    const savage2000_arg_t *a = t->arg[c];
+    simde__m128i            v;
 
     if (dot) {
         /* The dot product of C and B, each -1 to 1. */
-        int v = 0;
+        uint32_t sb = savage2000_pack(src[a[1].csrc]);
+        uint32_t sc = savage2000_pack(src[a[2].csrc]);
+        int      n  = 0;
 
         for (int sh = 0; sh < 24; sh += 8)
-            v += ((int) ((sc >> sh) & 0xff) * 2 - 255) * ((int) ((sb >> sh) & 0xff) * 2 - 255);
-        v = savage_clamp255(v / 255);
-        return v * 0x01010101u;
+            n += ((int) ((sc >> sh) & 0xff) * 2 - 255) * ((int) ((sb >> sh) & 0xff) * 2 - 255);
+        return simde_mm_set1_epi16((int16_t) savage_clamp255(n / 255));
     }
 
-    for (int sh = 0; sh < 24; sh += 8) {
-        x = savage2000_arg((sa >> ((cw & 0x10000) ? 24 : sh)) & 0xff, cw & 0x200000, cw & 0x100000);
-        y = savage2000_arg((sb >> ((cw & 0x20000) ? 24 : sh)) & 0xff, cw & 0x800000, cw & 0x400000);
-        c = savage2000_arg((sc >> ((cw & 0x40000) ? 24 : sh)) & 0xff, cw & 0x2000000, cw & 0x1000000);
-        if ((cw >> 28) & 3)
-            d = savage2000_arg((sd >> ((cw & 0x80000) ? 24 : sh)) & 0xff, cw & 0x8000000, cw & 0x4000000);
-        else
-            d = 255;
-        x = savage2000_mul(x, y) + savage2000_mul(c, d);
-        if (sub)
-            x -= 255;
-        else if (!((cw >> 28) & 3) && ((cw & 0x0c000000) == 0x0c000000))
-            x -= 128; /* add signed */
-        out |= (uint32_t) savage_clamp255(x) << sh;
-    }
-
-    sa = src[aw & 7] >> 24;
-    sb = src[(aw >> 3) & 7] >> 24;
-    sc = src[(aw >> 6) & 7] >> 24;
-    sd = src[(aw >> 9) & 7] >> 24;
-    x  = savage2000_arg(sa, aw & 0x2000, aw & 0x1000);
-    y  = savage2000_arg(sb, aw & 0x8000, aw & 0x4000);
-    c  = savage2000_arg(sc, aw & 0x20000, aw & 0x10000);
-    /* Bit 20 says D is used; 21 is only always set, as bit 30 of the colour word. */
-    if (aw & 0x100000)
-        d = savage2000_arg(sd, aw & 0x80000, aw & 0x40000);
-    else
-        d = 255;
-    x = savage2000_mul(x, y) + savage2000_mul(c, d);
-    if ((aw & 0x3f000) == 0x2d000)
-        x -= 255;
-    else if (!(aw & 0x100000) && ((aw & 0xc0000) == 0xc0000))
-        x -= 128;
-    return out | ((uint32_t) savage_clamp255(x) << 24);
+    v = simde_mm_add_epi16(savage2000_mul(savage2000_arg(&a[0], src), savage2000_arg(&a[1], src)),
+                           savage2000_mul(savage2000_arg(&a[2], src), savage2000_arg(&a[3], src)));
+    v = simde_mm_sub_epi16(v, savage2000_l64(&t->less[c]));
+    return simde_mm_min_epi16(simde_mm_max_epi16(v, simde_mm_setzero_si128()), simde_mm_set1_epi16(255));
 }
 
 /* Blend factors: D3DBLEND less one. */
-static inline uint32_t
-savage2000_blend_factor(int mode, uint32_t sc, uint32_t dc, uint32_t sa, uint32_t da, int alpha)
+static inline simde__m128i
+savage2000_blend_factor(int mode, simde__m128i s, simde__m128i d)
 {
+    const simde__m128i one = simde_mm_set1_epi16(255);
+
     switch (mode) {
         case 0:
-            return 0;
+            return simde_mm_setzero_si128();
         case 1:
-            return 255;
+            return one;
         case 2:
-            return sc;
+            return s;
         case 3:
-            return 255 - sc;
+            return simde_mm_xor_si128(s, one);
         case 4:
-            return sa;
+            return savage2000_alpha(s);
         case 5:
-            return 255 - sa;
+            return simde_mm_xor_si128(savage2000_alpha(s), one);
         case 6:
-            return da;
+            return savage2000_alpha(d);
         case 7:
-            return 255 - da;
+            return simde_mm_xor_si128(savage2000_alpha(d), one);
         case 8:
-            return dc;
+            return d;
         case 9:
-            return 255 - dc;
-        default: /* 10: source alpha saturated */
-            return alpha ? 255 : MIN(sa, 255 - da);
+            return simde_mm_xor_si128(d, one);
+        default: /* 10: source alpha saturated, 1 for the alpha */
+            return simde_mm_or_si128(simde_mm_min_epi16(savage2000_alpha(s), simde_mm_xor_si128(savage2000_alpha(d), one)),
+                                     simde_mm_set_epi16(0, 0, 0, 0, 255, 0, 0, 0));
     }
+}
+
+/* The interpolated colours, alpha first, rounded and held to 0-255. */
+static inline simde__m128i
+savage2000_colour(const double c[3][4], const double *ew, double q)
+{
+    simde__m128  f[2];
+    simde__m128i i;
+
+    for (int k = 0; k < 2; k++) {
+        simde__m128d v = simde_mm_add_pd(simde_mm_mul_pd(simde_mm_set1_pd(ew[0]), simde_mm_loadu_pd(&c[0][k * 2])),
+                                         simde_mm_mul_pd(simde_mm_set1_pd(ew[1]), simde_mm_loadu_pd(&c[1][k * 2])));
+
+        v    = simde_mm_add_pd(v, simde_mm_mul_pd(simde_mm_set1_pd(ew[2]), simde_mm_loadu_pd(&c[2][k * 2])));
+        f[k] = simde_mm_cvtpd_ps(simde_mm_div_pd(v, simde_mm_set1_pd(q)));
+    }
+    i = simde_mm_cvttps_epi32(simde_mm_add_ps(simde_mm_movelh_ps(f[0], f[1]), simde_mm_set1_ps(0.5f)));
+    i = simde_mm_shufflelo_epi16(simde_mm_packs_epi32(i, i), 0x1b);
+    return simde_mm_min_epi16(simde_mm_max_epi16(i, simde_mm_setzero_si128()), simde_mm_set1_epi16(255));
 }
 
 /* The depth of a pixel as the buffer has it, 0 to 1. 4164h 6:5: 2 takes Z; 0 takes W, scaled so that
@@ -315,13 +490,13 @@ savage2000_depth(const savage2000_tri_t *t, float z, float rhw)
 /* 8 bits to 5 or 6 with the ordered dither the drivers load at 413Ch-413Fh: 3-bit steps for red and
    blue, 2-bit ones for green, 4 x 4. */
 static inline uint32_t
-savage2000_dither(savage_t *dev, uint32_t r, uint32_t g, uint32_t b, int x, int y)
+savage2000_dither(const savage2000_tri_t *t, uint32_t r, uint32_t g, uint32_t b, int x, int y)
 {
     int      i   = ((y & 3) << 2) | (x & 3);
     int      bit = i * 3;
-    uint64_t w   = (uint64_t) S2K3D(0x413c) | ((uint64_t) S2K3D(0x413d) << 32);
+    uint64_t w   = (uint64_t) t->dith[0] | ((uint64_t) t->dith[1] << 32);
     uint32_t d3  = (w >> bit) & 7;
-    uint32_t d2  = (S2K3D(0x413f) >> (i * 2)) & 3;
+    uint32_t d2  = (t->dith[3] >> (i * 2)) & 3;
 
     r = (r - (r >> 5) + d3) >> 3;
     g = (g - (g >> 6) + d2) >> 2;
@@ -329,26 +504,44 @@ savage2000_dither(savage_t *dev, uint32_t r, uint32_t g, uint32_t b, int x, int 
     return (r << 11) | (g << 5) | b;
 }
 
-static void
-savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float z, float rhw, const float *uv, const float *lod,
-                 const float *cd, const float *spc)
+/* A pixel's depth against the buffer's: *zval its own, *zaddr and *zcur (with the stencil in 31:24) what
+   is there. Without stencil a pixel that fails changes nothing, so it need not be coloured. */
+static inline int
+savage2000_ztest(savage_t *dev, const savage2000_tri_t *t, int x, int y, float depth, uint32_t *zaddr, uint32_t *zval, uint32_t *zcur)
 {
-    uint32_t dtest = S2K3D(0x416d);
-    uint32_t sten  = S2K3D(0x4174);
-    uint32_t blend = S2K3D(0x4180);
-    uint32_t last  = S2K3D(0x4181);
-    uint32_t src[8] = { 0 };
-    uint32_t cur, sr, sg, sb, sa;
-    uint32_t zaddr = 0, zval = 0, zcur = 0, scur = 0;
-    float    depth = savage2000_depth(t, z, rhw);
-    int      zpass = 1;
+    float   dmax = t->z32 ? 16777215.0f : 65535.0f;
+    double  d    = (depth > 0.0f) ? ((depth < 1.0f) ? depth : 1.0f) : 0.0f;
+    int64_t zi   = (int64_t) (d * dmax) - t->zbias;
+
+    *zval  = (uint32_t) ((zi < 0) ? 0 : ((zi > (int64_t) dmax) ? (int64_t) dmax : zi));
+    *zaddr = savage2000_tiled_addr(t->zbase, t->ztiles, x << (t->z32 ? 2 : 1), y, t->z32 ? 4 : 2) & dev->svga.vram_mask;
+    *zcur  = t->z32 ? *(uint32_t *) &dev->svga.vram[*zaddr] : *(uint16_t *) &dev->svga.vram[*zaddr];
+    return savage_3d_compare(t->dtest & 7, *zval, *zcur & 0xffffff);
+}
+
+static inline void
+savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float depth, int zpass, uint32_t zaddr, uint32_t zval,
+                 uint32_t zcur, const float *uv, const float *lod, simde__m128i diff, simde__m128i spec,
+                 savage2000_block_t (*blk)[S2K_BLOCKS])
+{
+    const simde__m128i rgb   = simde_mm_set_epi16(0, 0, 0, 0, 0, 255, 255, 255);
+    const simde__m128i one   = simde_mm_set1_epi16(255);
+    uint32_t           dtest = t->dtest;
+    uint32_t           sten  = t->stencil;
+    uint32_t           blend = t->blend;
+    uint32_t           last  = t->last;
+    simde__m128i       src[8];
+    simde__m128i       cur;
+    uint32_t           scur = zcur >> 24;
+
+    zcur &= 0xffffff;
 
     /* The combiners. Units 0 and 1 go to the first, 2 and 3 to the second. */
-    src[2] = savage4_pack(cd);
-    src[3] = S2K3D(0x417a);
-    src[4] = savage4_pack(spc);
-    src[7] = 0xffffffff;
-    cur    = src[2];
+    src[0] = src[1] = src[7] = one;
+    src[2] = cur = diff;
+    src[3] = savage2000_lanes(t->factor);
+    src[4] = spec;
+    src[5] = simde_mm_setzero_si128();
     for (int c = 0; c < (t->second ? 2 : 1); c++) {
         float frac = 0.0f;
 
@@ -359,7 +552,7 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float z
             int                     level = 0;
             int                     linear = tx->minl;
 
-            src[n] = 0xffffffff;
+            src[n] = one;
             if (!tx->on)
                 continue;
             if (l <= 0.0f)
@@ -374,92 +567,53 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float z
                 } else
                     level = MIN((int) (l + 0.5f), tx->levels - 1);
             }
-            src[n] = savage2000_sample(dev, tx, level, tc[0], tc[1], linear);
+            if (n && t->twin[c] && ((l <= 0.0f) || !tx->mip || !t->pair[c])) {
+                src[1] = src[0]; /* the same again */
+                continue;
+            }
+            src[n] = savage2000_lanes(savage2000_sample(dev, tx, level, tc[0], tc[1], linear, blk[c * 2 + n]));
         }
-        src[6] = (uint32_t) (frac * 255.0f + 0.5f) * 0x01010101u;
+        src[6] = simde_mm_set1_epi16((int16_t) (uint8_t) (uint32_t) (frac * 255.0f + 0.5f));
         if (c)
             src[5] = cur;
-        cur = savage2000_combine(S2K3D(0x41b3 + c * 2), S2K3D(0x41b4 + c * 2), src, !(c && t->second) && t->dot);
+        cur = savage2000_combine(t, c, src, !(c && t->second) && t->dot);
         if (!t->second)
             src[5] = cur;
     }
 
     /* The last step: times one more source, scaled, and specular added. */
-    {
-        uint32_t f = src[(last >> 2) & 7];
-        int      v[4];
-
-        for (int k = 0; k < 3; k++) {
-            int sh = k << 3;
-
-            v[k] = (cur >> sh) & 0xff;
-            if (!(last & 1)) {
-                int m = (f >> ((last & 0x20) ? 24 : sh)) & 0xff;
-
-                v[k] = savage2000_mul(v[k], (last & 0x40) ? (255 - m) : m);
-            }
-            if (!t->dot)
-                v[k] <<= (last >> 10) & 3;
-            if (last & 0x80)
-                v[k] = MIN(v[k], 255) + (int) ((src[4] >> sh) & 0xff);
-            v[k] = MIN(v[k], 255);
-        }
-        v[3] = cur >> 24;
-        if (!(last & 0x1000)) {
-            int m = src[(last >> 14) & 7] >> 24;
-
-            v[3] = savage2000_mul(v[3], (last & 0x20000) ? (255 - m) : m);
-        }
-        v[3] <<= (last >> 20) & 3;
-        sr = v[2];
-        sg = v[1];
-        sb = v[0];
-        sa = MIN(v[3], 255);
-    }
+    cur = savage2000_mul(cur, savage2000_arg(&t->scale, src));
+    cur = simde_mm_min_epi16(simde_mm_mullo_epi16(cur, savage2000_l64(&t->shift)), one);
+    if (last & 0x80)
+        cur = simde_mm_min_epi16(simde_mm_add_epi16(cur, simde_mm_and_si128(src[4], rgb)), one);
 
     /* Alpha test. */
-    if ((blend & 0x400000) && !savage_3d_compare((blend >> 23) & 7, sa, (blend >> 8) & 0xff))
+    if ((blend & 0x400000) && !savage_3d_compare((blend >> 23) & 7, simde_mm_extract_epi16(cur, 3), (blend >> 8) & 0xff))
         return;
 
     /* Fog: 255 is none. The factor is the specular alpha, or the 64-entry table over the depths
        from 1 - 2^-shift to 1. */
-    {
-        uint32_t fog = S2K3D(0x4172);
+    if (t->fog & 0x08000000) {
+        uint32_t     fog = t->fog;
+        uint32_t     f;
+        simde__m128i v;
 
-        if (fog & 0x08000000) {
-            uint32_t f;
+        if (((fog >> 28) & 3) == 2)
+            f = simde_mm_extract_epi16(src[4], 3);
+        else {
+            float range = 1.0f / (float) (1 << ((fog >> 24) & 7));
+            float pos   = (depth - (1.0f - range)) / range * 64.0f;
+            int   idx   = (pos > 0.0f) ? ((pos < 63.0f) ? (int) pos : 63) : 0;
 
-            if (((fog >> 28) & 3) == 2)
-                f = src[4] >> 24;
-            else {
-                float range = 1.0f / (float) (1 << ((fog >> 24) & 7));
-                float pos   = (depth - (1.0f - range)) / range * 64.0f;
-                int   idx   = (pos > 0.0f) ? ((pos < 63.0f) ? (int) pos : 63) : 0;
-
-                f = (S2K3D(0x4140 + (idx >> 2)) >> ((idx & 3) << 3)) & 0xff;
-            }
-            sr = (sr * f + ((fog >> 16) & 0xff) * (255 - f) + 127) / 255;
-            sg = (sg * f + ((fog >> 8) & 0xff) * (255 - f) + 127) / 255;
-            sb = (sb * f + (fog & 0xff) * (255 - f) + 127) / 255;
+            f = (t->fogtab[idx >> 2] >> ((idx & 3) << 3)) & 0xff;
         }
+        v   = savage2000_div255(simde_mm_add_epi16(simde_mm_mullo_epi16(cur, simde_mm_set1_epi16((int16_t) f)),
+                                                   simde_mm_mullo_epi16(savage2000_lanes(fog), simde_mm_set1_epi16((int16_t) (255 - f)))));
+        cur = simde_mm_or_si128(simde_mm_and_si128(v, rgb), simde_mm_andnot_si128(rgb, cur));
     }
 
     /* Depth and stencil. */
     if (t->zuse) {
-        float  dmax = t->z32 ? 16777215.0f : 65535.0f;
-        double d    = (depth > 0.0f) ? ((depth < 1.0f) ? depth : 1.0f) : 0.0f;
-        int64_t zi  = (int64_t) (d * dmax) - t->zbias;
-
-        zval  = (uint32_t) ((zi < 0) ? 0 : ((zi > (int64_t) dmax) ? (int64_t) dmax : zi));
-        zaddr = savage2000_tiled_addr(t->zbase, t->ztiles, x << (t->z32 ? 2 : 1), y, t->z32 ? 4 : 2) & dev->svga.vram_mask;
-        if (t->z32) {
-            zcur  = *(uint32_t *) &dev->svga.vram[zaddr];
-            scur  = zcur >> 24;
-            zcur &= 0xffffff;
-        } else
-            zcur = *(uint16_t *) &dev->svga.vram[zaddr];
-
-        zpass = savage_3d_compare(dtest & 7, zval, zcur);
         if (t->sten) {
             uint32_t ref  = (dtest >> 16) & 0xff;
             uint32_t rmsk = (sten >> 4) & 0xff;
@@ -494,40 +648,23 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float z
         int      dm    = blend & 0xf;
         int      sm    = (blend >> 4) & 0xf;
 
+        uint32_t out;
+
         if (dm || (sm != 1)) {
-            uint32_t d  = t->d32 ? *(uint32_t *) &dev->svga.vram[daddr] : savage_565_to_argb(*(uint16_t *) &dev->svga.vram[daddr]);
-            uint32_t s4[4] = { sr, sg, sb, sa };
-            uint32_t d4[4] = { (d >> 16) & 0xff, (d >> 8) & 0xff, d & 0xff, d >> 24 };
+            simde__m128i d = savage2000_lanes(t->d32 ? *(uint32_t *) &dev->svga.vram[daddr]
+                                                     : savage_565_to_argb(*(uint16_t *) &dev->svga.vram[daddr]));
 
-            for (int k = 0; k < 4; k++) {
-                uint32_t v = savage_mul8(s4[k], savage2000_blend_factor(sm, s4[k], d4[k], sa, d4[3], k == 3)) +
-                             savage_mul8(d4[k], savage2000_blend_factor(dm, s4[k], d4[k], sa, d4[3], k == 3));
-
-                v = MIN(v, 255);
-                switch (k) {
-                    case 0:
-                        sr = v;
-                        break;
-                    case 1:
-                        sg = v;
-                        break;
-                    case 2:
-                        sb = v;
-                        break;
-                    default:
-                        d = v;
-                        break;
-                }
-            }
-            sa = d;
+            cur = simde_mm_add_epi16(savage2000_mul(cur, savage2000_blend_factor(sm, cur, d)),
+                                     savage2000_mul(d, savage2000_blend_factor(dm, cur, d))); /* held to 255 below */
         }
+        out = savage2000_pack(cur);
 
         if (t->d32)
-            *(uint32_t *) &dev->svga.vram[daddr] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
+            *(uint32_t *) &dev->svga.vram[daddr] = out;
         else if (t->dither)
-            *(uint16_t *) &dev->svga.vram[daddr] = savage2000_dither(dev, sr, sg, sb, x, y);
+            *(uint16_t *) &dev->svga.vram[daddr] = savage2000_dither(t, (out >> 16) & 0xff, (out >> 8) & 0xff, out & 0xff, x, y);
         else
-            *(uint16_t *) &dev->svga.vram[daddr] = ((sr >> 3) << 11) | ((sg >> 2) << 5) | (sb >> 3);
+            *(uint16_t *) &dev->svga.vram[daddr] = ((out >> 8) & 0xf800) | ((out >> 5) & 0x07e0) | ((out >> 3) & 0x001f);
         dev->svga.changedvram[daddr >> 12] = dev->svga.monitor->mon_changeframecount;
     }
 }
@@ -590,6 +727,333 @@ savage2000_state(savage_t *dev, savage2000_tri_t *t)
        a guess, no real card has been looked at. */
     if (S2K3D(0x4167) && t->cb)
         t->cb--;
+
+    /* What the pixels need, so that they never look at the registers. */
+    t->dtest   = dtest;
+    t->stencil = S2K3D(0x4174);
+    t->blend   = S2K3D(0x4180);
+    t->last    = S2K3D(0x4181);
+    t->factor  = S2K3D(0x417a);
+    t->fog     = S2K3D(0x4172);
+    for (int i = 0; i < 4; i++) {
+        t->comb[i] = S2K3D(0x41b3 + i);
+        t->dith[i] = S2K3D(0x413c + i);
+    }
+    for (int i = 0; i < 16; i++)
+        t->fogtab[i] = S2K3D(0x4140 + i);
+    for (int c = 0; c < 2; c++) {
+        const savage2000_tex_t *a = &t->tex[c * 2];
+        const savage2000_tex_t *b = a + 1;
+
+        savage2000_combine_setup(t, c);
+        t->twin[c] = a->on && b->on && (a->set == b->set) && !((S2K3D(0x4183 + c * 24) ^ S2K3D(0x418f + c * 24)) & ~0x01800000);
+        for (int i = 1; i < 12; i++)
+            t->twin[c] &= S2K3D(0x4183 + c * 24 + i) == S2K3D(0x418f + c * 24 + i);
+    }
+    savage2000_arg_set(&t->scale, t->last >> 2, t->last & 0x20, !(t->last & 1), (t->last & 1) || (t->last & 0x40), t->last >> 14,
+                       !(t->last & 0x1000), (t->last & 0x1000) || (t->last & 0x20000));
+    t->shift = (t->dot ? 1ull : (1ull << ((t->last >> 10) & 3))) * 0x0000000100010001ull | (1ull << (48 + ((t->last >> 20) & 3)));
+
+    memset(t->need, 0, sizeof(t->need));
+    memset(t->lod_set, 0, sizeof(t->lod_set));
+    for (int n = 0; n < 4; n++) {
+        savage2000_tex_t *tx  = &t->tex[n];
+        int               big = MAX(tx->wlog, tx->hlog);
+
+        tx->lod_used = 0;
+
+        /* The size against the larger side's, and the coordinates in use. */
+        t->su[n] = ldexpf(1.0f, tx->wlog - big);
+        t->sv[n] = ldexpf(1.0f, tx->hlog - big);
+        if (!tx->on || ((n >= 2) && !t->second))
+            continue;
+        t->need[tx->set & 3] = 1;
+        tx->lod_used         = tx->mip || (!!tx->minl != tx->magl);
+        t->lod_set[tx->set & 3] |= tx->lod_used;
+    }
+
+    /* Whether anything takes the specular colour or its alpha, which may be the fog. */
+    t->spec_used = (t->last & 0x80) || (((t->last >> 2) & 7) == 4) || (((t->last >> 14) & 7) == 4)
+        || ((t->fog & 0x08000000) && (((t->fog >> 28) & 3) == 2));
+    for (int c = 0; c < (t->second ? 2 : 1); c++) {
+        for (int i = 0; i < 4; i++)
+            t->spec_used |= (((t->comb[c * 2] >> (i * 4)) & 7) == 4) || (((t->comb[c * 2 + 1] >> (i * 3)) & 7) == 4);
+    }
+}
+
+/* A coordinate pair at the weights ew, whose sum is q. */
+static inline void
+savage2000_coords(const double tc[3][2], const double *ew, double q, float *out)
+{
+    simde__m128d v = simde_mm_add_pd(simde_mm_mul_pd(simde_mm_set1_pd(ew[0]), simde_mm_loadu_pd(tc[0])),
+                                     simde_mm_mul_pd(simde_mm_set1_pd(ew[1]), simde_mm_loadu_pd(tc[1])));
+
+    v = simde_mm_add_pd(v, simde_mm_mul_pd(simde_mm_set1_pd(ew[2]), simde_mm_loadu_pd(tc[2])));
+    simde_mm_storel_pi((simde__m64 *) out, simde_mm_cvtpd_ps(simde_mm_div_pd(v, simde_mm_set1_pd(q))));
+}
+
+/* Draw a triangle. Of nthreads render threads, tid draws its own bands of rows only, as on the
+   Savage4 (savage4_raster()). */
+static void
+savage2000_raster(savage_t *dev, const savage2000_tri_t *t, const savage2000_prim_t *p, int tid, int nthreads)
+{
+    const savage2000_vtx_t *v     = p->v;
+    const float            *w     = p->w;
+    int                     minx  = p->minx;
+    int                     maxx  = p->maxx;
+    int                     alone = t->nocolour && !(t->blend & 0x400000); /* depth and stencil only, whatever the colour */
+    savage2000_block_t      blk[4][S2K_BLOCKS];
+
+    for (int n = 0; n < 4; n++) {
+        for (int i = 0; i < S2K_BLOCKS; i++)
+            blk[n][i].addr = 0xffffffff;
+    }
+
+    for (int y = p->miny; y <= p->maxy; y++) {
+        int    x0 = minx, x1 = maxx;
+        double er[3];
+
+        if ((nthreads > 1) && (((y >> savage4_rt_band) % nthreads) != tid)) {
+            y |= (1 << savage4_rt_band) - 1; /* the rest of this band is another thread's */
+            continue;
+        }
+
+        /* Where the edges leave this line, a pixel wider than it can be. */
+        for (int i = 0; i < 3; i++) {
+            const savage2000_vtx_t *a = &v[(i + 1) % 3], *b = &v[(i + 2) % 3];
+
+            er[i] = savage_edge(a->x, a->y, b->x, b->y, minx, y);
+            if (p->ex[i] > 0.0) {
+                double n = -er[i] / p->ex[i] - 1.0;
+
+                if (n > (double) (x0 - minx))
+                    x0 = (n > (double) (maxx - minx)) ? (maxx + 1) : (minx + (int) n);
+            } else if (p->ex[i] < 0.0) {
+                double n = er[i] / -p->ex[i] + 1.0;
+
+                if (n < (double) (x1 - minx))
+                    x1 = (n < 0.0) ? (minx - 1) : (minx + (int) n);
+            } else if (er[i] < 0.0)
+                x1 = minx - 1;
+        }
+
+        for (int x = x0; x <= x1; x++) {
+            double   e[3], ew[3];
+            float    uv[8] = { 0.0f }, lod[4] = { 0.0f };
+            double   q;
+            float    depth;
+            uint32_t zaddr = 0, zval = 0, zcur = 0;
+            int      zpass = 1;
+            int      out   = 0;
+            simde__m128i diff = simde_mm_setzero_si128(), spec = diff;
+
+            for (int i = 0; i < 3; i++) {
+                e[i] = er[i] + p->ex[i] * (x - minx);
+                if ((e[i] < 0.0) || ((e[i] == 0.0) && !p->tl[i]))
+                    out = 1;
+            }
+            if (out)
+                continue;
+            for (int i = 0; i < 3; i++) {
+                e[i] /= p->area;
+                ew[i] = e[i] * w[i];
+            }
+
+            q     = ew[0] + ew[1] + ew[2];
+            depth = savage2000_depth(t, (float) (e[0] * v[0].z + e[1] * v[1].z + e[2] * v[2].z), (float) q);
+            if (t->zuse) {
+                zpass = savage2000_ztest(dev, t, x, y, depth, &zaddr, &zval, &zcur);
+                if (!zpass && !t->sten)
+                    continue;
+            }
+
+            if (!alone) {
+                diff = savage2000_colour(p->cd, ew, q);
+                if (t->spec_used)
+                    spec = savage2000_colour(p->spc, ew, q);
+            }
+
+            for (int k = 0; !alone && (k < 4); k++) {
+                float du[2][2];
+
+                if (!t->need[k])
+                    continue;
+                savage2000_coords(p->tc[k], ew, q, &uv[k * 2]);
+                if (!t->lod_set[k])
+                    continue;
+                /* How far the coordinates move to the next pixel right and down. */
+                for (int m = 0; m < 2; m++) {
+                    double b[3];
+
+                    for (int i = 0; i < 3; i++)
+                        b[i] = (e[i] + p->step[m][i]) * w[i];
+                    savage2000_coords(p->tc[k], b, b[0] + b[1] + b[2], du[m]);
+                    du[m][0] -= uv[k * 2];
+                    du[m][1] -= uv[k * 2 + 1];
+                }
+                for (int n = 0; n < 4; n++) {
+                    const savage2000_tex_t *tx = &t->tex[n];
+                    float                   su = t->su[n], sv = t->sv[n], rho;
+
+                    if (!tx->on || (tx->set != k) || !tx->lod_used)
+                        continue;
+                    /* In parts of the larger side; the control register's field makes texels of it. */
+                    rho = MAX(du[0][0] * du[0][0] * su * su + du[0][1] * du[0][1] * sv * sv,
+                              du[1][0] * du[1][0] * su * su + du[1][1] * du[1][1] * sv * sv);
+                    lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho) + (tx->mip ? tx->lod : (float) MAX(tx->wlog, tx->hlog))) : -32.0f;
+                }
+            }
+
+            savage2000_pixel(dev, t, x, y, depth, zpass, zaddr, zval, zcur, uv, lod, diff, spec, blk);
+        }
+    }
+}
+
+/* The bytes that rows miny to maxy of a surface take; 0 if the triangle is wider than the surface, whose
+   rows of tiles then run into each other. */
+static int
+savage2000_rt_surface(savage_t *dev, uint32_t base, int tiles, int bpp, const savage2000_prim_t *p, uint32_t *lo, uint32_t *hi)
+{
+    uint32_t row = (uint32_t) tiles << 12;
+
+    if (((p->maxx * bpp) >> 7) >= tiles)
+        return 0;
+    *lo = (base & dev->svga.vram_mask) + (uint32_t) (p->miny >> 5) * row;
+    *hi = *lo + (uint32_t) ((p->maxy >> 5) - (p->miny >> 5) + 1) * row;
+    return *hi <= dev->svga.vram_max;
+}
+
+/* Queue a triangle for the render threads, or draw it here after what is queued if they cannot. */
+static void
+savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_prim_t *p)
+{
+    savage4_rt_t     *rt = dev->rt;
+    struct {
+        uint32_t base, lo, hi;
+        int      tiles, bpp;
+    }                 wr[2];
+    int               nw = 0, why = -1, sync = 0;
+    savage2000_job_t *job;
+
+    if ((p->minx > p->maxx) || (p->miny > p->maxy))
+        return;
+
+    /* What it writes, or reads there: the target and the depth buffer. */
+    if (!t->nocolour) {
+        wr[nw].base  = t->dbase;
+        wr[nw].tiles = t->dtiles;
+        wr[nw++].bpp = t->d32 ? 4 : 2;
+    }
+    if (t->zuse) {
+        wr[nw].base  = t->zbase;
+        wr[nw].tiles = t->ztiles;
+        wr[nw++].bpp = t->z32 ? 4 : 2;
+    }
+    if (!nw)
+        return;
+    for (int k = 0; k < nw; k++) {
+        if (!savage2000_rt_surface(dev, wr[k].base, wr[k].tiles, wr[k].bpp, p, &wr[k].lo, &wr[k].hi))
+            why = 1;
+    }
+    if ((why < 0) && (nw == 2) && (wr[0].lo < wr[1].hi) && (wr[0].hi > wr[1].lo))
+        why = 3;
+
+    /* Memory that queued triangles write as another surface has its rows in other threads' bands. */
+    for (int k = 0; (why < 0) && (k < nw); k++) {
+        for (int i = 0; i < rt->nsurf; i++) {
+            if ((rt->surf[i].lo < wr[k].hi) && (rt->surf[i].hi > wr[k].lo)
+                && ((rt->surf[i].base != wr[k].base) || (rt->surf[i].tiles != wr[k].tiles) || (rt->surf[i].bpp != wr[k].bpp)))
+                sync = 1;
+        }
+    }
+
+    /* What it reads: textures and palettes, in video memory. */
+    for (int n = 0; (why < 0) && (n < (t->second ? 4 : 2)); n++) {
+        const savage2000_tex_t *tx  = &t->tex[n];
+        int                     big = MAX(tx->wlog, tx->hlog);
+        int                     pal = (tx->fmt == 1) || (tx->fmt == 2) || (tx->fmt == 7);
+
+        if (!tx->on)
+            continue;
+        for (int l = pal ? -1 : 0; (why < 0) && (l < (tx->mip ? MIN(tx->levels, MAX(big - 2, 0) + 1) : 1)); l++) {
+            uint32_t lo, hi;
+
+            if (l < 0) {
+                lo = tx->pal & ~0xf & dev->svga.vram_mask;
+                hi = lo + 512;
+            } else {
+                int      wl   = MAX(MAX(tx->wlog - l, 0), tx->tile->wmin);
+                int      hl   = MAX(MAX(tx->hlog - l, 0), tx->tile->hmin);
+                int      bits = tx->tile->low + (wl - tx->tile->xs) + (hl - tx->tile->ys);
+
+                if (tx->addr[l] & 1) {
+                    why = 0;
+                    break;
+                }
+                lo = tx->addr[l] & ~0xf & dev->svga.vram_mask;
+                hi = lo + (1u << bits);
+            }
+            if (hi > dev->svga.vram_max) { /* it goes on at the start of the memory */
+                lo = 0;
+                hi = dev->svga.vram_max;
+            }
+            for (int k = 0; k < nw; k++) {
+                if ((lo < wr[k].hi) && (hi > wr[k].lo))
+                    why = 2;
+            }
+            for (int i = 0; i < rt->nsurf; i++) {
+                if ((lo < rt->surf[i].hi) && (hi > rt->surf[i].lo))
+                    sync = 1; /* it reads what they draw */
+            }
+        }
+    }
+
+    if (why >= 0) {
+        savage4_rt_sync(dev);
+        rt->inline_tris++;
+        rt->why[why]++;
+        savage2000_raster(dev, t, p, 0, 1);
+        return;
+    }
+    if (sync || ((rt->nsurf + nw) > S2KRT_SURF))
+        savage4_rt_sync(dev);
+
+    for (int k = 0; k < nw; k++) {
+        int i;
+
+        savage4_rt_wrote(rt, wr[k].lo, wr[k].hi);
+        for (i = 0; i < rt->nsurf; i++) {
+            if ((rt->surf[i].base == wr[k].base) && (rt->surf[i].tiles == wr[k].tiles) && (rt->surf[i].bpp == wr[k].bpp))
+                break;
+        }
+        if (i == rt->nsurf) {
+            rt->surf[i].base  = wr[k].base;
+            rt->surf[i].tiles = wr[k].tiles;
+            rt->surf[i].bpp   = wr[k].bpp;
+            rt->surf[i].lo    = wr[k].lo;
+            rt->surf[i].hi    = wr[k].hi;
+            rt->nsurf++;
+        } else {
+            rt->surf[i].lo = MIN(rt->surf[i].lo, wr[k].lo);
+            rt->surf[i].hi = MAX(rt->surf[i].hi, wr[k].hi);
+        }
+    }
+
+    job    = &rt->jobs2k[savage4_rt_slot(rt)];
+    job->t = *t;
+    job->p = *p;
+    rt->tris++;
+
+    if (rt->verify) {
+        if (!rt->nvjobs)
+            memcpy(rt->vsnap, dev->svga.vram, dev->svga.vram_max);
+        if (rt->nvjobs == rt->vjobs_cap) {
+            rt->vjobs_cap = rt->vjobs_cap ? (rt->vjobs_cap * 2) : 256;
+            rt->vjobs2k   = (savage2000_job_t *) realloc(rt->vjobs2k, rt->vjobs_cap * sizeof(savage2000_job_t));
+        }
+        rt->vjobs2k[rt->nvjobs++] = *job;
+    }
+    savage4_rt_push(rt);
 }
 
 /* Triangle v0 v1 v2; flat shading takes the colours of vertex 'flat'. */
@@ -600,27 +1064,12 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
     savage2000_tri_t       *t    = &dev->s2k_tri;
     double                  area = savage_edge(v0->x, v0->y, v1->x, v1->y, v2->x, v2->y);
     const savage2000_vtx_t *v[3] = { v0, v1, v2 };
-    float                   cd[3][4], spc[3][4], w[3];
-    double                  ex[3], ey[3];
-    int                     tl[3];
-    int                     minx, maxx, miny, maxy;
+    savage2000_prim_t       p;
     double                  lo, hi;
-    float                   su[4], sv[4];
-    int                     need[4] = { 0 };
 
     if (dev->s2k_3d_dirty) {
         savage2000_state(dev, t);
         dev->s2k_3d_dirty = 0;
-    }
-    for (int n = 0; n < 4; n++) {
-        const savage2000_tex_t *tx  = &t->tex[n];
-        int                     big = MAX(tx->wlog, tx->hlog);
-
-        /* The size against the larger side's, and the coordinates in use. */
-        su[n] = ldexpf(1.0f, tx->wlog - big);
-        sv[n] = ldexpf(1.0f, tx->hlog - big);
-        if (tx->on && ((n < 2) || t->second))
-            need[tx->set & 3] = 1;
     }
 
     /* 416Ah 27:26: 2 drops the triangles that go clockwise on the screen, 3 the others. */
@@ -633,107 +1082,41 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
         v[2] = v1;
         area = -area;
     }
+    p.area = area;
 
     for (int i = 0; i < 3; i++) {
         const savage2000_vtx_t *a = v[(i + 1) % 3], *b = v[(i + 2) % 3];
 
-        savage_3d_unpack_color(t->flat ? flat->diff : v[i]->diff, cd[i]);
-        savage_3d_unpack_color(t->flat ? flat->spec : v[i]->spec, spc[i]);
-        spc[i][0] = (float) (v[i]->spec >> 24); /* the fog is never flat */
-        w[i]      = (v[i]->w > 0.0f) ? v[i]->w : 1.0f;
+        p.v[i] = *v[i];
+        for (int k = 0; k < 4; k++) {
+            p.cd[i][k]  = ((t->flat ? flat->diff : v[i]->diff) >> (24 - k * 8)) & 0xff;
+            p.spc[i][k] = ((t->flat ? flat->spec : v[i]->spec) >> (24 - k * 8)) & 0xff;
+            p.tc[k][i][0] = v[i]->tc[k][0];
+            p.tc[k][i][1] = v[i]->tc[k][1];
+        }
+        p.spc[i][0] = v[i]->spec >> 24; /* the fog is never flat */
+        p.w[i]      = (v[i]->w > 0.0f) ? v[i]->w : 1.0f;
         /* The edge function's steps, and whether pixels on the edge are in. */
-        ex[i] = -((double) b->y - a->y);
-        ey[i] = (double) b->x - a->x;
-        tl[i] = savage_edge_top_left(a->x, a->y, b->x, b->y);
+        p.ex[i] = -((double) b->y - a->y);
+        p.ey[i] = (double) b->x - a->x;
+        p.tl[i] = savage_edge_top_left(a->x, a->y, b->x, b->y);
+        p.step[0][i] = p.ex[i] / area;
+        p.step[1][i] = p.ey[i] / area;
     }
 
-    lo   = MIN(v[0]->x, MIN(v[1]->x, v[2]->x));
-    hi   = MAX(v[0]->x, MAX(v[1]->x, v[2]->x));
-    minx = (lo > t->cl) ? (int) ceil(MIN(lo, 8192.0)) : t->cl;
-    maxx = (hi < t->cr) ? (int) floor(MAX(hi, -1.0)) : t->cr;
-    lo   = MIN(v[0]->y, MIN(v[1]->y, v[2]->y));
-    hi   = MAX(v[0]->y, MAX(v[1]->y, v[2]->y));
-    miny = (lo > t->ct) ? (int) ceil(MIN(lo, 16384.0)) : t->ct;
-    maxy = (hi < t->cb) ? (int) floor(MAX(hi, -1.0)) : t->cb;
+    lo     = MIN(v[0]->x, MIN(v[1]->x, v[2]->x));
+    hi     = MAX(v[0]->x, MAX(v[1]->x, v[2]->x));
+    p.minx = (lo > t->cl) ? (int) ceil(MIN(lo, 8192.0)) : t->cl;
+    p.maxx = (hi < t->cr) ? (int) floor(MAX(hi, -1.0)) : t->cr;
+    lo     = MIN(v[0]->y, MIN(v[1]->y, v[2]->y));
+    hi     = MAX(v[0]->y, MAX(v[1]->y, v[2]->y));
+    p.miny = (lo > t->ct) ? (int) ceil(MIN(lo, 16384.0)) : t->ct;
+    p.maxy = (hi < t->cb) ? (int) floor(MAX(hi, -1.0)) : t->cb;
 
-    for (int y = miny; y <= maxy; y++) {
-        int    x0 = minx, x1 = maxx;
-        double er[3];
-
-        /* Where the edges leave this line, a pixel wider than it can be. */
-        for (int i = 0; i < 3; i++) {
-            const savage2000_vtx_t *a = v[(i + 1) % 3], *b = v[(i + 2) % 3];
-
-            er[i] = savage_edge(a->x, a->y, b->x, b->y, minx, y);
-            if (ex[i] > 0.0) {
-                double n = -er[i] / ex[i] - 1.0;
-
-                if (n > (double) (x0 - minx))
-                    x0 = (n > (double) (maxx - minx)) ? (maxx + 1) : (minx + (int) n);
-            } else if (ex[i] < 0.0) {
-                double n = er[i] / -ex[i] + 1.0;
-
-                if (n < (double) (x1 - minx))
-                    x1 = (n < 0.0) ? (minx - 1) : (minx + (int) n);
-            } else if (er[i] < 0.0)
-                x1 = minx - 1;
-        }
-
-        for (int x = x0; x <= x1; x++) {
-            double e[3];
-            float  uv[8] = { 0.0f }, lod[4] = { 0.0f }, c[4], s[4];
-            double q, z;
-            int    out = 0;
-
-            for (int i = 0; i < 3; i++) {
-                e[i] = er[i] + ex[i] * (x - minx);
-                if ((e[i] < 0.0) || ((e[i] == 0.0) && !tl[i]))
-                    out = 1;
-                e[i] /= area;
-            }
-            if (out)
-                continue;
-
-            q = e[0] * w[0] + e[1] * w[1] + e[2] * w[2];
-            z = e[0] * v[0]->z + e[1] * v[1]->z + e[2] * v[2]->z;
-            for (int k = 0; k < 4; k++) {
-                c[k] = (float) ((e[0] * w[0] * cd[0][k] + e[1] * w[1] * cd[1][k] + e[2] * w[2] * cd[2][k]) / q) + 0.5f;
-                s[k] = (float) ((e[0] * w[0] * spc[0][k] + e[1] * w[1] * spc[1][k] + e[2] * w[2] * spc[2][k]) / q) + 0.5f;
-            }
-
-            for (int k = 0; k < 4; k++) {
-                float du[2][2];
-                float rho = 0.0f;
-
-                if (!need[k])
-                    continue;
-                for (int j = 0; j < 2; j++)
-                    uv[k * 2 + j] = (float) ((e[0] * w[0] * v[0]->tc[k][j] + e[1] * w[1] * v[1]->tc[k][j] + e[2] * w[2] * v[2]->tc[k][j]) / q);
-                /* How far the coordinates move to the next pixel right and down. */
-                for (int m = 0; m < 2; m++) {
-                    double b[3], bq;
-
-                    for (int i = 0; i < 3; i++)
-                        b[i] = (e[i] + (m ? ey[i] : ex[i]) / area) * w[i];
-                    bq = b[0] + b[1] + b[2];
-                    for (int j = 0; j < 2; j++)
-                        du[m][j] = (float) ((b[0] * v[0]->tc[k][j] + b[1] * v[1]->tc[k][j] + b[2] * v[2]->tc[k][j]) / bq) - uv[k * 2 + j];
-                }
-                for (int n = 0; n < 4; n++) {
-                    const savage2000_tex_t *tx = &t->tex[n];
-
-                    if (!tx->on || (tx->set != k))
-                        continue;
-                    /* In parts of the larger side; the control register's field makes texels of it. */
-                    rho = MAX(du[0][0] * du[0][0] * su[n] * su[n] + du[0][1] * du[0][1] * sv[n] * sv[n],
-                              du[1][0] * du[1][0] * su[n] * su[n] + du[1][1] * du[1][1] * sv[n] * sv[n]);
-                    lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho) + (tx->mip ? tx->lod : (float) MAX(tx->wlog, tx->hlog))) : -32.0f;
-                }
-            }
-
-            savage2000_pixel(dev, t, x, y, (float) z, (float) q, uv, lod, c, s);
-        }
-    }
+    if (dev->rt)
+        savage2000_rt_queue(dev, t, &p);
+    else
+        savage2000_raster(dev, t, &p, 0, 1);
 }
 
 /* A complete vertex: X, Y, then what the command does not leave out. */
