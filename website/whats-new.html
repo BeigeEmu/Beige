@@ -35,6 +35,39 @@
 <div class="lead"><h1>What's new</h1>
 <p>The newest release first. The full list of changes is on each release's page on GitHub.</p></div>
 <!-- One <article class="rel"> per release, newest first. How to add one: website/README.md -->
+<article class="rel" id="v0.4.0">
+<header><h2>Beige 0.4.0</h2><p><time datetime="2026-12-30">30 December 2026</time> <a href="https://github.com/BeigeEmu/Beige/releases/tag/release-0.4.0">Download and full notes</a></p></header>
+<div class="next"><div><h2>A new VGA core</h2></div>
+<div><p>The part of Beige that draws the picture for EGA and VGA cards has been written again, from IBM's manuals and the chip makers' data books. It follows the monitor's beam across the screen, so a colour changed halfway along a line changes halfway along that line.</p>
+<p>It fixes about 50 faults of the old core, from text of the wrong width to modes that came up at the wrong refresh rate. On most cards it is as fast or faster, and 16-colour graphics gain the most. The old core is still there, under Preferences.</p></div></div>
+<div class="feat"><div><h3>Sega Teradrive</h3><p>IBM and Sega's 1991 PC with a Mega Drive inside. Run DOS on one side and a cartridge on the other, or both at once: the PC on its monitor and the Mega Drive on a TV of its own.</p></div><figure class="frame"><img src="assets/shots/teradrive.webp" width="640" height="400" alt="Sega's own menu on the Teradrive" loading="lazy"><figcaption>Sega's own menu on the Teradrive</figcaption></figure></div>
+<div class="feat"><div><h3>S3 Savage2000</h3><p>The Diamond Viper II's chip, with Direct3D, OpenGL and S3's own MeTaL. It has hardware transform and lighting, and your own graphics card can do the drawing through Vulkan.</p></div><figure class="frame"><img src="assets/shots/savage2000-quake3.webp" width="640" height="480" alt="Quake III Arena on the S3 Savage2000" loading="lazy"><figcaption>Quake III Arena on the S3 Savage2000</figcaption></figure></div>
+<div class="feat"><div><h3>A new VM Manager</h3><p>Machines are grouped by what is running and can be filtered by processor. Each one shows its live screen, its hardware slot by slot, your notes and a log. The classic look is still in Preferences.</p></div><figure class="frame"><img src="assets/shots/vm-manager-light.webp" width="1249" height="798" alt="Beige's VM Manager with seven machines" loading="lazy"><figcaption>The VM Manager, here in light colours</figcaption></figure></div>
+<div class="spec">
+<div><h3>The Matrox G200 draws its 3D</h3><p>Direct3D and OpenGL now work on it. Turok, Incoming, Quake II and Quake III Arena all run.</p></div>
+<div><h3>Oak WARP 5 in 3D</h3><p>This rare chip draws without a depth buffer, picking the nearest surface line by line. Direct3D programs now run on it.</p></div>
+<div><h3>Creative 3D Blaster PCI</h3><p>The V&eacute;rit&eacute; V1000 card, with Creative's own BIOS.</p></div>
+<div><h3>S3 ViRGE, rewritten</h3><p>Its 3D has been written again, and your own graphics card can draw it through Vulkan.</p></div>
+<div><h3>A better GeForce 256</h3><p>Fog and colours follow perspective, and faults seen with NVIDIA's later ForceWare drivers are fixed.</p></div>
+<div><h3>New sound cards</h3><p>Sound Blaster Live!, S3 SonicVibes with its wavetable synthesizer, ESS Maestro-2E and Diamond Monster Sound MX400.</p></div>
+<div><h3>Guest Tools for OS/2</h3><p>The mouse moves freely in and out, and text can be copied both ways, on OS/2 Warp 3 and 4 and ArcaOS.</p></div>
+<div><h3>Playlists for every drive</h3><p>Put a program's floppies or CDs in a list, and go to the next one from the drive's menu.</p></div>
+<div><h3>Your own BIOS file</h3><p>Give a machine any BIOS image in Settings, without touching the ROM set.</p></div>
+<div><h3>Can your PC keep up?</h3><p>A light in Settings estimates how well your computer can run the machine at full speed.</p></div>
+<div><h3>A faster recompiler</h3><p>Beige runs the processor's code with fewer interruptions. Programs heavy on floating-point division gain the most.</p></div>
+<div><h3>Rage 128, checked against a card</h3><p>Its lines, gradients, stretched video and 3D drawing now follow measurements of a real Rage 128 GL.</p></div>
+<div><h3>Voodoo, tidied up</h3><p>Video overlays and the rarer drawing modes are fixed on the Banshee and Voodoo3.</p></div>
+<div><h3>IBM Music Feature Card</h3><p>Now emulated chip by chip, with its own processor running IBM's code.</p></div>
+<div><h3>Early SCSI and more networks</h3><p>Five ISA SCSI cards, from the Seagate ST01 to the CE-Infosys 3Plus, plus the Cirrus Logic CS8900A and Dayna's Ethernet over SCSI.</p></div>
+<div><h3>Four game controllers</h3><p>A machine can have two USB hubs and up to four USB game controllers.</p></div>
+<div><h3>Wake on LAN</h3><p>A network packet can wake a sleeping machine, on 3Com, Intel, Realtek, VIA, National and DEC cards.</p></div>
+<div><h3>No window needed</h3><p>Start Beige with <code>--headless</code> to run a machine without a window or dialogs.</p></div>
+<div><h3>DVD-RAM</h3><p>Discs that the machine can format and write to.</p></div>
+<div><h3>More machines</h3><p>Among them the QDI PlatiniX 2I, a Pentium 4 board with an ISA slot, five more 486 and Pentium boards from Tyan, EPoX, Chicony and PC Chips, Sony VAIO and IBM desktops, the Mindset, and more of NEC's PC-98s.</p></div>
+<div><h3>Haiku's own interface</h3><p>Beige's native Haiku version now has everything the Qt one has.</p></div>
+<div><h3>Steadier over time</h3><p>Hard resets no longer use up a little more memory each time.</p></div>
+</div>
+</article>
 <article class="rel" id="v0.3.8">
 <header><h2>Beige 0.3.8</h2><p><time datetime="2026-12-12">12 December 2026</time> <a href="https://github.com/BeigeEmu/Beige/releases/tag/release-0.3.8">Download and full notes</a></p></header>
 <div class="feat"><div><h3>Teletext and closed captions</h3><p>The TV cards now receive the text that travels with the picture, in PAL and NTSC: the WinTV-Prism, the All-in-Wonder 128 Pro, the FlyVideo 3000 and the Bt848 and Bt878 boards. Channels carry it from teletext and captions files.</p></div><figure class="frame"><img src="assets/shots/rainbow-runner.webp" width="1024" height="768" alt="PC-VCR showing closed captions on a Matrox Rainbow Runner G" loading="lazy"><figcaption>PC-VCR with closed captions on the Matrox Rainbow Runner G</figcaption></figure></div>
