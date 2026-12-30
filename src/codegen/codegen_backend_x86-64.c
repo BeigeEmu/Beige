@@ -15,7 +15,7 @@
 #    include "codegen_backend_x86-64_ops.h"
 #    include "codegen_backend_x86-64_ops_helpers.h"
 #    include "codegen_backend_x86-64_ops_sse.h"
-#    include "codegen_ir_defs.h"
+#    include "codegen_ir.h"
 #    include "codegen_link.h"
 #    include "codegen_ops_rep.h"
 #    include "codegen_reg.h"
@@ -760,6 +760,13 @@ build_loadstore_routines(codeblock_t *block)
     build_load_dq_routine(block);
     codegen_mem_store_dq = routine_start(block, 0x80);
     build_store_dq_routine(block);
+    void *const late[LATE_ROUTINES] = {
+        codegen_mem_load_byte, codegen_mem_load_word, codegen_mem_load_long, codegen_mem_load_quad,
+        codegen_mem_load_single, codegen_mem_load_double, codegen_mem_store_byte, codegen_mem_store_word,
+        codegen_mem_store_long, codegen_mem_store_quad, codegen_mem_store_single, codegen_mem_store_double
+    };
+
+    codegen_late_routines_init(block, 0, late);
 }
 
 /*The REP routines need most of the host registers, R8-R15 included, which
@@ -985,6 +992,50 @@ static int32_t
 rx_state(void *p)
 {
     return x86_state_disp(p);
+}
+
+/*In, out - as routine: the address in ESI, a store's data in ECX or
+  XMM_TEMP. The segment is the running processor's (RBP)*/
+void *
+codegen_build_late_routine(codeblock_t *block, void *routine, int kind, int size)
+{
+    const x86seg *seg = (kind == LATE_DS) ? &cpu_state.seg_ds : &cpu_state.seg_ss;
+    int32_t      *fault[2];
+    void         *entry;
+
+    entry = routine_start(block, 0xa0);
+    rx_rm(block, 0, 0, 0x3b, REG_ESI, REG_RBP, rx_state((void *) &seg->limit_low));
+    fault[0] = rx_jcc(block, RX_CC_B);
+    if (kind == LATE_SS_TOP) {
+        rx_alu_ri(block, 0, 7, REG_ESI, ~(size - 1));
+        fault[1] = rx_jcc(block, RX_CC_A);
+    }
+    host_x86_JMP(block, routine);
+
+    for (int c = 0; c < ((kind == LATE_SS_TOP) ? 2 : 1); c++)
+        rx_patch(fault[c], rx_here());
+    host_x86_PUSH(block, REG_RAX);
+    host_x86_PUSH(block, REG_RDX);
+#    if _WIN64
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x28);
+    host_x86_XOR32_REG_REG(block, REG_ECX, REG_ECX);
+    host_x86_XOR32_REG_REG(block, REG_EDX, REG_EDX);
+#    else
+    host_x86_SUB64_REG_IMM(block, REG_RSP, 0x8);
+    host_x86_XOR32_REG_REG(block, REG_EDI, REG_EDI);
+    host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
+#    endif
+    host_x86_CALL(block, (kind == LATE_DS) ? (void *) x86gpf : (void *) x86ss);
+#    if _WIN64
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x28);
+#    else
+    host_x86_ADD64_REG_IMM(block, REG_RSP, 0x8);
+#    endif
+    host_x86_POP(block, REG_RDX);
+    host_x86_POP(block, REG_RAX);
+    host_x86_MOVZX_REG_ABS_32_8(block, REG_ESI, &cpu_state.abrt);
+    host_x86_RET(block);
+    return entry;
 }
 
 static void
@@ -2160,6 +2211,8 @@ link_short_routine(const void *dest)
         if (dest == routines[c])
             return 1;
     }
+    if (codegen_is_late_routine(dest))
+        return 1;
     for (int c = 0; c < 12; c++) {
         if (dest == codegen_rep_rout[c / 6][(c / 2) % 3][c & 1])
             return 1;

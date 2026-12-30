@@ -42,7 +42,7 @@ uint8_t opcode2;
 call_gate_undo_t call_gate_undo_pc[CPU_SMP_MAX];
 #endif
 
-#define CALL_GATE_STATUS (CPU_STATUS_USE32 | CPU_STATUS_STACK32 | CPU_STATUS_NOTFLATSS | CPU_STATUS_NOTWIDESS | CPU_STATUS_NOT64K)
+#define CALL_GATE_STATUS (CPU_STATUS_USE32 | CPU_STATUS_STACK32 | CPU_STATUS_NOTFLATSS | CPU_STATUS_NOTWIDESS | CPU_STATUS_NOTWIDE0SS | CPU_STATUS_NOT64K)
 
 /* A CALL through a call gate to a more privileged level loads the new CS,
    the new stack and the new CPL before it pushes the caller's SS:ESP, copies

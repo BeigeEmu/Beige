@@ -16,7 +16,7 @@
 #    include "codegen_backend.h"
 #    include "codegen_backend_arm64_defs.h"
 #    include "codegen_backend_arm64_ops.h"
-#    include "codegen_ir_defs.h"
+#    include "codegen_ir.h"
 #    include "codegen_link.h"
 #    include "codegen_ops_rep.h"
 #    include "codegen_reg.h"
@@ -224,7 +224,8 @@ host_reg_def_t codegen_host_fp_reg_list[CODEGEN_HOST_FP_REGS] = {
 /*X<reg> = the running processor's TLB table, from its pointer in cpu_state
   (readlookup2, writelookup2, page_lookup: mem.c, mem_tlb_select())*/
 _Static_assert(!(offsetof(cpu_state_t, _readlookup2) & 7) && !(offsetof(cpu_state_t, _writelookup2) & 7)
-                   && !(offsetof(cpu_state_t, _page_lookup) & 7) && (offsetof(cpu_state_t, _page_lookup) < 32768),
+                   && !(offsetof(cpu_state_t, _page_lookup) & 7) && (offsetof(cpu_state_t, _page_lookup) < 32768)
+                   && !(offsetof(cpu_state_t, _readlookup2_hi) & 7) && (offsetof(cpu_state_t, _writelookup2_hi) < 32768),
                "the TLB table pointers are loaded with LDR X, [cpu_state, #imm]");
 static void
 tlb_table(codeblock_t *block, int reg, void *table_ptr)
@@ -311,6 +312,37 @@ codegen_mem_routine_entry(void *routine, int no_entry)
     }
     fatal("codegen_mem_routine_entry - unknown routine %p\n", routine);
     return NULL;
+}
+
+/*In, out - as routine, whose lookup it leaves to it*/
+void *
+codegen_build_late_routine(codeblock_t *block, void *routine, int kind, int size)
+{
+    const x86seg *seg = (kind == LATE_DS) ? &cpu_state.seg_ds : &cpu_state.seg_ss;
+    uint32_t     *fault[2];
+    void         *entry;
+
+    codegen_alloc(block, 100);
+    entry = &block_write_data[block_pos];
+    host_arm64_LDR_IMM_W(block, REG_W2, REG_CPUSTATE, (int) ((uintptr_t) &seg->limit_low - (uintptr_t) &cpu_state));
+    host_arm64_CMP_REG(block, REG_W2, REG_W0);
+    fault[0] = host_arm64_BHI_SHORT_(block);
+    if (kind == LATE_SS_TOP) {
+        host_arm64_ADD_IMM(block, REG_W2, REG_W0, size - 1);
+        host_arm64_CMP_REG(block, REG_W0, REG_W2);
+        fault[1] = host_arm64_BHI_SHORT_(block);
+    }
+    host_arm64_jump(block, (uintptr_t) routine);
+    for (int c = 0; c < ((kind == LATE_SS_TOP) ? 2 : 1); c++)
+        host_arm64_short_branch_set_offset(fault[c], &block_write_data[block_pos]);
+    host_arm64_STP_PREIDX_X(block, REG_X29, REG_X30, REG_XSP, -16);
+    host_arm64_mov_imm(block, REG_ARG0, 0);
+    host_arm64_mov_imm(block, REG_ARG1, 0);
+    host_arm64_call(block, (kind == LATE_DS) ? (void *) x86gpf : (void *) x86ss);
+    codegen_direct_read_8(block, REG_W1, &cpu_state.abrt);
+    host_arm64_LDP_POSTIDX_X(block, REG_X29, REG_X30, REG_XSP, 16);
+    host_arm64_RET(block, REG_X30);
+    return entry;
 }
 
 /*ordered (Beige, mem_tso.h): for processors running at the same time, the
@@ -656,6 +688,13 @@ build_loadstore_routines(codeblock_t *block, int ordered)
     codegen_mem_store_quad   = build_store_routine(block, 8, 0, ordered);
     codegen_mem_store_single = build_store_routine(block, 4, 1, ordered);
     codegen_mem_store_double = build_store_routine(block, 8, 1, ordered);
+    void *const late[LATE_ROUTINES] = {
+        codegen_mem_load_byte, codegen_mem_load_word, codegen_mem_load_long, codegen_mem_load_quad,
+        codegen_mem_load_single, codegen_mem_load_double, codegen_mem_store_byte, codegen_mem_store_word,
+        codegen_mem_store_long, codegen_mem_store_quad, codegen_mem_store_single, codegen_mem_store_double
+    };
+
+    codegen_late_routines_init(block, ordered, late);
 }
 
 static void

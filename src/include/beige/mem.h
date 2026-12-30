@@ -283,6 +283,15 @@ extern page_t  *pages;
 /* get_phys_virt and get_phys_phys, get_phys()'s cache, are in cpu_state
    (cpu.h). */
 
+/* The entries of readlookup2 (its first half) and writelookup2, without those
+   of the first LOOKUP_HI_FIRST pages: for the compiled accesses that make
+   their limit test on the slow path only (CPU_STATUS_NOTWIDE0DS). */
+#if defined(USE_DYNAREC) && (defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64))
+#    define LOOKUP_HI_FIRST 16
+/* Per processor, cpu_state._readlookup2_hi and _writelookup2_hi (cpu.h). */
+extern void mem_lookup_hi_start(void);
+#endif
+
 /* The entries the string instructions' translate steps found (386_common.h)
    and their virtual pages. A flush, or an eviction of that page, on the CPU
    thread drops them; one from another thread does not. */

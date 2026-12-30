@@ -189,6 +189,11 @@ typedef struct mem_tlb_t {
        half here, also when another processor asked for it (stale). */
     mem_hp_entry_t hp[2][MEM_HP_ENTRIES]; /* mem_hp */
     int            hp_used[2];            /* mem_hp_used */
+    /* readlookup2_hi and writelookup2_hi (LOOKUP_HI_FIRST, mem.h): NULL until
+       a compiled access uses such a table (mem_lookup_hi_start()), so DOS
+       programs need not pay for them. 1 << 20 entries each. */
+    uintptr_t *read_hi;
+    uintptr_t *write_hi;
 } mem_tlb_t;
 
 #ifdef CPU_FX
@@ -247,6 +252,50 @@ mem_tlb_t  mem_tlbs[CPU_SMP_MAX] = { { mem_tlb0_read, mem_tlb0_write, mem_tlb0_p
 #define writelookup_tracked   (mem_tlb->wl_tracked)
 #define mem_hp                (mem_tlb->hp)
 #define mem_hp_used           (mem_tlb->hp_used)
+
+/* Every change of a lookup2 entry goes through these, which make it in the
+   processor's _hi tables too. A read index from 1048576 up is the compare
+   set. Within a host-atomic instruction readlookup2 and writelookup2 are the
+   empty tables: nothing goes into the _hi ones then either. */
+static __inline void
+readlookup2_set(uint32_t index, uintptr_t ptr)
+{
+#ifdef LOOKUP_HI_FIRST
+    if ((mem_tlb->read_hi != NULL) && ((index - LOOKUP_HI_FIRST) < (1048576 - LOOKUP_HI_FIRST)) && (readlookup2 == mem_tlb->read))
+        mem_tlb->read_hi[index] = ptr;
+#endif
+    readlookup2[index] = ptr;
+}
+
+static __inline void
+readlookup2_clear(uint32_t index)
+{
+    readlookup2[index] = LOOKUP_INV;
+#ifdef LOOKUP_HI_FIRST
+    if ((mem_tlb->read_hi != NULL) && (index < 1048576))
+        mem_tlb->read_hi[index] = LOOKUP_INV;
+#endif
+}
+
+static __inline void
+writelookup2_set(uint32_t page, uintptr_t ptr)
+{
+#ifdef LOOKUP_HI_FIRST
+    if ((mem_tlb->write_hi != NULL) && (page >= LOOKUP_HI_FIRST) && (writelookup2 == mem_tlb->write))
+        mem_tlb->write_hi[page] = ptr;
+#endif
+    writelookup2[page] = ptr;
+}
+
+static __inline void
+writelookup2_clear(uint32_t page)
+{
+    writelookup2[page] = LOOKUP_INV;
+#ifdef LOOKUP_HI_FIRST
+    if (mem_tlb->write_hi != NULL)
+        mem_tlb->write_hi[page] = LOOKUP_INV;
+#endif
+}
 
 #define WL_TEST(map, pg)  ((map)[(pg) >> 6] & ((uint64_t) 1 << ((pg) & 63)))
 #define WL_SET(map, pg)   ((map)[(pg) >> 6] |= ((uint64_t) 1 << ((pg) & 63)))
@@ -372,6 +421,10 @@ mem_tlb_reset(mem_tlb_t *t)
     memset(t->page, 0x00, (1 << 20) * sizeof(page_t *));
     memset(t->read, 0xff, (2 << 20) * sizeof(uintptr_t));
     memset(t->write, 0xff, (1 << 20) * sizeof(uintptr_t));
+    if (t->read_hi != NULL) {
+        memset(t->read_hi, 0xff, (1 << 20) * sizeof(uintptr_t));
+        memset(t->write_hi, 0xff, (1 << 20) * sizeof(uintptr_t));
+    }
     for (uint16_t c = 0; c < 512; c++) {
         t->rl[c] = 0xffffffff;
         if (c < 256)
@@ -398,6 +451,18 @@ mem_tlb_reset(mem_tlb_t *t)
     t->hp_used[0] = t->hp_used[1] = 0;
 }
 
+extern uintptr_t *mem_atomic_inv_lookup;
+
+/* Beige: a processor without _hi tables of its own has empty ones, whose
+   accesses all take the slow path, until it makes its own. With one
+   processor there are none, and no code uses them before it has its own. */
+static void
+mem_tlb_point_hi(void)
+{
+    cpu_state._readlookup2_hi  = (mem_tlb->read_hi != NULL) ? mem_tlb->read_hi : mem_atomic_inv_lookup;
+    cpu_state._writelookup2_hi = (mem_tlb->write_hi != NULL) ? mem_tlb->write_hi : mem_atomic_inv_lookup;
+}
+
 /* Beige: the running processor's tables in cpu_state, where the C code's
    macros (cpu.h) and the compiled code find them. */
 static void
@@ -407,6 +472,7 @@ mem_tlb_point(void)
     cpu_state._writelookup2 = mem_tlb->write;
     cpu_state._page_lookup  = mem_tlb->page;
     cpu_state._readlookup_flags = mem_tlb->rl_fetch;
+    mem_tlb_point_hi();
     /* No string instruction's lookup entry (386_common.h) survives a change
        of tables; this also gives a processor's state its first values, which
        are not 0 (a valid entry). */
@@ -740,6 +806,10 @@ mem_held_promote_read_locked(int slot)
     index = ((slot & 256) ? 1048576 : 0) | (uint32_t) readlookup[slot];
     if (readlookup_held[index] == (slot + 1)) {
         mem_tlb->read[index]   = readlookup_held_ptr[slot]; /* Beige: the own table, also within a host-atomic instruction */
+#ifdef LOOKUP_HI_FIRST
+        if ((mem_tlb->read_hi != NULL) && ((index - LOOKUP_HI_FIRST) < (1048576 - LOOKUP_HI_FIRST)))
+            mem_tlb->read_hi[index] = readlookup_held_ptr[slot];
+#endif
         readlookup_held[index] = 0;
     }
 }
@@ -758,8 +828,13 @@ mem_held_promote_write_locked(int slot)
     if (writelookup_held[page] == (slot + 1)) {
         if (writelookup_held_page[slot])
             mem_tlb->page[page] = writelookup_held_page[slot];
-        if (writelookup_held_ptr[slot] != (uintptr_t) LOOKUP_INV)
+        if (writelookup_held_ptr[slot] != (uintptr_t) LOOKUP_INV) {
             mem_tlb->write[page] = writelookup_held_ptr[slot];
+#ifdef LOOKUP_HI_FIRST
+            if ((mem_tlb->write_hi != NULL) && (page >= LOOKUP_HI_FIRST))
+                mem_tlb->write_hi[page] = writelookup_held_ptr[slot];
+#endif
+        }
         writelookup_held[page] = 0;
     }
 }
@@ -817,9 +892,50 @@ mem_hp_clear(int rw)
     }
 }
 
+#ifdef LOOKUP_HI_FIRST
+/* Set once a compiled access uses the _hi tables. Blocks are shared by the
+   processors, so each makes its own then: the one that compiles at once,
+   another at its next turn or flush (mem_tlb_point_hi() until then). */
+static _Atomic int lookup_hi_used;
+
+/* The running processor's _hi tables, from its others */
+static void
+mem_lookup_hi_make(void)
+{
+    mem_tlb_t *t     = mem_tlb;
+    uintptr_t *read  = (uintptr_t *) malloc((1 << 20) * sizeof(uintptr_t));
+    uintptr_t *write = (uintptr_t *) malloc((1 << 20) * sizeof(uintptr_t));
+
+    if ((read == NULL) || (write == NULL))
+        fatal("mem_lookup_hi_make: no memory for processor %i's tables\n", cpu_state.pc_index);
+    mem_held_lock_take();
+    memset(read, 0xff, LOOKUP_HI_FIRST * sizeof(uintptr_t));
+    memset(write, 0xff, LOOKUP_HI_FIRST * sizeof(uintptr_t));
+    memcpy(&read[LOOKUP_HI_FIRST], &t->read[LOOKUP_HI_FIRST], ((1 << 20) - LOOKUP_HI_FIRST) * sizeof(uintptr_t));
+    memcpy(&write[LOOKUP_HI_FIRST], &t->write[LOOKUP_HI_FIRST], ((1 << 20) - LOOKUP_HI_FIRST) * sizeof(uintptr_t));
+    t->read_hi  = read;
+    t->write_hi = write;
+    mem_held_lock_drop();
+    mem_tlb_point_hi();
+}
+
+/* On the CPU thread, before the first block that uses the _hi tables runs */
+void
+mem_lookup_hi_start(void)
+{
+    if (mem_tlb->read_hi == NULL)
+        mem_lookup_hi_make();
+    lookup_hi_used = 1;
+}
+#endif
+
 static void
 clear_read_lookup(void)
 {
+#ifdef LOOKUP_HI_FIRST
+    if (UNLIKELY(lookup_hi_used && (mem_tlb->read_hi == NULL)) && mem_on_cpu_thread())
+        mem_lookup_hi_make();
+#endif
     mem_xlat_bump();
     mem_hp_clear(0);
     /* The page tables may have changed (CR3 load, INVLPG), so the last walk
@@ -836,10 +952,10 @@ clear_read_lookup(void)
     for (int set = 0; set < 2; set++) {
         for (int c = set << 8; c < ((set << 8) + readl_used[set]); c++) {
             if (readlookup[c] != (int) 0xffffffff) {
-                readlookup2[readlookup[c]]           = LOOKUP_INV;
-                readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
-                readlookup_flags[readlookup[c]]      = 0;
-                readlookup[c]                        = 0xffffffff;
+                readlookup2_clear(readlookup[c]);
+                readlookup2_clear(readlookup[c] | 1048576);
+                readlookup_flags[readlookup[c]] = 0;
+                readlookup[c]                   = 0xffffffff;
             }
         }
         readl_used[set] = 0;
@@ -859,9 +975,9 @@ clear_write_lookup(void)
     mem_held_lock_take();
     for (int c = 0; c < writel_used; c++) {
         if (writelookup[c] != (int) 0xffffffff) {
-            page_lookup[writelookup[c]]  = NULL;
-            writelookup2[writelookup[c]] = LOOKUP_INV;
-            writelookup[c]               = 0xffffffff;
+            page_lookup[writelookup[c]] = NULL;
+            writelookup2_clear(writelookup[c]);
+            writelookup[c] = 0xffffffff;
         }
     }
     memset(writelookup_used, 0, sizeof(writelookup_used));
@@ -918,6 +1034,10 @@ mem_tlb_select(int n)
         t->gen = mem_tlb_gen;
     }
     mem_tlb_point();
+#ifdef LOOKUP_HI_FIRST
+    if (lookup_hi_used && (t->read_hi == NULL))
+        mem_lookup_hi_make();
+#endif
     if (__atomic_exchange_n(&t->stale, 0, __ATOMIC_ACQ_REL)) {
         clear_read_lookup();
         clear_write_lookup();
@@ -1020,10 +1140,10 @@ drop_ring0_read_entry(int c)
     const uint32_t page = (uint32_t) readlookup[c];
 
     if ((page < 1048576) && !readlookup_ring3[c]) {
-        readlookup2[page]           = LOOKUP_INV;
-        readlookup_flags[page]      = 0;
-        readlookup2[page | 1048576] = LOOKUP_INV;
-        readlookup[c]               = 0xffffffff;
+        readlookup2_clear(page);
+        readlookup_flags[page] = 0;
+        readlookup2_clear(page | 1048576);
+        readlookup[c] = 0xffffffff;
     }
 }
 
@@ -1031,9 +1151,9 @@ static void
 drop_ring0_write_entry(int c)
 {
     if ((writelookup[c] != (int) 0xffffffff) && !writelookup_ring3[c]) {
-        page_lookup[writelookup[c]]  = NULL;
-        writelookup2[writelookup[c]] = LOOKUP_INV;
-        writelookup[c]               = 0xffffffff;
+        page_lookup[writelookup[c]] = NULL;
+        writelookup2_clear(writelookup[c]);
+        writelookup[c] = 0xffffffff;
     }
 }
 
@@ -1159,8 +1279,8 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
                holding code has. */
             if ((w2 == target) || ((mem != NULL) && (w2 == ((uintptr_t) mem - virt_page))) || (pl == page_target)) {
                 if ((writelookup2[writelookup[c]] != (uintptr_t) LOOKUP_INV) || (page_lookup[writelookup[c]] != NULL)) {
-                    writelookup2[writelookup[c]] = LOOKUP_INV;
-                    page_lookup[writelookup[c]]  = (page_t *) page_target;
+                    writelookup2_clear(writelookup[c]);
+                    page_lookup[writelookup[c]] = (page_t *) page_target;
                 }
                 if (held >= 0) {
                     writelookup_held_page[held] = (page_t *) page_target;
@@ -1799,7 +1919,7 @@ addreadlookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
            (386_common.h). */
         if (mem_on_cpu_thread() && ((uint32_t) readlookup[cur_rln] == (is_compare ? mmut_hit_r2_page : mmut_hit_r_page)))
             *(is_compare ? &mmut_hit_r2 : &mmut_hit_r) = (uintptr_t) LOOKUP_INV;
-        readlookup2[large_offset | readlookup[cur_rln]] = LOOKUP_INV;
+        readlookup2_clear(large_offset | readlookup[cur_rln]);
         if (!large_offset)
             readlookup_flags[readlookup[cur_rln]] = 0;
         if (mem_held_num)
@@ -1825,7 +1945,7 @@ addreadlookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
             mem_held_num++;
         mem_held_listed(cur_rln);
     } else {
-        readlookup2[index] = ptr;
+        readlookup2_set(index, ptr);
         if (mem_held_num)
             readlookup_held_slot[cur_rln] = 0;
     }
@@ -1908,8 +2028,8 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
            (386_common.h). */
         if (mem_on_cpu_thread() && ((uint32_t) writelookup[writelnext] == mmut_hit_w_page))
             mmut_hit_w = (uintptr_t) LOOKUP_INV;
-        page_lookup[writelookup[writelnext]]  = NULL;
-        writelookup2[writelookup[writelnext]] = LOOKUP_INV;
+        page_lookup[writelookup[writelnext]] = NULL;
+        writelookup2_clear(writelookup[writelnext]);
         if (mem_held_num)
             writelookup_held[writelookup[writelnext]] = 0;
     }
@@ -1945,9 +2065,9 @@ addwritelookup_remapped(uint32_t virt, uint32_t phys, uint32_t ram_addr)
         if (pl) {
             page_lookup[virt >> 12] = pl;
             if (carry != (uintptr_t) LOOKUP_INV)
-                writelookup2[virt >> 12] = carry;
+                writelookup2_set(virt >> 12, carry);
         } else
-            writelookup2[virt >> 12] = ptr;
+            writelookup2_set(virt >> 12, ptr);
         if (mem_held_num) {
             writelookup_held_slot[writelnext] = 0;
             writelookup_held[virt >> 12]      = 0;
@@ -2257,6 +2377,7 @@ mem_atomic_init(void)
         memset(mem_atomic_inv_lookup, 0xff, (2 << 20) * sizeof(uintptr_t));
         mem_atomic_inv_page = (page_t **) calloc(1 << 20, sizeof(page_t *));
     }
+    mem_tlb_point_hi();
 }
 #endif
 

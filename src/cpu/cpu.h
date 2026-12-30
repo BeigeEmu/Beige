@@ -394,6 +394,8 @@ typedef struct {
     uintptr_t       *_writelookup2;
     struct page_t  **_page_lookup;
     uint8_t         *_readlookup_flags; /* readlookup_flags (upstream PR 9314) */
+    uintptr_t       *_readlookup2_hi;   /* readlookup2_hi (LOOKUP_HI_FIRST, mem.h) */
+    uintptr_t       *_writelookup2_hi;  /* writelookup2_hi */
     /* Beige (MTTCG phase 4): more per-processor state the compiled code
        reaches, under its old names through the macros below */
     uint32_t _cr2;
@@ -701,6 +703,9 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define codegen_flat_es         cpu_state.pc_codegen_flat_es
 #define codegen_flat_ds         cpu_state.pc_codegen_flat_ds
 #define codegen_flat_ss         cpu_state.pc_codegen_flat_ss
+/* Bits: wide (CPU_STATUS_NOTWIDEDS clear), wide0 (CPU_STATUS_NOTWIDE0DS) */
+#define CODEGEN_WIDE            1
+#define CODEGEN_WIDE0           2
 #define codegen_wide_ds         cpu_state.pc_codegen_wide_ds
 #define codegen_wide_ss         cpu_state.pc_codegen_wide_ss
 #define codegen_record_faulted  cpu_state.pc_codegen_record_faulted
@@ -753,6 +758,8 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup
+#define readlookup2_hi          cpu_state._readlookup2_hi
+#define writelookup2_hi         cpu_state._writelookup2_hi
 #define readlookup_flags        cpu_state._readlookup_flags
 #define cr2                     cpu_state._cr2
 #define cr3                     cpu_state._cr3
@@ -818,6 +825,13 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
    interrupt's stack switch undone after a faulting frame push puts back
    the value from before the switch. */
 #define CPU_STATUS_NOT64K    (1 << 13)
+/* DS (SS) not "wide0": writable data with base 0, limit_high 0xffffffff and
+   a limit_low of at most CPU_WIDE0_LOW_MAX (0 for a flat one; the data and
+   stack segments of 32-bit Windows programs are expand-down). An offset below the low limit is then on one of the
+   pages readlookup2_hi and writelookup2_hi never hold (mem.h), so an access
+   through those tests it on its slow path only. */
+#define CPU_STATUS_NOTWIDE0DS (1 << 14)
+#define CPU_STATUS_NOTWIDE0SS (1 << 15)
 #define CPU_STATUS_MASK      0xff00
 
 
@@ -992,11 +1006,20 @@ extern int cpu_soft_reset_keeps_fpu(void);
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
    NOTFLAT bit is: status with that bit updated. Beige: wide is the whole
    4 GB from 0 (limit_low 0 too, so not an expand-down segment), whatever
-   the base: compiled accesses through it test no limit (CHECK_SEG_LIMITS) */
+   the base: compiled accesses through it test no limit (CHECK_SEG_LIMITS).
+   The NOTWIDE0DS/NOTWIDE0SS bit goes with it */
+#define CPU_WIDE0_LOW_MAX 0x10000
+
 __attribute__((always_inline)) static inline uint16_t
 cpu_wide_status(const x86seg *s, uint16_t status)
 {
+    const int is_wide0 = (s->base == 0) && (s->limit_low <= CPU_WIDE0_LOW_MAX) && (s->limit_high == 0xffffffff);
+
     if (s == &cpu_state.seg_ds) {
+        if (is_wide0 && ((s->access & 0x0a) == 0x02))
+            status &= ~CPU_STATUS_NOTWIDE0DS;
+        else
+            status |= CPU_STATUS_NOTWIDE0DS;
         /*A base of 0xffffffff is the null selector's mark, faulted on
           every access (SEG_CHECK_READ/WRITE) whatever the descriptor*/
         if ((s->limit_high == 0xffffffff) && (s->limit_low == 0) && ((s->access & 0x0a) == 0x02) && (s->base != 0xffffffff))
@@ -1004,6 +1027,10 @@ cpu_wide_status(const x86seg *s, uint16_t status)
         else
             status |= CPU_STATUS_NOTWIDEDS;
     } else if (s == &cpu_state.seg_ss) {
+        if (is_wide0)
+            status &= ~CPU_STATUS_NOTWIDE0SS;
+        else
+            status |= CPU_STATUS_NOTWIDE0SS;
         if ((s->limit_high == 0xffffffff) && (s->limit_low == 0))
             status &= ~CPU_STATUS_NOTWIDESS;
         else

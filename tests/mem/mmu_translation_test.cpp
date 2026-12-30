@@ -233,6 +233,56 @@ TEST_P(HandlerPageTest, EachProcessorKeepsItsOwn)
     EXPECT_EQ(last, 0xb0234u);
 }
 
+#ifdef LOOKUP_HI_FIRST
+/* readlookup2_hi and writelookup2_hi: the same entries without those of the
+   first pages, each processor's own, made when compiled code first uses them. */
+TEST_P(MmuTranslationTest, HighTablesFollowTheOthers)
+{
+    static std::array<uint8_t, 0x20000> own_ram{};
+    static std::array<page_t, 32>       own_pages{};
+    const auto                          empty = (uintptr_t) LOOKUP_INV;
+
+    is_cpu_thread = 1;
+    ram           = own_ram.data();
+    pages         = own_pages.data();
+    pages_sz      = own_pages.size();
+    mem_atomic_init();
+    resetreadlookup();
+    addreadlookup(0x40000, 0x4000);
+    mem_lookup_hi_start();
+    EXPECT_EQ(readlookup2_hi[0x40], readlookup2[0x40]);
+    EXPECT_NE(readlookup2_hi[0x40], empty);
+
+    addreadlookup(0x3000, 0x5000);
+    addreadlookup(0x41000, 0x5000);
+    addwritelookup(0x3000, 0x5000);
+    addwritelookup(0x41000, 0x5000);
+    EXPECT_NE(readlookup2[3], empty);
+    EXPECT_EQ(readlookup2_hi[3], empty);
+    EXPECT_EQ(writelookup2_hi[3], empty);
+    EXPECT_EQ(readlookup2_hi[0x41], readlookup2[0x41]);
+    EXPECT_NE(readlookup2_hi[0x41], empty);
+    EXPECT_EQ(writelookup2_hi[0x41], writelookup2[0x41]);
+
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    EXPECT_EQ(readlookup2_hi[0x41], empty);
+    addreadlookup(0x42000, 0x6000);
+    EXPECT_EQ(readlookup2_hi[0x42], readlookup2[0x42]);
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    EXPECT_EQ(readlookup2_hi[0x42], empty);
+    EXPECT_NE(readlookup2_hi[0x41], empty);
+
+    flushmmucache_nopc();
+    EXPECT_EQ(readlookup2_hi[0x40], empty);
+    EXPECT_EQ(readlookup2_hi[0x41], empty);
+    EXPECT_EQ(writelookup2_hi[0x41], empty);
+    ram   = nullptr;
+    pages = nullptr;
+}
+#endif
+
 INSTANTIATE_TEST_SUITE_P(PagingModes, MmuTranslationTest, testing::Bool());
 INSTANTIATE_TEST_SUITE_P(PagingModes, HandlerPageTest, testing::Bool());
 
