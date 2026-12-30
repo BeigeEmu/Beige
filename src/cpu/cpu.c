@@ -1021,6 +1021,16 @@ cpu_family_is_base(const cpu_family_t *cpu_family, int machine)
     return !!(cpu_family->package & cpu_machine_base_package(machine));
 }
 
+/* Whether Settings keeps the family shown when the board changes: not where it
+   was the old board's own series and only fits the new one with an adapter (a
+   Socket 8 board's Pentium Pro on a Slot 1 board), as nobody chose it for that. */
+uint8_t
+cpu_family_carries_over(const cpu_family_t *cpu_family, int from, int to)
+{
+    return cpu_family_is_eligible(cpu_family, to) &&
+           (cpu_family_is_base(cpu_family, to) || !cpu_family_is_base(cpu_family, from));
+}
+
 void
 SF_FPU_reset(void)
 {

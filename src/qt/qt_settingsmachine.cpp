@@ -542,13 +542,16 @@ SettingsMachine::updateCpuChoices(int machineId)
     int  selectedCpuFamilyRow = 0;
     int  baseCpuFamilyRow     = -1;
     bool preferredFound       = false;
+    const bool carryOver      = (cpuMachineId < 0) || (cpuMachineId == machineId) ||
+                                cpu_family_carries_over(preferredFamily, cpuMachineId, machineId);
+    cpuMachineId              = machineId;
     Models::Batch cpuRows(modelCpu);
     while (cpu_families[i].package != 0) {
         if (cpu_family_is_eligible(&cpu_families[i], machineId)) {
             cpuRows.add(QString("%1 %2").arg(cpu_families[i].manufacturer, cpu_families[i].name), i);
             if ((baseCpuFamilyRow < 0) && cpu_family_is_base(&cpu_families[i], machineId))
                 baseCpuFamilyRow = eligibleRows;
-            if (&cpu_families[i] == preferredFamily) {
+            if (carryOver && (&cpu_families[i] == preferredFamily)) {
                 selectedCpuFamilyRow = eligibleRows;
                 preferredFound       = true;
             }

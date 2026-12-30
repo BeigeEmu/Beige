@@ -76,6 +76,7 @@ private:
 
     int                  machine_cfg_changed;
     int                  ramUnitKiB = 0;
+    int                  cpuMachineId = -1; /* the board the CPU list was last filled for */
     int                  preferredWaitStates = 0;
     bool                 preferSoftFloat = false;
     bool                 preferEcc = false;

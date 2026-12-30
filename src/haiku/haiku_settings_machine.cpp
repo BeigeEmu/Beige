@@ -773,7 +773,9 @@ private:
         const int m      = SelectedMachine();
         const int before = cpu_family->Value(static_cast<int32>(cpu_f - cpu_families));
         const int speed  = cpu_speed->Value(cpu);
+        const bool carry = (cpus_for < 0) || (cpus_for == m) || cpu_family_carries_over(&cpu_families[before], cpus_for, m);
 
+        cpus_for = m;
         cpu_family->Clear();
         int base = -1;
         for (int i = 0; cpu_families[i].package != 0; i++) {
@@ -787,7 +789,7 @@ private:
         }
         /* The machine's basic series, not just the first that fits (a V30 on
            a 286 machine), when the one before does not go on it. */
-        cpu_family->Select((cpu_family->Has(before) || (base < 0)) ? before : base);
+        cpu_family->Select(((carry && cpu_family->Has(before)) || (base < 0)) ? before : base);
         FillSpeeds((cpu_family->Value(0) == before) ? speed : 0);
     }
 
@@ -1201,6 +1203,7 @@ private:
     BTextControl   *years_offset_field = nullptr;
     BTextControl   *fixed_year_field   = nullptr;
     int             divisor            = 1024;
+    int             cpus_for           = -1; /* the board the CPU list was last filled for */
     bool            memory_shown       = false;
 
     /* What the user chose, kept while a machine or processor that cannot
