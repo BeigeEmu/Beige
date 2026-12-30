@@ -282,8 +282,11 @@ scsi_plan(bus_owner_t owners[SCSI_BUS_MAX], int mach, const int snd[], const int
        socket (pcmcia.c). */
     /* The machine adds its own SCSI only while it is the first controller
        selected, except where it is soldered on and always there. */
-    if ((scsi[0] == SCSI_CARD_INTERNAL) || !strcmp(m->internal_name, "acerx3") || !strcmp(m->internal_name, "alr6x6"))
+    const int two_chips = !strcmp(m->internal_name, "acerx3");
+    if ((scsi[0] == SCSI_CARD_INTERNAL) || two_chips || !strcmp(m->internal_name, "alr6x6"))
         scsi_plan_take(owners, &next, scsi_plan_buses(m->scsi_device, 1, 1), m->scsi_device, 1, 1);
+    if (two_chips)
+        scsi_plan_take(owners, &next, scsi_plan_buses(m->scsi_device, 2, 1), m->scsi_device, 2, 1);
     if ((snd[0] == SOUND_INTERNAL) && (m->snd_device != NULL))
         scsi_plan_take(owners, &next, scsi_plan_buses(m->snd_device, 1, 0), m->snd_device, 1, 1);
     for (int i = 0; i < SOUND_CARD_MAX; i++) {
