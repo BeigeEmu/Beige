@@ -616,6 +616,11 @@ extern int  codegen_hint_jit;
 /*Beige (Phase 3a): 0 keeps the branch over a Jcc/LOOP/JCXZ exit a full write-back
   (BEIGE_COLD_JCC=0; only x86-64 makes it a cold region)*/
 extern int  codegen_cold_jcc;
+#if defined __amd64__ || defined _M_X64
+/*Beige: whether the host has FMA, for a divide under any RC in the block
+  (codegen_fdiv_flags_fma())*/
+extern int  codegen_fdiv_has_fma(void);
+#endif
 /*Beige (Phase 1e): whether the running processor's own 0F table has the op
   (not ILLEGAL), and the hint switch is on. The recompiler's 0F tables are
   the same for every processor, so an op only some have checks this.*/
