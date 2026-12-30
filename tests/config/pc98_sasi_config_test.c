@@ -14,6 +14,7 @@ char            cassette_fname[MAX_IMAGE_PATH_LEN], cassette_mode[512];
 char           *cassette_image_history[CASSETTE_IMAGE_HISTORY];
 unsigned long   cassette_pos, cassette_srate;
 int             cassette_enable, cassette_append, cassette_pcm, cassette_ui_writeprot;
+int             headless;
 char            cart_fns[CART_NUM][MAX_IMAGE_PATH_LEN];
 char           *cart_image_history[CART_NUM][CART_IMAGE_HISTORY];
 
