@@ -77,6 +77,59 @@ pitf_sync_tsc(void)
 #endif
 }
 
+/* The AT's refresh counter (counter 1, about 66,000 periods per second) does
+   nothing but toggle bit 4 of port 61h. In mode 2 its timer is armed many
+   periods ahead, and the toggles in between are worked out when the bit or the
+   counter is looked at. */
+#define PITF_AHEAD_US 20000
+
+static ctrf_t *pitf_refresh_ctr = NULL;
+
+static __inline uint64_t
+pitf_period(const ctrf_t *ctr)
+{
+    return (uint64_t) (ctr->l ? ctr->l : 0x10000) * ctr->pit_const;
+}
+
+/* n periods of a quiet counter have passed. */
+static void
+pitf_quiet_pass(ctrf_t *ctr, uint32_t n)
+{
+    ctr->ahead -= n;
+    ctr->count = (int32_t) ((uint32_t) ctr->count + (n * (ctr->l ? ctr->l : 0x10000)));
+    if (refresh_at_enable && (n & 1))
+        ppi.pb ^= 0x10;
+}
+
+void
+pitf_refresh_sync(void)
+{
+    ctrf_t *ctr = pitf_refresh_ctr;
+
+    if ((ctr != NULL) && ctr->ahead)
+        pitf_quiet_pass(ctr, (uint32_t) timer_steps_due(&ctr->timer, pitf_period(ctr), ctr->ahead));
+}
+
+/* Before a counter is read or changed: its timer is due at its next event. */
+static void
+pitf_ctr_settle(ctrf_t *ctr)
+{
+    if (!ctr->ahead)
+        return;
+
+    const uint64_t period = pitf_period(ctr);
+
+    pitf_quiet_pass(ctr, (uint32_t) timer_steps_due(&ctr->timer, period, ctr->ahead));
+
+    if (ctr->ahead) {
+        const uint128_t next = (((uint128_t) ctr->timer.ts_integer << 32) | ctr->timer.ts_frac) -
+                               ((uint128_t) period * ctr->ahead);
+
+        ctr->ahead = 0;
+        timer_set_steps(&ctr->timer, next, period, 0);
+    }
+}
+
 static void
 pitf_ctr_set_out(ctrf_t *ctr, int out, void *priv)
 {
@@ -129,7 +182,13 @@ pitf_ctr_set_out_func(void *data, int counter_id, void (*func)(int new_out, int 
     pitf_t *pit = (pitf_t *) data;
     ctrf_t *ctr = &pit->counters[counter_id];
 
+    pitf_ctr_settle(ctr);
     ctr->out_func = func;
+    ctr->quiet    = (func == pit_refresh_timer_at);
+    if (ctr->quiet)
+        pitf_refresh_ctr = ctr;
+    else if (pitf_refresh_ctr == ctr)
+        pitf_refresh_ctr = NULL;
 }
 
 void
@@ -140,6 +199,7 @@ pitf_ctr_set_using_timer(void *data, int counter_id, int using_timer)
 
     pitf_t *pit      = (pitf_t *) data;
     ctrf_t *ctr      = &pit->counters[counter_id];
+    pitf_ctr_settle(ctr);
     ctr->using_timer = using_timer;
 }
 
@@ -317,6 +377,8 @@ pitf_ctr_set_gate(void *data, int counter_id, int gate)
     pitf_t *pit = (pitf_t *) data;
     ctrf_t *ctr = &pit->counters[counter_id];
 
+    pitf_ctr_settle(ctr);
+
     if (ctr->disabled) {
         ctr->gate = gate;
         return;
@@ -330,6 +392,11 @@ pitf_over(ctrf_t *ctr, void *priv)
 {
     pitf_t *pit = (pitf_t *)priv;
     int l = ctr->l ? ctr->l : 0x10000;
+
+    /* The periods the timer was armed past. */
+    if (ctr->ahead)
+        pitf_quiet_pass(ctr, ctr->ahead);
+
     if (ctr->disabled) {
         ctr->count += 0xffff;
         if (ctr->using_timer)
@@ -349,8 +416,13 @@ pitf_over(ctrf_t *ctr, void *priv)
             break;
         case 2: /*Rate generator*/
             ctr->count += l;
-            if (ctr->using_timer)
-                timer_advance_u64(&ctr->timer, (uint64_t) (l * ctr->pit_const));
+            if (ctr->using_timer) {
+                const uint64_t period = pitf_period(ctr);
+
+                if (ctr->quiet && ctr->enabled && period)
+                    ctr->ahead = (uint32_t) ((PITF_AHEAD_US * TIMER_USEC) / period);
+                timer_advance_u64(&ctr->timer, period * (ctr->ahead + 1ULL));
+            }
             pitf_ctr_set_out(ctr, 0, pit);
             pitf_ctr_set_out(ctr, 1, pit);
             break;
@@ -456,6 +528,8 @@ pitf_write(uint16_t addr, uint8_t val, void *priv)
 
     cycles -= ISA_CYCLES(8);
     pitf_sync_tsc();
+    for (uint8_t i = 0; i < NUM_COUNTERS; i++)
+        pitf_ctr_settle(&dev->counters[i]);
 
     switch (addr & 3) {
         case 3: /* control */
@@ -613,6 +687,7 @@ pitf_read(uint16_t addr, void *priv)
         case 1:
         case 2: /* The actual timers. */
             ctr = &dev->counters[t];
+            pitf_ctr_settle(ctr);
 
             if (ctr->do_read_status) {
                 ctr->do_read_status = 0;
@@ -708,6 +783,7 @@ void
 pitf_device_reset(pitf_t *dev)
 {
     for (uint8_t i = 0; i < NUM_COUNTERS; i++) {
+        pitf_ctr_settle(&dev->counters[i]);
         timer_disable(&dev->counters[i].timer);
         ctr_reset(&dev->counters[i]);
     }
@@ -733,6 +809,7 @@ pitf_set_pit_const(void *data, uint64_t pit_const)
 
     for (uint8_t i = 0; i < NUM_COUNTERS; i++) {
         ctr = &pit->counters[i];
+        pitf_ctr_settle(ctr);
         ctr->pit_const = pit_const * (uint64_t) ((ctr->clock_div > 1) ? ctr->clock_div : 1);
     }
 }
@@ -746,6 +823,8 @@ pitf_ctr_set_clock_div(void *data, int counter_id, int div)
     pitf_t *pit = (pitf_t *) data;
     ctrf_t *ctr = &pit->counters[counter_id];
     int     old = (ctr->clock_div > 1) ? ctr->clock_div : 1;
+
+    pitf_ctr_settle(ctr);
 
     ctr->clock_div = (div > 1) ? div : 1;
     ctr->pit_const = (ctr->pit_const / (uint64_t) old) * (uint64_t) ctr->clock_div;
@@ -769,6 +848,11 @@ pitf_close(void *priv)
         pit_devs[1].data = NULL;
     if (dev == pit_ps2_watchdog)
         pit_ps2_watchdog = NULL;
+
+    for (uint8_t i = 0; (dev != NULL) && (i < NUM_COUNTERS); i++) {
+        if (pitf_refresh_ctr == &dev->counters[i])
+            pitf_refresh_ctr = NULL;
+    }
 
     if (dev != NULL)
         free(dev);

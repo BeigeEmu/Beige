@@ -58,6 +58,8 @@ typedef struct ctrf_t {
     int      clock_div; /* see ctr_t; the constant above already includes it */
 
     pc_timer_t timer;
+    int        quiet; /* AT refresh: its output only toggles port 61h bit 4 */
+    uint32_t   ahead; /* periods the timer is armed past the next one */
 
     void (*load_func)(uint8_t new_m, int new_count);
     void (*out_func)(int new_out, int old_out, void *priv);
@@ -72,6 +74,10 @@ typedef struct pitf_t {
 
     void *dev_priv;
 } pitf_t;
+
+/* Bring the AT refresh toggle (ppi.pb bit 4) up to date before it is looked
+   at, or before refresh_at_enable changes. */
+extern void pitf_refresh_sync(void);
 
 extern void pitf_device_reset(pitf_t *dev);
 

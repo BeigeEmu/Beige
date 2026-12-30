@@ -186,6 +186,41 @@ timer_get_remaining_u64(pc_timer_t *timer)
     return 0;
 }
 
+/*A periodic timer whose events nobody sees until something else is looked at
+  can be armed "ahead" steps past its next event, which are then worked out
+  when they are needed: how many of those have passed by now. The event the
+  timer is armed for is never counted, it is the callback's.
+  It counts what single events would have done by now: those in the cycles run
+  so far or, in a timer callback, those due before that callback.*/
+static __inline uint64_t
+timer_steps_due(const pc_timer_t *timer, uint64_t step, uint64_t ahead)
+{
+    if (!ahead)
+        return 0;
+
+    const uint128_t next = (((uint128_t) timer->ts_integer << 32) | timer->ts_frac) - ((uint128_t) step * ahead);
+    const uint128_t now  = timer_cb_active ? timer_cb_ts : (((uint128_t) tsc + 1) << 32);
+    const int128_t  past = (int128_t) (now - next);
+
+    if (past <= 0)
+        return 0;
+    if (past > (int128_t) ((uint128_t) step * (ahead - 1)))
+        return ahead;
+    return (((uint64_t) past - 1) / step) + 1;
+}
+
+/*Arm the timer for the event "ahead" steps after the one at next (32:32 format)*/
+static __inline void
+timer_set_steps(pc_timer_t *timer, uint128_t next, uint64_t step, uint64_t ahead)
+{
+    const uint128_t ts = next + ((uint128_t) step * ahead);
+
+    timer_disable(timer);
+    timer->ts_integer = (uint64_t) (ts >> 32);
+    timer->ts_frac    = (uint32_t) ts;
+    timer_enable(timer);
+}
+
 /*Set timer callback function*/
 static __inline void
 timer_set_callback(pc_timer_t *timer, void (*callback)(void *priv))

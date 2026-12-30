@@ -27,6 +27,7 @@
 #include <beige/pic.h>
 #include <beige/timer.h>
 #include <beige/pit.h>
+#include <beige/pit_fast.h>
 #include <beige/device.h>
 #include <beige/plat_unused.h>
 #include <beige/port_92.h>
@@ -746,8 +747,10 @@ stpc_reg_write(uint16_t addr, uint8_t val, void *priv)
             case 0x56:
             case 0x57:
                 pic_elcr_write(dev->reg_offset, val, (dev->reg_offset & 1) ? &pic2 : &pic);
-                if (dev->reg_offset == 0x57)
+                if (dev->reg_offset == 0x57) {
+                    pitf_refresh_sync();
                     refresh_at_enable = (val & 0x01);
+                }
                 break;
 
             case 0x59:
@@ -991,6 +994,7 @@ stpc_init(const device_t *info)
     device_add(&port_92_pci_device);
 
     pic_elcr_io_handler(0);
+    pitf_refresh_sync();
     refresh_at_enable = 0;
 
     return dev;
