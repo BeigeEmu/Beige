@@ -63,11 +63,19 @@ STUB_FUNC(i2c_gpio_get_scl)
 STUB_FUNC(i2c_gpio_get_sda)
 STUB_FUNC(i2c_gpio_init)
 STUB_FUNC(i2c_gpio_set)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(io_removehandler)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(io_sethandler)
+#endif
 STUB_FUNC(mem_mapping_add)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(mem_mapping_disable)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(mem_mapping_set_addr)
+#endif
 STUB_FUNC(mem_mapping_set_handler)
 STUB_FUNC(mem_mapping_set_write_l_run)
 STUB_FUNC(pci_add_card)
@@ -77,13 +85,19 @@ STUB_FUNC(pci_irq)
 STUB_FUNC(rom_init)
 STUB_FUNC(rom_present)
 STUB_FUNC(svga_close)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_in)
+#endif
 STUB_FUNC(svga_init)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_out)
+#endif
 STUB_FUNC(svga_read_linear)
 STUB_FUNC(svga_readl_linear)
 STUB_FUNC(svga_readw_linear)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_recalctimings)
+#endif
 STUB_FUNC(svga_render_15bpp_highres)
 STUB_FUNC(svga_render_15bpp_lowres)
 STUB_FUNC(svga_render_16bpp_highres)
@@ -101,7 +115,9 @@ STUB_FUNC(svga_render_8bpp_lowres)
 STUB_FUNC(svga_render_blank)
 STUB_FUNC(svga_set_ramdac_type)
 STUB_FUNC(svga_vert_int_active)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_vert_int_crtc_write)
+#endif
 STUB_FUNC(svga_write_linear)
 STUB_FUNC(svga_writel_linear)
 STUB_FUNC(svga_writew_linear)

@@ -1895,6 +1895,137 @@ test_vga(void)
     CHECK(!((vgacore_t *) main3->svga.vgacore)->ext.no_border, "CR33 bit 5 clear: no border");
 }
 
+/* The locks of the VGA's registers (CR33 bits 1, 4 and 6, CR35 bits 4 and 5), the bank and display
+   start fields that override each other, and the VGA window under GR06, CR31 and 3C3h. All of it on
+   the core the card runs on. */
+static void
+test_vga_side(void)
+{
+    const int locks = v->chip != S3_TRIO3D2X;
+    uint8_t   old[0x19];
+    uint8_t   ar3;
+
+    unlock();
+    crtc(0x33, 0x00);
+    crtc(0x35, 0x00);
+    crtc(0x11, 0x00);
+    for (int i = 0; i <= 0x18; i++)
+        old[i] = crtc_in(i);
+
+    /* CR35 bit 5: the horizontal timing (not CR1 on the GX2 and the MX); bit 4: the vertical one. */
+    crtc(0x35, 0x30);
+    for (int i = 0; i <= 0x18; i++) {
+        static const uint8_t vert[0x19] = { [0x06] = 0xff, [0x07] = 0xad, [0x09] = 0x20, [0x10] = 0xff,
+                                            [0x11] = 0x0f, [0x15] = 0xff, [0x16] = 0xff, [0x17] = 0x04 };
+        uint8_t              lock = (i <= 5) ? 0xff : vert[i];
+        const uint8_t        w    = old[i] ^ ((i == 0x11) ? 0x7f : 0xff);
+
+        if (!locks || ((i == 1) && gx2core()))
+            lock = 0x00;
+        crtc(i, w);
+        CHECK(crtc_in(i) == ((old[i] & lock) | (w & ~lock)), "CR%02X locked: %02x, was %02x, written %02x", i, crtc_in(i), old[i], w);
+        crtc(0x35, 0x00);
+        crtc(i, old[i]);
+        CHECK(crtc_in(i) == old[i], "CR%02X unlocked: %02x", i, crtc_in(i));
+        crtc(0x35, 0x30);
+    }
+    crtc(0x35, 0x00);
+
+    /* CR33 bit 1 frees bits 1 and 6 of CR7 from CR11 bit 7. */
+    crtc(0x07, 0x00);
+    crtc(0x11, 0x80);
+    crtc(0x07, 0xff);
+    CHECK(crtc_in(0x07) == 0x10, "CR7 under CR11 bit 7: %02x", crtc_in(0x07));
+    crtc(0x33, 0x02);
+    crtc(0x07, 0xff);
+    CHECK(crtc_in(0x07) == (locks ? 0x52 : 0x10), "CR7 with CR33 bit 1: %02x", crtc_in(0x07));
+    crtc(0x33, 0x00);
+    crtc(0x07, 0x00);
+    CHECK((crtc_in(0x07) & 0x42) == (locks ? 0x42 : 0x00), "CR7 protected again: %02x", crtc_in(0x07));
+    crtc(0x11, 0x00);
+    crtc(0x07, old[0x07]);
+    crtc(0x11, old[0x11]);
+
+    /* CR33 bit 4 locks the DAC, bit 6 the palette: a locked write still turns the flip-flop. */
+    out(0x3c6, 0xff);
+    crtc(0x33, 0x10);
+    out(0x3c6, 0x0f);
+    CHECK(in(0x3c6) == (locks ? 0xff : 0x0f), "the DAC mask locked: %02x", in(0x3c6));
+    crtc(0x33, 0x00);
+    out(0x3c6, 0xff);
+    attr(3, 0x15);
+    crtc(0x33, 0x40);
+    attr(3, 0x2a);
+    ar3 = sv->attrregs[3];
+    CHECK(ar3 == (locks ? 0x15 : 0x2a), "AR03 locked: %02x", ar3);
+    in(0x3da);
+    out(0x3c0, 0x03);
+    out(0x3c0, 0x2a);
+    out(0x3c0, 0x33); /* an index: overscan is AR11, with bit 5 */
+    out(0x3c0, 0x00);
+    CHECK((sv->attraddr & 0x1f) == 0x13, "the flip-flop after a locked write: index %02x", sv->attraddr);
+    crtc(0x33, 0x00);
+    attr(3, 3);
+
+    /* CR31 bit 0 at 0: no bank. CR6A over CR35 and CR51. */
+    seq(4, 0x0e);
+    gdc(6, 0x05);
+    crtc(0x31, 0x08);
+    crtc(0x35, 0x05);
+    CHECK(sv->write_bank == (locks ? 0u : 0x50000u), "the bank with CR31 bit 0 clear: %x", sv->write_bank);
+    crtc(0x31, 0x09);
+    CHECK(sv->write_bank == 0x50000u, "the bank from CR35: %x", sv->write_bank);
+    crtc(0x6a, 0x03);
+    CHECK((sv->write_bank == 0x30000u) && (sv->read_bank == 0x30000u), "the bank from CR6A: %x", sv->write_bank);
+    crtc(0x6a, 0x00);
+    crtc(0x35, 0x00);
+
+    /* The start address: CR69, or with it 0 CR31 bits 4-5 and CR51 bits 0-1. Each keeps what was written. */
+    crtc(0x31, 0x18);
+    crtc(0x51, 0x02);
+#define START_HI() (legacy ? (sv->memaddr_latch >> 16) : (((vgacore_t *) sv->vgacore)->ext.start_hi >> 16))
+    crtc(0x67, 0x00);
+    svga_recalctimings(sv);
+    CHECK(START_HI() == 0x9, "the start from CR31 and CR51: %x", START_HI());
+    crtc(0x69, 0x02);
+    CHECK(START_HI() == 0x2, "the start from CR69: %x", START_HI());
+    CHECK((crtc_in(0x31) == 0x18) && (crtc_in(0x51) == 0x02), "CR31 %02x, CR51 %02x", crtc_in(0x31), crtc_in(0x51));
+    crtc(0x31, 0x08);
+    crtc(0x51, 0x00);
+    CHECK((START_HI() == 0x2) && (crtc_in(0x69) == 0x02), "CR69 kept: %x, %02x", START_HI(), crtc_in(0x69));
+    crtc(0x69, 0x00);
+    CHECK(START_HI() == 0x0, "the start at 0: %x", START_HI());
+#undef START_HI
+
+    /* CR31 bit 3: A0000h, whatever GR06 and the RAM enable's writes say. */
+    gdc(6, 0x0e);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000) && (sv->mapping.size == 0x10000), "the window with CR31 bit 3: %x", sv->mapping.base);
+    out(0x3c2, 0x2d);
+    out(0x3c2, 0x2f);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the window after 3C2h: %x", sv->mapping.base);
+    crtc(0x31, 0x00);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "the window from GR06: %x", sv->mapping.base);
+    /* The old memory-mapped registers at A0000h leave the text window alone, and take the graphics one. */
+    crtc(0x53, 0x10);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "the text window beside MMIO");
+    gdc(6, 0x05);
+    CHECK(!sv->mapping.enable && v->mmio_mapping.enable && (v->mmio_mapping.base == 0xa0000), "MMIO over the graphics window");
+    crtc(0x53, 0x08);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the graphics window back");
+
+    /* 3C3h: the ViRGE and the VX turn the VGA off with it. */
+    out(0x3c3, 0x00);
+    if ((v->chip == S3_VIRGE) || (v->chip == S3_VIRGEVX)) {
+        CHECK(!(in(0x3c3) & 0x01) && !sv->mapping.enable, "the VGA off");
+        gdc(6, 0x0e);
+        gdc(6, 0x05);
+        CHECK(!sv->mapping.enable, "GR06 with the VGA off");
+    } else
+        CHECK(sv->mapping.enable, "3C3h on a card without it");
+    out(0x3c3, 0x01);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the VGA back on");
+}
+
 /* A reset puts the registers back; the core draws from them as they are then. */
 static void
 test_reset(void)
@@ -1970,6 +2101,11 @@ main(int argc, char **argv)
         test_io_map();
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        test_vga_side();
+        if (twin) {
+            use(main3);
+            setup_regs();
+        }
         test_banks();
         test_linear();
         if (!legacy) {
