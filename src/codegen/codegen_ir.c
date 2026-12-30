@@ -1107,6 +1107,11 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
         }
 
         if (uop->type & UOP_TYPE_JUMP) {
+            /*From here on this is the uop's link in its own destination's
+              list. Until now it headed the list of jumps to this uop, which
+              are done: left in, they would be sent on to that destination*/
+            uop->jump_list_next = -1;
+
             if (uop->jump_dest_uop == ir->wr_pos) {
                 if (jump_target_at_end == -1)
                     jump_target_at_end = c;
