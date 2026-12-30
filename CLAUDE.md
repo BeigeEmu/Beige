@@ -950,20 +950,34 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   apertures); bank CR6A + CR42 1:0; DDC on CRAA as on the Savage3D; subsystem IDs in CR95-CR98 (the vendor half is
   what the BIOS writes, the other inferred); SR29 holds R[2], N[6], M[8] of the pixel clock in bits 0-2
   (`savage_dclk()`); status words 0 when idle. The PCI revision is not known (reads 0). `s3_savage_bci_write()` drops
-  its commands, so no driver's 2D or 3D works until stage 2. Verified on the AX6BC: six BIOSes, CARDTEST's VBECHK
+  its commands at this stage (2D came with stage 2, 3D with stage 4, both below). Verified on the AX6BC: six BIOSes, CARDTEST's VBECHK
   (63 of 63 at 64 MB) and VGACHK, S3DFLASH 1.15. VBE 4F06 on a mode whose lines are too short for the memory size
   ends in a divide overflow: S3's BIOS (Savage4's too), not Beige.
   2026-12-29 (branch `savage2000-2d`, living notes `Docs\Markdown\handoff-savage2000.md`): the Savage2000's stage 2,
-  the desktop: BCI, status, tiled surfaces, streams and overlay; no 3D. The 2D commands are the Savage4's; its own:
+  the desktop: BCI, status, tiled surfaces, streams and overlay. The 2D commands are the Savage4's; its own:
   set-register units (3 = MM8100, 5 = MM8000), 4 KB tiles (128 bytes x 32 lines), surfaces 0-5 in BARs 2-4, status at
   MM48C60 (0 = idle), the primary on with CR67 bit 3 and the linear stride from the CRTC offset, command DMA A8h
   (4 KB) and E8h (whole pages), one more word for bitmap patterns, no source reduction but by the 3D engine. GDICHK
-  and DDCHK at 8/16/32 bpp on Windows 98 SE, NT 4.0 (SP6a needed by S3's miniport) and 2000. Open: S3's Windows 98
-  driver shrinks video with the 3D engine (garbage until stage 4), Windows 98 standby on an APM board stays on a
+  and DDCHK at 8/16/32 bpp on Windows 98 SE, NT 4.0 (SP6a needed by S3's miniport) and 2000. S3's Windows 98
+  driver shrinks video with the 3D engine (stage 4). Open: Windows 98 standby on an APM board stays on a
   text screen. Fixed on the way, every Savage: a line's command carries its clip words, taken for coordinates before;
   the Savage4 sends no colour word for a line whose ROP takes none (the Savage3D's driver does, the Savage2000's
   clears the flag). A line's count is its pixels, one more with bit 26; S3's Windows 98 Savage4 driver 4.11.01.8007
   adds an end pixel of its own (its Windows 2000 driver doesn't).
+  2026-12-29 (branch `savage2000-3d-cpu`, register list `3D registers.md` beside the report above): the Savage2000's stage 4,
+  3D on one host core, `vid_s3_savage2000_3d.c` (its registers and pipeline are its own; no GPU lane or render threads yet, no
+  transform and lighting: S3's drivers do that on the CPU unless forced). `savage2000_state()` turns the unit 4 registers into
+  a draw state, `savage2000_combine()` runs the two combiners. What the drivers don't tell and pictures settled: flat shading takes
+  the last vertex (S3's Direct3D drivers rotate only some triangle lists for it, so FLATSTRP, and FLATGOUR on Windows 98, differ:
+  theirs); 4164h bit 14 = pixel centres at whole coordinates; depth modes 6:5 0 = W, 1 = OpenGL's perspective, 2 = Z; levels
+  below 4x4 live in the 4x4 level's block; alpha word bit 20 alone uses input D; 416Bh's bottom row is the last from OpenGL and
+  MeTaL but the one after it from Direct3D (told apart by 4167h, a guess). `B0000000h` flips the page at the retrace,
+  `B0600000h` at once; `9Axxxxxxh` is a third event tag (MM48C6C, shadow word 3) that shows once the flip before it is taken; with
+  buffers numbered in 5071h bits 29:28 (Direct3D's triple buffering) a new start waits, with all commands behind it, until the last
+  one is shown (`savage2000_flip_held()`). A texture on both units of a pair takes the first unit's coordinates
+  only when the vertices lack the second's set (trilinear filtering); with both sets it is embossing. `C8000000h` is the scaled copy. Not emulated: draws with indices (88h; no driver sends them), the copy's
+  mirror and key styles. Checked on XEON3DPC with VIDTEX's Direct3D and OpenGL cases on Windows 98 SE and 2000, Unreal
+  Tournament (MeTaL), Quake II and III (OpenGL) and 3DMark 2000 (Direct3D).
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,

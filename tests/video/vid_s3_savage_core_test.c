@@ -2155,17 +2155,17 @@ test_savage2000(void)
 }
 
 /* A byte of a Savage2000 tiled surface: 4 KB tiles, 128 bytes by 32 lines, of 8x8-pixel blocks in
-   rows; a block is two columns of 4 pixels, each 8 rows top to bottom. */
+   rows; with an even number of tiles a row, the odd rows' tiles are swapped in pairs. */
 static uint32_t
 s2k_tiled(uint32_t base, int tiles, int x, int y, int b)
 {
     const int tw = 128 / b;
-    uint32_t  a  = base + (uint32_t) ((y / 32) * tiles + x / tw) * 4096;
+    uint32_t  a  = base + (uint32_t) (((y / 32) * tiles + x / tw) ^ ((tiles % 2) ? 0 : ((y / 32) % 2))) * 4096;
 
     x %= tw;
     y %= 32;
     a += (uint32_t) (((y / 8) * (tw / 8) + x / 8) * 64 * b);
-    return a + (uint32_t) ((((x % 8) / 4) * 32 + (y % 8) * 4 + (x % 4)) * b);
+    return a + (uint32_t) (((y % 8) * 8 + (x % 8)) * b);
 }
 
 static void
@@ -2637,6 +2637,858 @@ test_savage2000_overlay(void)
     BOTH(mm(0x81fc, 0));
 }
 
+/* ---- the Savage2000's 3D engine ---- */
+
+#define S3D_FB 0x100000u /* the target, 4 tiles of 32 lines a row: 256 x 256 at 16 bpp, 128 at 32 */
+#define S3D_ZB 0x140000u
+#define S3D_TX 0x180000u
+#define S3D_PL 0x1f0000u
+
+static int s3d_32; /* target and depth buffer of 32 bits a pixel */
+
+typedef struct {
+    float    x, y, z, w;
+    uint32_t c, s;
+    float    u, v, u1, v1;
+} s3d_vtx_t;
+
+static void
+s3d_reg(uint32_t r, uint32_t val)
+{
+    s3_savage_bci_write(v, 0x96000000u | r);
+    s3_savage_bci_write(v, val);
+}
+
+static uint32_t
+s3d_f(float f)
+{
+    uint32_t u;
+
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+/* Vertices with everything but the normal: X Y Z W, diffuse, specular, two coordinate pairs. */
+static void
+s3d_draw(int type, const s3d_vtx_t *p, int n)
+{
+    s3_savage_bci_write(v, 0x80000664u | ((uint32_t) type << 25) | ((uint32_t) n << 16));
+    for (int i = 0; i < n; i++) {
+        const uint32_t d[10] = { s3d_f(p[i].x), s3d_f(p[i].y), s3d_f(p[i].z), s3d_f(p[i].w), p[i].c, p[i].s,
+                                 s3d_f(p[i].u), s3d_f(p[i].v), s3d_f(p[i].u1), s3d_f(p[i].v1) };
+
+        for (int k = 0; k < 10; k++)
+            s3_savage_bci_write(v, d[k]);
+    }
+}
+
+static uint32_t
+s3d_get(int x, int y)
+{
+    if (s3d_32)
+        return *(uint32_t *) &sv->vram[s2k_tiled(S3D_FB, 4, x, y, 4)];
+    return *(uint16_t *) &sv->vram[s2k_tiled(S3D_FB, 4, x, y, 2)];
+}
+
+static uint32_t
+s3d_getz(int x, int y)
+{
+    if (s3d_32)
+        return *(uint32_t *) &sv->vram[s2k_tiled(S3D_ZB, 4, x, y, 4)];
+    return *(uint16_t *) &sv->vram[s2k_tiled(S3D_ZB, 4, x, y, 2)];
+}
+
+static void
+s3d_clear(uint32_t c, uint32_t z)
+{
+    for (uint32_t a = 0; a < 0x20000; a += s3d_32 ? 4 : 2) {
+        if (s3d_32) {
+            *(uint32_t *) &sv->vram[S3D_FB + a] = c;
+            *(uint32_t *) &sv->vram[S3D_ZB + a] = z;
+        } else {
+            *(uint16_t *) &sv->vram[S3D_FB + a] = c;
+            *(uint16_t *) &sv->vram[S3D_ZB + a] = z;
+        }
+    }
+}
+
+/* Plain drawing: diffuse only, no depth test, clipped to 128 x 128. */
+static void
+s3d_init(int bits32)
+{
+    s3d_32 = bits32;
+    for (uint32_t r = 0x4140; r <= 0x41b6; r++)
+        s3d_reg(r, 0);
+    s3d_reg(0x413c, 0xd682959fu);
+    s3d_reg(0x413d, 0x959fa607u);
+    s3d_reg(0x413e, 0xa607d682u);
+    s3d_reg(0x413f, 0x88778877u);
+    s3d_reg(0x4164, 0xe40048c0u);
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | (bits32 ? 0x80000004u : 4));
+    s3d_reg(0x416a, 0x04000000u);
+    s3d_reg(0x416b, 0x08000000u | (127u << 11) | 127u);
+    s3d_reg(0x416c, 0x02010000u | (S3D_ZB >> 12) | (bits32 ? 0x80000000u : 0));
+    s3d_reg(0x416d, 0x00000fa7u);
+    s3d_reg(0x4180, 0x0380ff10u);
+    s3d_reg(0x4181, 0x1001u);
+    s3d_reg(0x4182, S3D_PL | 3);
+    s3d_reg(0x41b3, 0x40600002u); /* diffuse */
+    s3d_reg(0x41b4, 0x00206002u);
+    s3d_reg(0x41b5, 0x40600002u);
+    s3d_reg(0x41b6, 0x00206002u);
+}
+
+/* A square fan with one colour, 16 to 48 both ways, coordinates 0 to 1. */
+static void
+s3d_square(uint32_t c, uint32_t s, float z)
+{
+    const s3d_vtx_t q[4] = {
+        { 16, 16, z, 1, c, s, 0, 0, 0, 0 }, { 48, 16, z, 1, c, s, 1, 0, 1, 0 },
+        { 48, 48, z, 1, c, s, 1, 1, 1, 1 }, { 16, 48, z, 1, c, s, 0, 1, 0, 1 }
+    };
+
+    s3d_draw(2, q, 4);
+}
+
+static uint32_t
+s3d_565(uint32_t c)
+{
+    return ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+}
+
+static int
+s3d_near(uint32_t a, uint32_t b, int tol)
+{
+    for (int sh = 0; sh < 32; sh += 8) {
+        if (abs((int) ((a >> sh) & 0xff) - (int) ((b >> sh) & 0xff)) > tol)
+            return 0;
+    }
+    return 1;
+}
+
+/* Texture unit n: a texture of 2^wl x 2^hl, format f, one level. */
+static void
+s3d_tex(int n, uint32_t ctrl, int wl, int hl, int f, uint32_t addr)
+{
+    const uint32_t r = 0x4183u + (uint32_t) n * 12;
+
+    s3d_reg(r, 0x00800000u | ctrl | ((uint32_t) MAX(wl, hl) << 6));
+    s3d_reg(r + 1, (uint32_t) (wl | (hl << 4) | (f << 8)));
+    for (uint32_t i = 0; i < 10; i++)
+        s3d_reg(r + 2 + i, addr);
+}
+
+/* Where a texel is, from the bits S3's drivers put it at: field widths and positions by texel size. */
+static uint32_t
+s3d_texel_at(int bits, int w, int h, int x, int y)
+{
+    const int tw = (bits == 32) ? 32 : ((bits == 4) ? 128 : 64);
+    const int th = (bits == 32 || bits == 16) ? 32 : 64;
+    const int bw = (bits == 8) ? 16 : 8; /* the unit that goes line by line */
+    const int cw = MAX(MIN(w, tw), ((bits <= 8) || (bits == 88)) ? 16 : 8), ch = MAX(MIN(h, th), (bits == 4) ? 16 : 8);
+    const int nt = MAX(w / cw, 1);
+    const int tx = x % cw, ty = y % ch;
+    uint32_t  a, tile;
+
+    if (bits == 4) { /* 16 x 16 texels are 4 x 4 blocks of 8 bytes */
+        a = (uint32_t) (((ty / 16) * (cw / 16) + tx / 16) * 128 + ((ty % 16) / 4) * 32 + ((tx % 16) / 4) * 8);
+        tile = (uint32_t) (cw * ch / 2);
+    } else if (bits == 88) { /* 16 x 8 texels are 4 x 2 blocks of 16 bytes */
+        a = (uint32_t) (((ty / 8) * (cw / 16) + tx / 16) * 128 + ((ty % 8) / 4) * 64 + ((tx % 16) / 4) * 16);
+        tile = (uint32_t) (cw * ch);
+    } else {
+        a = (uint32_t) (((ty / 8) * (cw / bw) + tx / bw) * bw * 8 + (ty % 8) * bw + tx % bw) * (uint32_t) (bits / 8);
+        tile = (uint32_t) (cw * ch * bits / 8);
+    }
+    a += (uint32_t) ((y / ch) * nt + x / cw) * tile;
+    if ((w > tw) && (h > th) && ((y / ch) & 1))
+        a ^= 4096;
+    return a;
+}
+
+static void
+test_savage2000_3d(void)
+{
+    if (v->chip != SAVAGE_2000)
+        return;
+
+    for (int b32 = 0; b32 < 2; b32++) {
+        const uint32_t bg = b32 ? 0x00102030u : 0x1234u;
+        int            in = 0, out = 0;
+
+        /* Which pixels a square covers: 16 to 47, both triangles once (added on black). */
+        s3d_init(b32);
+        s3d_clear(bg, 0);
+        s3d_square(0xff40c080u, 0, 0.5f);
+        for (int y = 0; y < 128; y++) {
+            for (int x = 0; x < 128; x++) {
+                const int is = (x >= 16) && (x < 48) && (y >= 16) && (y < 48);
+                const uint32_t want = is ? (b32 ? 0xff40c080u : s3d_565(0xff40c080u)) : bg;
+
+                if (s3d_get(x, y) != want)
+                    is ? in++ : out++;
+            }
+        }
+        CHECK(!in && !out, "a square at %d bpp: %d pixels wrong inside, %d outside", b32 ? 32 : 16, in, out);
+        s3d_clear(0, 0);
+        s3d_reg(0x4180, 0x0390ff11u); /* one, one */
+        s3d_square(0xff080808u, 0, 0.5f);
+        in = 0;
+        for (int i = 0; i < 32; i++)
+            in += (s3d_get(16 + i, 16 + i) != (b32 ? 0xff080808u : s3d_565(0x080808u))) + (s3d_get(16 + i, 47 - i) != (b32 ? 0xff080808u : s3d_565(0x080808u)));
+        CHECK(!in, "the diagonals drawn once: %d wrong", in);
+
+        /* The clip rectangle, both corners inside it. */
+        s3d_init(b32);
+        s3d_clear(bg, 0);
+        s3d_reg(0x416a, 0x04000000u | (20u << 11) | 18u);
+        s3d_reg(0x416b, 0x08000000u | (40u << 11) | 30u);
+        s3d_square(0xffffffffu, 0, 0.5f);
+        CHECK(s3d_get(18, 20) != bg && s3d_get(30, 40) != bg && s3d_get(17, 20) == bg && s3d_get(18, 19) == bg &&
+                  s3d_get(31, 40) == bg && s3d_get(30, 41) == bg, "clip rectangle");
+        /* The Direct3D drivers' bottom is the row after the last. */
+        s3d_reg(0x416a, 0x05000000u);
+        s3d_reg(0x416b, 0x08000000u | (40u << 11) | 127u);
+        for (int d3d = 0; d3d < 2; d3d++) {
+            s3d_reg(0x4167, d3d ? 0x00249249u : 0);
+            s3d_clear(0, 0xffff);
+            s3d_square(0xffffffffu, 0, 0.25f);
+            CHECK(s3d_get(20, 39) != 0, "the last row is not drawn (%d)", d3d);
+            CHECK((s3d_get(20, 40) != 0) == !d3d, "the row at the bottom value: %x (%d)", s3d_get(20, 40), d3d);
+        }
+        s3d_reg(0x4167, 0);
+        s3d_reg(0x416b, 0xf8000000u | (127u << 11) | 127u);
+        s3d_clear(bg, 0);
+        s3d_square(0xffffffffu, 0, 0.5f);
+        CHECK(s3d_get(30, 30) == bg, "colour writes off");
+
+        /* The depth tests, less one in 2:0; the write is 416Ch bit 17. */
+        for (int f = 0; f < 8; f++) {
+            for (int k = 0; k < 3; k++) {
+                static const int pass[8][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 1, 1, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 0, 1, 1 }, { 1, 1, 1 } };
+                const float    z   = 0.25f * (float) (k + 1);
+                const uint32_t mid = (uint32_t) (0.5 * (b32 ? 16777215.0 : 65535.0)), zw = (uint32_t) (z * (b32 ? 16777215.0 : 65535.0));
+
+                s3d_init(b32);
+                s3d_clear(bg, mid | (b32 ? 0x77000000u : 0));
+                s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+                s3d_reg(0x416d, 0x00000fa0u | (uint32_t) f);
+                s3d_square(0xffffffffu, 0, z);
+                CHECK((s3d_get(20, 20) != bg) == pass[f][k], "depth test %d with %d", f, k);
+                CHECK(s3d_getz(20, 20) == ((pass[f][k] ? zw : mid) | (b32 ? 0x77000000u : 0)), "depth written, test %d with %d: %x", f, k, s3d_getz(20, 20));
+            }
+        }
+        s3d_init(b32);
+        s3d_clear(bg, 0x1111);
+        s3d_reg(0x416d, 0x00000fa4u);
+        s3d_square(0xffffffffu, 0, 0.75f);
+        CHECK(s3d_get(20, 20) != bg && s3d_getz(20, 20) == 0x1111, "the depth is not written with bit 17 clear");
+        /* The bias brings it nearer. */
+        s3d_clear(bg, (uint32_t) (0.5 * (b32 ? 16777215.0 : 65535.0)));
+        s3d_reg(0x416d, 0x00000fa1u);
+        s3d_square(0xffffffffu, 0, 0.5f);
+        CHECK(s3d_get(20, 20) == bg, "less with the same depth");
+        s3d_reg(0x417b, 1);
+        s3d_square(0xffffffffu, 0, 0.5f);
+        CHECK(s3d_get(20, 20) != bg, "less with the same depth and a bias");
+        /* W: 1/64 in the vertices against a farthest W of 100 (7 bits) is a half. */
+        s3d_init(b32);
+        s3d_clear(bg, 0);
+        s3d_reg(0x4164, 0xe4004880u);
+        s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+        s3d_reg(0x416d, 0x27u | (((uint32_t) (7 - (b32 ? 31 : 29)) & 0xff) << 7));
+        {
+            const s3d_vtx_t t[3] = { { 16, 16, 0, 1.0f / 64, 0xffffffffu, 0 }, { 48, 16, 0, 1.0f / 64, 0xffffffffu, 0 }, { 16, 48, 0, 1.0f / 64, 0xffffffffu, 0 } };
+
+            s3d_draw(0, t, 3);
+            CHECK(s3d_getz(20, 20) == (uint32_t) (0.5 * (b32 ? 16777215.0 : 65535.0)), "W buffer: %x", s3d_getz(20, 20));
+        }
+    }
+
+    /* Stencil: the three outcomes, the masks, the operations. */
+    s3d_init(1);
+    for (int op = 0; op < 8; op++) {
+        static const uint32_t want[8] = { 0x80, 0, 0x5a, 0x81, 0x7f, 0x7f, 0x81, 0x7f };
+
+        for (int k = 0; k < 3; k++) { /* fails, depth fails, passes */
+            s3d_clear(0, 0x80400000u);
+            s3d_reg(0x416d, 0x005a0fa3u);
+            s3d_reg(0x4174, (uint32_t) ((k ? 7 : 0) | 8 | (0xff << 4) | (0xff << 12) | (op << (20 + 3 * k))));
+            s3d_square(0xffffffffu, 0, (k == 2) ? 0.1f : 0.9f);
+            CHECK((s3d_getz(20, 20) >> 24) == want[op], "stencil op %d, outcome %d: %02x", op, k, s3d_getz(20, 20) >> 24);
+            CHECK((s3d_get(20, 20) != 0) == (k == 2), "stencil outcome %d drawn", k);
+        }
+    }
+    s3d_clear(0, 0x80400000u);
+    s3d_reg(0x4174, 7 | 8 | (0xffu << 4) | (0x0fu << 12) | (2u << 26));
+    s3d_reg(0x416d, 0x005a0fa7u);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK((s3d_getz(20, 20) >> 24) == 0x8a, "stencil write mask: %02x", s3d_getz(20, 20) >> 24);
+    s3d_reg(0x4174, 2 | 8 | (0x0fu << 4));
+    s3d_clear(0, 0x3a400000u);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(s3d_get(20, 20) != 0, "stencil compare mask");
+
+    /* Lists, strips and fans; flat shading; culling. */
+    {
+        const s3d_vtx_t q[4] = { { 16, 16, 0, 1, 0xffff0000u, 0 }, { 48, 16, 0, 1, 0xff00ff00u, 0 }, { 16, 48, 0, 1, 0xff0000ffu, 0 }, { 48, 48, 0, 1, 0xffffffffu, 0 } };
+        const s3d_vtx_t f[4] = { q[0], q[1], q[3], q[2] };
+
+        s3d_init(1);
+        s3d_reg(0x4164, 0xe40068c0u);
+        s3d_clear(0, 0);
+        s3d_draw(1, q, 4);
+        CHECK(s3d_get(20, 20) == 0xff0000ffu && s3d_get(44, 44) == 0xffffffffu, "flat strip: %08x %08x", s3d_get(20, 20), s3d_get(44, 44));
+        s3d_clear(0, 0);
+        s3d_draw(2, f, 4);
+        CHECK(s3d_get(44, 20) == 0xffffffffu && s3d_get(20, 44) == 0xff0000ffu, "flat fan: %08x %08x", s3d_get(44, 20), s3d_get(20, 44));
+        /* OpenGL's pixel centres: the square goes from half a pixel further left and up. */
+        s3d_reg(0x4164, 0xe40008c0u);
+        s3d_clear(0, 0);
+        {
+            const s3d_vtx_t h[4] = { { 16.3f, 16.3f, 0, 1, 0xffffffffu, 0 }, { 48.3f, 16.3f, 0, 1, 0xffffffffu, 0 },
+                                     { 16.3f, 48.3f, 0, 1, 0xffffffffu, 0 }, { 48.3f, 48.3f, 0, 1, 0xffffffffu, 0 } };
+
+            s3d_draw(1, h, 4);
+            CHECK(!s3d_get(15, 20) && s3d_get(16, 16) && s3d_get(47, 47) && !s3d_get(48, 20), "pixel centres at the halves");
+            s3d_reg(0x4164, 0xe40048c0u);
+            s3d_clear(0, 0);
+            s3d_draw(1, h, 4);
+            CHECK(!s3d_get(16, 20) && s3d_get(17, 17) && s3d_get(48, 48) && !s3d_get(49, 20), "pixel centres at whole numbers");
+        }
+        s3d_reg(0x4164, 0xe40068c0u);
+        for (int cull = 0; cull < 4; cull++) {
+            s3d_reg(0x416a, (uint32_t) cull << 26);
+            s3d_clear(0, 0);
+            s3d_draw(1, q, 4); /* clockwise */
+            CHECK((s3d_get(20, 20) != 0) == (cull != 2) && (s3d_get(44, 44) != 0) == (cull != 2), "culling %d, a clockwise strip", cull);
+            s3d_clear(0, 0);
+            const s3d_vtx_t r[3] = { q[0], q[2], q[1] };
+            s3d_draw(0, r, 3);
+            CHECK((s3d_get(20, 20) != 0) == (cull != 3), "culling %d, a counter-clockwise triangle", cull);
+        }
+        /* A strip that goes on in a second command. */
+        s3d_init(1);
+        s3d_clear(0, 0);
+        s3d_draw(1, q, 2);
+        CHECK(s3d_get(20, 20) == 0, "two vertices draw nothing");
+        s3_savage_bci_write(v, 0x83020000u | 0x7f7u); /* X, Y and the diffuse colour are bits 3 clear */
+        for (int i = 2; i < 4; i++) {
+            s3_savage_bci_write(v, s3d_f(q[i].x));
+            s3_savage_bci_write(v, s3d_f(q[i].y));
+            s3_savage_bci_write(v, 0);
+        }
+        CHECK(s3d_get(20, 20) != 0, "a strip going on");
+    }
+    /* Gouraud shading. */
+    {
+        const s3d_vtx_t g[3] = { { 0, 0, 0, 1, 0xff000000u, 0 }, { 100, 0, 0, 1, 0xff0000c8u, 0 }, { 0, 100, 0, 1, 0xff00c800u, 0 } };
+
+        s3d_init(1);
+        s3d_clear(0, 0);
+        s3d_draw(0, g, 3);
+        CHECK(s3d_near(s3d_get(50, 25), 0xff003264u, 1), "Gouraud: %08x", s3d_get(50, 25));
+    }
+
+    /* Vertices to be transformed by the chip draw nothing yet, and are passed over whole. */
+    s3d_init(1);
+    s3d_clear(0, 0);
+    s3d_reg(0x4164, 0xe40048c1u);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(s3d_get(20, 20) == 0, "an untransformed square drawn");
+
+    /* Blending: each factor against Direct3D's formula. */
+    for (int m = 0; m < 22; m++) {
+        const uint32_t sc = 0x60c04020u, dc = 0xa0306090u;
+        const int      f  = m % 11, s = m < 11;
+        uint32_t       want = 0;
+
+        s3d_init(1);
+        s3d_clear(dc, 0);
+        s3d_reg(0x4180, 0x0390ff00u | (uint32_t) (s ? (f << 4) : f));
+        s3d_square(sc, 0, 0.5f);
+        for (int k = 0; k < 4; k++) {
+            const double a = ((sc >> (k * 8)) & 0xff) / 255.0, d = ((dc >> (k * 8)) & 0xff) / 255.0;
+            const double sa = 0x60 / 255.0, da = 0xa0 / 255.0;
+            const double fac[11] = { 0, 1, a, 1 - a, sa, 1 - sa, da, 1 - da, d, 1 - d, (k == 3) ? 1 : MIN(sa, 1 - da) };
+            want |= (uint32_t) (MIN((s ? a : d) * fac[f], 1.0) * 255.0 + 0.5) << (k * 8);
+        }
+        CHECK(s3d_near(s3d_get(20, 20), want, 1), "blend %s factor %d: %08x, want %08x", s ? "source" : "target", f, s3d_get(20, 20), want);
+    }
+    s3d_init(1);
+    s3d_clear(0xff404040u, 0);
+    s3d_reg(0x4180, 0x0390ff45u);
+    s3d_square(0x80c0c0c0u, 0, 0.5f);
+    CHECK(s3d_near(s3d_get(20, 20) | 0xff000000u, 0xff808080u, 1), "source alpha blending: %08x", s3d_get(20, 20));
+
+    /* The alpha test. */
+    for (int f = 0; f < 8; f++) {
+        for (uint32_t a = 0x7f; a <= 0x81; a++) {
+            const int pass[8] = { 0, a < 0x80, a == 0x80, a <= 0x80, a > 0x80, a != 0x80, a >= 0x80, 1 };
+
+            s3d_init(1);
+            s3d_clear(0, 0);
+            s3d_reg(0x4180, 0x00408010u | ((uint32_t) f << 23));
+            s3d_square((a << 24) | 0xffffffu, 0, 0.5f);
+            CHECK((s3d_get(20, 20) != 0) == pass[f], "alpha test %d with %02x", f, a);
+        }
+    }
+
+    /* Texture formats, sizes and the texels' places. */
+    {
+        static const struct { int f, bits; const char *name; } fmt[] = { { 1, 8, "palette, 565" }, { 2, 8, "palette, 1555" }, { 3, 32, "8888" }, { 4, 16, "1555" }, { 5, 16, "4444" }, { 6, 16, "565" }, { 12, 8, "L8" }, { 13, 8, "A4L4" }, { 0, 4, "DXT1" }, { 8, 88, "DXT3" }, { 9, 88, "DXT5" } };
+        static const int size[][2] = { { 3, 3 }, { 2, 4 }, { 4, 2 }, { 5, 5 }, { 6, 6 }, { 7, 5 }, { 5, 7 }, { 7, 7 }, { 8, 7 } };
+
+        for (uint32_t i = 0; i < 256; i++)
+            *(uint16_t *) &sv->vram[S3D_PL + i * 2] = (uint16_t) (i * 0x0123u + 0x4321u);
+        for (unsigned k = 0; k < sizeof(fmt) / sizeof(fmt[0]); k++) {
+            for (unsigned z = 0; z < sizeof(size) / sizeof(size[0]); z++) {
+                const int w = 1 << size[z][0], h = 1 << size[z][1], bits = fmt[k].bits, blocks = (bits == 4) || (bits == 88);
+                int       bad = 0;
+
+                /* Every texel (or block) has its own value, at the place the drivers give it. */
+                memset(&sv->vram[S3D_TX], 0, 0x40000);
+                for (int y = 0; y < h; y += blocks ? 4 : 1) {
+                    for (int x = 0; x < w; x += blocks ? 4 : 1) {
+                        uint8_t       *d = &sv->vram[S3D_TX + s3d_texel_at(bits, w, h, x, y)];
+                        const uint32_t n = (uint32_t) (y * 167 + x * 13 + 5);
+
+                        if (blocks) {
+                            if (bits == 88) {
+                                memset(d, (int) ((n & 15) * 0x11), 2); /* DXT5: both ends alike */
+                                memset(d + 2, (fmt[k].f == 8) ? (int) ((n & 15) * 0x11) : 0, 6);
+                                d += 8;
+                            }
+                            *(uint16_t *) d       = (uint16_t) (n * 31);
+                            *(uint16_t *) (d + 2) = (uint16_t) (n * 31);
+                        } else if (bits == 32)
+                            *(uint32_t *) d = n * 0x01030507u;
+                        else if (bits == 16)
+                            *(uint16_t *) d = (uint16_t) (n * 257u);
+                        else
+                            *d = (uint8_t) n;
+                    }
+                }
+                s3d_init(1);
+                s3d_reg(0x416b, 0x08000000u | (255u << 11) | 127u);
+                s3d_tex(0, 0, size[z][0], size[z][1], fmt[k].f, S3D_TX);
+                s3d_reg(0x41b3, 0x40600000u);
+                s3d_reg(0x41b4, 0x00206000u);
+                /* One texel a pixel, 128 columns at a time. */
+                for (int x0 = 0; x0 < w; x0 += 128) {
+                    const float     fw = (float) MIN(w, 128), u0 = (float) x0 / (float) w, u1 = u0 + fw / (float) w, o = 0.5f;
+                    const s3d_vtx_t q[4] = {
+                        { 0, 0, 0, 1, 0, 0, u0 + o / (float) w, o / (float) h }, { fw, 0, 0, 1, 0, 0, u1 + o / (float) w, o / (float) h },
+                        { fw, (float) h, 0, 1, 0, 0, u1 + o / (float) w, 1 + o / (float) h }, { 0, (float) h, 0, 1, 0, 0, u0 + o / (float) w, 1 + o / (float) h }
+                    };
+
+                    s3d_draw(2, q, 4);
+                    for (int y = 0; y < h; y++) {
+                        for (int x = x0; x < MIN(w, x0 + 128); x++) {
+                            const uint32_t n = (uint32_t) ((blocks ? (y & ~3) : y) * 167 + (blocks ? (x & ~3) : x) * 13 + 5);
+                            uint32_t       p = 0, e;
+
+                            switch (fmt[k].f) {
+                                case 1:
+                                    p = (uint16_t) ((n & 0xff) * 0x0123u + 0x4321u);
+                                    e = savage_565_to_argb(p);
+                                    break;
+                                case 2:
+                                    p = (uint16_t) ((n & 0xff) * 0x0123u + 0x4321u);
+                                    e = savage_1555_to_argb(p);
+                                    break;
+                                case 3:
+                                    e = n * 0x01030507u;
+                                    break;
+                                case 4:
+                                    e = savage_1555_to_argb((uint16_t) (n * 257u));
+                                    break;
+                                case 5:
+                                    e = savage_4444_to_argb((uint16_t) (n * 257u));
+                                    break;
+                                case 6:
+                                    e = savage_565_to_argb((uint16_t) (n * 257u));
+                                    break;
+                                case 12:
+                                    e = 0xff000000u | ((n & 0xff) * 0x010101u);
+                                    break;
+                                case 13:
+                                    e = ((((n >> 4) & 15) * 0x11u) << 24) | ((n & 15) * 0x111111u);
+                                    break;
+                                case 0:
+                                    e = savage_565_to_argb((uint16_t) (n * 31));
+                                    break;
+                                default:
+                                    e = (savage_565_to_argb((uint16_t) (n * 31)) & 0xffffffu) | (((n & 15) * 0x11u) << 24);
+                                    break;
+                            }
+                            bad += s3d_get(x - x0, y) != e;
+                        }
+                    }
+                }
+                CHECK(!bad, "%s, %d x %d: %d texels wrong", fmt[k].name, w, h, bad);
+            }
+        }
+        /* DXT1's in-between colours and its transparent one. */
+        *(uint32_t *) &sv->vram[S3D_TX]     = 0x001ff800u; /* red, blue */
+        *(uint32_t *) &sv->vram[S3D_TX + 4] = 0x000000e4u;
+        s3d_init(1);
+        s3d_tex(0, 0, 2, 2, 0, S3D_TX);
+        s3d_reg(0x41b3, 0x40600000u);
+        s3d_reg(0x41b4, 0x00206000u);
+        s3d_square(0, 0, 0.5f);
+        CHECK(s3d_get(18, 18) == 0xffff0000u && s3d_get(26, 18) == 0xff0000ffu && s3d_get(34, 18) == 0xffaa0055u && s3d_get(42, 18) == 0xff5500aau,
+              "DXT1, four colours: %08x %08x %08x %08x", s3d_get(18, 18), s3d_get(26, 18), s3d_get(34, 18), s3d_get(42, 18));
+        *(uint32_t *) &sv->vram[S3D_TX] = 0xf800001fu;
+        s3d_square(0, 0, 0.5f);
+        CHECK(s3d_get(34, 18) == 0xff7f007fu && s3d_get(42, 18) == 0, "DXT1, three colours: %08x %08x", s3d_get(34, 18), s3d_get(42, 18));
+    }
+
+    /* Filtering, addressing, the colour key. */
+    s3d_init(1);
+    memset(&sv->vram[S3D_TX], 0, 0x1000);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++)
+            *(uint16_t *) &sv->vram[S3D_TX + (uint32_t) (y * 8 + x) * 2] = (x < 4) ? 0 : 0xffff;
+    }
+    s3d_tex(0, 4, 3, 3, 6, S3D_TX);
+    s3d_reg(0x41b3, 0x40600000u);
+    s3d_square(0, 0, 0.5f);
+    CHECK(s3d_near(s3d_get(32, 30) | 0xff000000u, 0xff808080u, 2), "enlarged linear, halfway: %08x", s3d_get(32, 30));
+    s3d_tex(0, 0, 3, 3, 6, S3D_TX);
+    s3d_square(0, 0, 0.5f);
+    CHECK((s3d_get(31, 30) & 0xffffff) == 0 && (s3d_get(32, 30) & 0xffffff) == 0xffffff, "enlarged by points");
+    for (uint32_t m = 0; m < 3; m++) {
+        static const uint32_t want[3][2] = { { 0, 0xffffff }, { 0xffffff, 0xffffff }, { 0xffffff, 0 } }; /* at 1.25 and 1.75 */
+        const s3d_vtx_t q[4] = { { 16, 16, 0, 1, 0, 0, 1, 0 }, { 48, 16, 0, 1, 0, 0, 2, 0 }, { 48, 48, 0, 1, 0, 0, 2, 1 }, { 16, 48, 0, 1, 0, 0, 1, 1 } };
+
+        s3d_tex(0, m << 19, 3, 3, 6, S3D_TX);
+        s3d_draw(2, q, 4);
+        CHECK((s3d_get(24, 30) & 0xffffff) == want[m][0] && (s3d_get(40, 30) & 0xffffff) == want[m][1], "address mode U %d", m);
+    }
+    s3d_init(1);
+    s3d_clear(0x123456u, 0);
+    s3d_tex(0, 0x4000, 3, 3, 6, S3D_TX);
+    s3d_reg(0x4184, 0xffff0633u);
+    s3d_reg(0x41b3, 0x40600000u);
+    s3d_reg(0x41b4, 0x00206000u);
+    s3d_reg(0x4180, 0x02500010u);
+    s3d_square(0, 0, 0.5f);
+    CHECK(s3d_get(20, 30) == 0xff000000u && s3d_get(40, 30) == 0x123456u, "colour key: %08x %08x", s3d_get(20, 30), s3d_get(40, 30));
+
+    /* Mipmaps: 32 x 32 with a grey for each level, drawn smaller and smaller. */
+    for (uint32_t l = 0; l < 6; l++) {
+        /* The 2x2 and 1x1 ones are in the 4x4 one's block, at texels 4 and 6 of its first two lines. */
+        for (uint32_t i = 0; i < 0x1000; i += 4) {
+            const uint32_t at = (l == 3) ? MAX((i >> 2) & 7, 3) - 3 : 0; /* 32 x 32: level 3 is the 4x4 one */
+
+            *(uint32_t *) &sv->vram[S3D_TX + l * 0x1000 + i] = (l > 3) ? 0xffff0000u : (0xff000000u | (((l + ((at + 1) >> 1)) * 40 + 20) * 0x010101u));
+        }
+    }
+    for (int tri = 0; tri < 2; tri++) {
+        for (int k = 0; k < 9; k++) {
+            const float     sz = 32.0f / powf(2.0f, (float) k / 2.0f), lod = MIN((float) k / 2.0f, 5.0f);
+            const s3d_vtx_t q[4] = { { 0, 0, 0, 1, 0, 0, 0, 0 }, { 64, 0, 0, 1, 0, 0, 64 / sz, 0 }, { 64, 64, 0, 1, 0, 0, 64 / sz, 64 / sz }, { 0, 64, 0, 1, 0, 0, 0, 64 / sz } };
+            const float     want = (tri ? lod : floorf(lod + 0.5f)) * 40.0f + 20.0f;
+
+            s3d_init(1);
+            for (int n = 0; n < 1 + tri; n++) {
+                s3d_tex(n, (tri ? 2 : 0) | 8 | (5u << 15), 5, 5, 3, S3D_TX);
+                for (uint32_t l = 0; l < 6; l++)
+                    s3d_reg(0x4185u + (uint32_t) n * 12 + l, S3D_TX + l * 0x1000);
+            }
+            s3d_reg(0x4164, 0xe00048c0u | 0u);
+            s3d_reg(0x41b3, tri ? 0x7ab01606u : 0x40600000u);
+            s3d_draw(2, q, 4);
+            if (tri || (k % 2 == 0))
+                CHECK(fabsf((float) (s3d_get(30, 30) & 0xff) - want) <= 2.0f, "%s, level %.1f: %d, want %.0f", tri ? "trilinear" : "nearest level", (double) lod, s3d_get(30, 30) & 0xff, (double) want);
+        }
+    }
+
+    /* Two textures as S3's drivers set them: each on a pair of units, the last one with a coordinate
+       pair that the vertices do not have. */
+    {
+        const s3d_vtx_t q[4] = { { 16, 16, 0, 1, 0xffffffffu, 0, 0, 0, 0, 0 }, { 48, 16, 0, 1, 0xffffffffu, 0, 0, 0, 1, 0 },
+                                 { 48, 48, 0, 1, 0xffffffffu, 0, 0, 0, 1, 1 }, { 16, 48, 0, 1, 0xffffffffu, 0, 0, 0, 0, 1 } };
+
+        for (uint32_t i = 0; i < 0x400; i += 4) {
+            *(uint32_t *) &sv->vram[S3D_TX + i]          = 0xff80ff40u;
+            *(uint32_t *) &sv->vram[S3D_TX + 0x1000 + i] = (((i >> 2) & 7) < 4) ? 0xffff0000u : 0xff00ff00u;
+        }
+        s3d_init(1);
+        s3d_clear(0, 0);
+        s3d_reg(0x4164, 0xd4004e40u);
+        s3d_tex(0, 0x00000000u, 3, 3, 3, S3D_TX);
+        s3d_tex(1, 0x04000000u, 3, 3, 3, S3D_TX);
+        s3d_tex(2, 0x21000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_tex(3, 0x27000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_reg(0x4181, 0x401001u);
+        s3d_reg(0x41b3, 0x40a00020u);
+        s3d_reg(0x41b4, 0x00206012u);
+        s3d_reg(0x41b5, 0x40a00151u);
+        s3d_reg(0x41b6, 0x00206045u);
+        s3d_draw(2, q, 4);
+        CHECK((s3d_get(20, 30) & 0xffffff) == 0x800000u && (s3d_get(44, 30) & 0xffffff) == 0x00ff00u, "two textures: %08x %08x",
+              s3d_get(20, 30), s3d_get(44, 30));
+        /* One texture on both units, the second at coordinates of its own that the vertices do have
+           (embossing): each is looked up at its own. */
+        s3d_clear(0, 0);
+        s3d_reg(0x4164, 0xe4004e40u);
+        s3d_tex(0, 0x00000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_tex(1, 0x01000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_reg(0x4181, 0x1001u);
+        s3d_reg(0x41b3, 0x40600001u);
+        s3d_reg(0x41b4, 0x00206001u);
+        s3d_draw(2, q, 4);
+        CHECK((s3d_get(20, 30) & 0xffffff) == 0xff0000u && (s3d_get(44, 30) & 0xffffff) == 0x00ff00u, "a texture twice: %08x %08x",
+              s3d_get(20, 30), s3d_get(44, 30));
+    }
+
+    /* The combiners, as S3's drivers set them for Direct3D's operations. */
+    {
+        static const struct { const char *name; uint32_t word, last; int op; } ops[] = {
+            { "select texture", 0x40600000u, 0x1001u, 0 }, { "modulate", 0x40a00020u, 0x1001u, 1 }, { "modulate x2", 0x40a00020u, 0x1401u, 2 },
+            { "modulate x4", 0x40a00020u, 0x1801u, 3 }, { "add", 0x42900020u, 0x1001u, 4 }, { "add signed", 0x4e903020u, 0x1001u, 5 },
+            { "add signed x2", 0x4e903020u, 0x1401u, 6 }, { "subtract", 0x42d00020u, 0x1001u, 7 }, { "add smooth", 0x42b00020u, 0x1001u, 8 },
+            { "blend by diffuse alpha", 0x7ab92022u, 0x1001u, 9 }, { "blend by texture alpha", 0x7ab90020u, 0x1001u, 10 },
+            { "blend by factor alpha", 0x7ab93023u, 0x1001u, 11 }, { "blend, premultiplied", 0x76b90020u, 0x1001u, 12 }, { "dot product", 0x42f2c025u, 0x1c01u, 13 }
+        };
+        const uint32_t t = 0x5090c040u, d = 0xb0807030u, fc = 0x30ffffffu;
+
+        for (uint32_t i = 0; i < 64; i++)
+            *(uint32_t *) &sv->vram[S3D_TX + i * 4] = t;
+        for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+            uint32_t want = 0;
+            double   dot = 0;
+
+            for (int k = 0; k < 3; k++)
+                dot += 4.0 * (((t >> (k * 8)) & 0xff) / 255.0 - 0.5) * (((d >> (k * 8)) & 0xff) / 255.0 - 0.5);
+            for (int k = 0; k < 3; k++) {
+                const double a = ((t >> (k * 8)) & 0xff) / 255.0, b = ((d >> (k * 8)) & 0xff) / 255.0;
+                const double da = 0xb0 / 255.0, ta = 0x50 / 255.0, fa = 0x30 / 255.0;
+                /* The signed ones are scaled after the combiner has held them at 0 to 1. */
+                const double r[14] = { a, a * b, a * b * 2, a * b * 4, a + b, a + b - 0.5, 2 * MIN(MAX(a + b - 0.5, 0.0), 1.0), a - b, a + b - a * b,
+                                       a * da + b * (1 - da), a * ta + b * (1 - ta), a * fa + b * (1 - fa), a + b * (1 - ta), dot };
+
+                want |= (uint32_t) (MIN(MAX(r[ops[i].op], 0.0), 1.0) * 255.0 + 0.5) << (k * 8);
+            }
+            s3d_init(1);
+            s3d_tex(0, 0, 3, 3, 3, S3D_TX);
+            s3d_reg(0x417a, fc);
+            s3d_reg(0x41b3, ops[i].word);
+            s3d_reg(0x4181, ops[i].last);
+            s3d_square(d, 0, 0.5f);
+            CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, want, 3), "%s: %06x, want %06x", ops[i].name, s3d_get(20, 20) & 0xffffff, want);
+        }
+        /* The alpha words: bit 21 is always set and says nothing of D, bit 20 does. */
+        {
+            static const struct { const char *name; uint32_t word, want; } aops[] = {
+                { "texture alone, as OpenGL's replace", 0x00220412u, 0x50 }, { "diffuse alone", 0x00206002u, 0xb0 }, { "modulate", 0x0020a002u, 0x37 },
+                { "modulate, MeTaL's", 0x0000a010u, 0x37 }, { "add", 0x00229010u, 0xff }, { "add signed", 0x002e9010u, 0x80 }
+            };
+
+            for (unsigned i = 0; i < sizeof(aops) / sizeof(aops[0]); i++) {
+                s3d_init(1);
+                s3d_tex(0, 0, 3, 3, 3, S3D_TX);
+                s3d_reg(0x41b4, aops[i].word);
+                s3d_square(d, 0, 0.5f);
+                CHECK(s3d_near(s3d_get(20, 20), (aops[i].want << 24) | (d & 0xffffff), 1), "alpha, %s: %08x", aops[i].name, s3d_get(20, 20));
+            }
+        }
+        /* The second combiner takes units 2 and 3 and the first's result; the last step a third source; specular. */
+        for (uint32_t i = 0; i < 64; i++)
+            *(uint32_t *) &sv->vram[S3D_TX + 0x1000 + i * 4] = 0xff408020u;
+        s3d_init(1);
+        s3d_tex(0, 0, 3, 3, 3, S3D_TX);
+        s3d_tex(2, 0, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_reg(0x41b3, 0x40a00020u);
+        s3d_reg(0x41b5, 0x42900050u);
+        s3d_reg(0x4181, 0x401001u);
+        s3d_square(d, 0, 0.5f);
+        CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, 0x88d52cu, 2), "the second combiner: %06x", s3d_get(20, 20) & 0xffffff);
+        s3d_reg(0x4181, 0x1001u);
+        s3d_square(d, 0, 0.5f);
+        CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, 0x48550cu, 2), "the second combiner off: %06x", s3d_get(20, 20) & 0xffffff);
+        s3d_reg(0x41b3, 0x40600000u);
+        s3d_reg(0x4181, 0x1208u);
+        s3d_square(d, 0, 0.5f);
+        CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, 0x48550cu, 2), "the last step times diffuse: %06x", s3d_get(20, 20) & 0xffffff);
+        s3d_reg(0x4181, 0x1288u);
+        s3d_square(d, 0x00102030u, 0.5f);
+        CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, 0x58753cu, 2), "with specular: %06x", s3d_get(20, 20) & 0xffffff);
+    }
+
+    /* Fog from the specular alpha, and from the table. */
+    s3d_init(1);
+    s3d_reg(0x4172, 0x280000ffu);
+    s3d_square(0xffff0000u, 0x40000000u, 0.5f);
+    CHECK(s3d_near(s3d_get(20, 20), 0xff4000bfu, 1), "vertex fog: %08x", s3d_get(20, 20));
+    for (uint32_t i = 0; i < 16; i++)
+        s3d_reg(0x4140u + i, (0xffu - i * 16) * 0x01010101u);
+    for (uint32_t s = 0; s < 3; s++) {
+        s3d_reg(0x4172, 0x080000ffu | (s << 24));
+        s3d_square(0xffff0000u, 0, 1.0f - 0.5f / (float) (1 << s) + 0.001f); /* the table's middle */
+        CHECK(s3d_near(s3d_get(20, 20), 0xff7f0080u, 1), "table fog, shift %d: %08x", s, s3d_get(20, 20));
+    }
+
+    /* Dither: 4 x 4 pixels have the colour as their mean. */
+    s3d_init(0);
+    s3d_reg(0x416a, 0x05000000u);
+    s3d_square(0xff888888u, 0, 0.5f);
+    {
+        int r = 0, g = 0, kinds = 0;
+
+        for (int i = 0; i < 16; i++) {
+            const uint32_t p = s3d_get(20 + i % 4, 20 + i / 4);
+
+            r += (int) (p >> 11);
+            g += (int) ((p >> 5) & 63);
+            kinds |= 1 << ((p >> 11) & 1);
+        }
+        CHECK(kinds == 3 && abs(r - 16 * 0x88 * 31 / 255) <= 3 && abs(g - 16 * 0x88 * 63 / 255) <= 5, "dither: red %d, green %d", r, g);
+    }
+    s3d_init(0);
+}
+
+/* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
+/* The Savage2000's page flip: MeTaL's (bits 22:21) shows the new start at once, the plain one leaves
+   it to the retrace; the command behind it is taken either way. */
+static void
+test_savage2000_flip(void)
+{
+    if (v->chip != SAVAGE_2000)
+        return;
+    for (int i = 0; i < 2; i++) {
+        const uint32_t start = i ? 0x142000 : 0x0a0000;
+        const uint32_t shown = v->disp_base;
+
+        s3d_reg(0x5070, start);
+        s3_savage_bci_write(v, i ? 0xb0600000u : 0xb0000000u);
+        s3_savage_bci_write(v, 0xc0000000u);
+        CHECK(v->bci.state == BCI_IDLE, "the command after a flip, state %d", v->bci.state);
+        if (i) {
+            CHECK(v->disp_base == savage_primary_start(v), "a flip to %06x shows %06x", start, v->disp_base);
+            CHECK(!v->pri_dirty, "a flip leaves its address waiting");
+        } else {
+            CHECK(v->disp_base == shown, "a plain flip to %06x shows %06x before the retrace", start, v->disp_base);
+            CHECK(v->pri_dirty, "a plain flip loses its address");
+        }
+        s3d_reg(0x3040, 0x00010002u + (uint32_t) i);
+    }
+    /* The flip's own tag: shown once the start address before it is, at the retrace or by a flip
+       at once; right away with none waiting; the other tags are left alone. */
+    s3d_reg(0x5070, 0);
+    s3_savage_bci_write(v, 0xb0600000u);
+    s3_savage_bci_write(v, 0x98000042u);
+    s3_savage_bci_write(v, 0x9a000010u);
+    CHECK(mm_in(0x48c6c) == 0x10, "a flip's tag with none waiting: %08x", mm_in(0x48c6c));
+    s3d_reg(0x5070, 0x0a0000);
+    s3_savage_bci_write(v, 0x9a000011u);
+    s3_savage_bci_write(v, 0x9a000011u);
+    CHECK(mm_in(0x48c6c) == 0x10, "a flip's tag before the retrace: %08x", mm_in(0x48c6c));
+    s3_savage_vblank_start(&v->svga);
+    CHECK(mm_in(0x48c6c) == 0x11, "a flip's tag after the retrace: %08x", mm_in(0x48c6c));
+    s3d_reg(0x5070, 0x142000);
+    s3_savage_bci_write(v, 0x9a000012u);
+    s3_savage_bci_write(v, 0xb0600000u);
+    CHECK(mm_in(0x48c6c) == 0x12, "a flip's tag after a flip at once: %08x", mm_in(0x48c6c));
+    CHECK((mm_in(0x48c68) & 0xffff) == 0x42, "event tag 0 after a flip's tag: %08x", mm_in(0x48c68));
+    /* Three buffers, numbered in 5071h: a start address waits until the one before it is shown, and
+       everything behind it too, from the CPU or in the middle of a command DMA. */
+    for (int dma = 0; dma < 2; dma++) {
+        s3d_reg(0x5071, 0x10096000);
+        s3d_reg(0x5070, 0x0a0000);
+        s3_savage_bci_write(v, 0x98000050u);
+        CHECK(!mm_in(0x48c60) && ((mm_in(0x48c68) & 0xffff) == 0x50), "the first of three buffers waits: %08x", mm_in(0x48c60));
+        if (dma) {
+            uint32_t *p = &pc_ram[0x1000 / 4];
+
+            for (int i = 0; i < 8; i++)
+                p[i] = 0xc0000000u;
+            p[0] = 0x96005070u;
+            p[1] = 0x142000;
+            p[2] = 0x98000051u;
+            s3_savage_bci_write(v, 0xa8000000u | (0x00101000u >> 5));
+        } else {
+            s3d_reg(0x5070, 0x142000);
+            s3_savage_bci_write(v, 0x98000051u);
+        }
+        s3_savage_bci_write(v, 0x99000052u);
+        CHECK((mm_in(0x48c68) & 0xffff) == 0x50, "a tag behind a held flip shows: %08x (%d)", mm_in(0x48c68), dma);
+        CHECK(mm_in(0x48c60) & 0xfffff, "idle behind a held flip (%d)", dma);
+        s3_savage_vblank_start(&v->svga);
+        CHECK(savage_primary_start(v) == 0x0a0000, "the first of three buffers is skipped: %06x (%d)", savage_primary_start(v), dma);
+        CHECK(!mm_in(0x48c60) && (mm_in(0x48c68) == 0x00520051), "after the retrace: %08x, tags %08x (%d)", mm_in(0x48c60), mm_in(0x48c68), dma);
+        s3_savage_vblank_start(&v->svga);
+        CHECK(savage_primary_start(v) == 0x142000, "the second of three buffers: %06x (%d)", savage_primary_start(v), dma);
+    }
+    s3d_reg(0x5071, 0);
+    s3d_reg(0x5070, 0);
+    s3_savage_bci_write(v, 0xb0600000u);
+}
+
+static void
+test_savage2000_scale(void)
+{
+    const uint32_t src = 0x190000, dst = 0x1b5800;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    for (int planar = 0; planar < 2; planar++) {
+        /* 320 x 240: the brightness rises by the pixel, U and V are the same all over. */
+        for (uint32_t y = 0; y < 240; y++) {
+            for (uint32_t x = 0; x < 320; x++) {
+                if (planar) {
+                    sv->vram[src + y * 320 + x] = (uint8_t) (x / 2 + y / 4);
+                    sv->vram[src + 320 * 240 + (y / 2) * 160 + x / 2] = 0x60;
+                    sv->vram[src + 320 * 240 * 5 / 4 + (y / 2) * 160 + x / 2] = 0xa0;
+                } else {
+                    sv->vram[src + y * 640 + x * 2]     = (uint8_t) (x / 2 + y / 4);
+                    sv->vram[src + y * 640 + x * 2 + 1] = (x & 1) ? 0xa0 : 0x60;
+                }
+            }
+        }
+        for (int out = 1; out < 4; out++) {
+            int bad = 0;
+
+            memset(&sv->vram[dst], 0xee, 0x40000);
+            s3d_reg(0x305c, dst);
+            s3d_reg(0x305d, (out == 3) ? 0x00200140u : 0x00100140u);
+            s3d_reg(0x3040, (10u << 16) | 5u);
+            s3d_reg(0x1280, planar ? 0x00000141u : 0x00200281u);
+            s3d_reg(0x1281, src);
+            s3d_reg(0x1282, src + 320 * 240);
+            s3d_reg(0x1283, src + 320 * 240 * 5 / 4);
+            s3d_reg(0x128a, 160);
+            s3d_reg(0x62c9, 0);
+            s3d_reg(0x62ca, 0x00a01999u); /* 320 to 200, 240 to 150 */
+            s3d_reg(0x62cb, 0x00a01999u);
+            s3d_reg(0x62cc, (149u << 16) | 199u);
+            s3d_reg(0x62cf, ((uint32_t) !planar << 25) | ((uint32_t) out << 23));
+            s3_savage_bci_write(v, 0xc8000000u);
+            for (int y = 0; y < 150; y += 7) {
+                for (int x = 0; x < 200; x++) {
+                    const uint32_t a = dst + (uint32_t) (((y + 5) * 320 + x + 10) * ((out == 3) ? 4 : 2));
+                    const double   l = x * 1.6 / 2 + y * 1.6 / 4;
+
+                    if (out == 1)
+                        bad += (fabs(sv->vram[a] - l) > 1.5) || (sv->vram[a + 1] != ((x & 1) ? 0xa0 : 0x60));
+                    else {
+                        const uint32_t c = (out == 3) ? *(uint32_t *) &sv->vram[a] : savage_565_to_argb(*(uint16_t *) &sv->vram[a]);
+                        const double   g = MIN(MAX(1.164 * (l - 16) - 0.392 * -32 - 0.813 * 32, 0.0), 255.0);
+
+                        bad += fabs((double) ((c >> 8) & 0xff) - g) > 5.0;
+                    }
+                }
+            }
+            CHECK(!bad, "scaled copy, %s to format %d: %d pixels wrong", planar ? "planar" : "YUY2", out, bad);
+            CHECK(sv->vram[dst + (5 * 320 + 9) * ((out == 3) ? 4 : 2)] == 0xee && sv->vram[dst + (5 * 320 + 210) * ((out == 3) ? 4 : 2)] == 0xee,
+                  "scaled copy: only its rectangle");
+        }
+    }
+    s3d_reg(0x3040, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2706,6 +3558,9 @@ main(int argc, char **argv)
         test_savage2000_aperture();
         test_line_clip();
         test_savage2000_bci();
+        test_savage2000_3d();
+        test_savage2000_flip();
+    test_savage2000_scale();
         if (!legacy) {
             fill_vram();
             test_savage2000_streams();
