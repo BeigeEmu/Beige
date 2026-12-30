@@ -66,6 +66,16 @@ if(BUILD_TESTING)
 
     add_test(NAME net_i8255x COMMAND net_i8255x_tests)
 
+    # The 3C503's interrupt lines and registers
+    add_executable(net_3c503_tests net_3c503_test.c)
+    target_include_directories(net_3c503_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    beige_test_cpu_shim(net_3c503_tests)
+    add_test(NAME net_3c503 COMMAND net_3c503_tests)
+
     # Beige: wake on LAN and flow control
     foreach(card rtl8139 via_rhine 3c90x dp83815 tulip)
         add_executable(${card}_wol_tests ${card}_wol_test.c)
