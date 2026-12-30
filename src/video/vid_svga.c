@@ -91,14 +91,46 @@ svga_move_pri(const svga_t *from, svga_t *to)
         svga_pri = to;
 }
 
+/* Whether the card's recalctimings has picked a pixel renderer that the VGA
+   registers don't show: a Matrox in MGA mode (CRTCEXT3 bit 7) leaves GR06
+   and AR10 as text mode had them. The new VGA core sets no renderer: its cards
+   say so in the core's own state. */
+static int
+svga_render_is_pixels(const svga_t *svga)
+{
+    static void (*const pixels[])(svga_t *) = {
+        svga_render_2bpp_lowres, svga_render_2bpp_highres, svga_render_2bpp_s3_lowres,
+        svga_render_2bpp_s3_highres, svga_render_2bpp_headland_highres, svga_render_4bpp_lowres,
+        svga_render_4bpp_highres, svga_render_8bpp_lowres, svga_render_8bpp_highres,
+        svga_render_4bpp_tseng_highres, svga_render_8bpp_clone_highres, svga_render_8bpp_clone_lowres,
+        svga_render_8bpp_tseng_lowres, svga_render_8bpp_tseng_highres, svga_render_15bpp_lowres,
+        svga_render_15bpp_highres, svga_render_15bpp_mix_lowres, svga_render_15bpp_mix_highres,
+        svga_render_16bpp_lowres, svga_render_16bpp_highres, svga_render_24bpp_lowres,
+        svga_render_24bpp_highres, svga_render_32bpp_lowres, svga_render_32bpp_highres,
+        svga_render_ABGR8888_highres, svga_render_RGBA8888_highres
+    };
+
+    if (svga->vgacore != NULL) {
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        return c->ext.gfx || c->ext.fb;
+    }
+    for (size_t i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        if (svga->render == pixels[i])
+            return 1;
+    }
+    return 0;
+}
+
 /* Whether the primary SVGA, on the first monitor, shows text: Graphics
    Controller register 06h bit 0 and Attribute Controller register 10h bit 0
-   both clear, as svga_recalctimings() decides. For text, *base is where the
-   shown screen starts: the memory map that GR06 bits 3-2 select, plus the
-   CRTC start address (registers 0Ch-0Dh, in character cells). That start is
-   the BIOS's page offset (0:44Eh) as long as only the BIOS sets it, but a
-   console that scrolls by moving it, as Linux's does, leaves 0:44Eh behind.
-   Returns 1 for text, 0 for graphics, and -1 without such an SVGA. */
+   both clear, as svga_recalctimings() decides, unless the card has then
+   chosen a pixel renderer itself. For text, *base is where the shown screen
+   starts: the memory map that GR06 bits 3-2 select, plus the CRTC start
+   address (registers 0Ch-0Dh, in character cells). That start is the BIOS's
+   page offset (0:44Eh) as long as only the BIOS sets it, but a console that
+   scrolls by moving it, as Linux's does, leaves 0:44Eh behind. Returns 1 for
+   text, 0 for graphics, and -1 without such an SVGA. */
 int
 svga_text_mode(uint32_t *base)
 {
@@ -107,7 +139,7 @@ svga_text_mode(uint32_t *base)
 
     if ((svga == NULL) || (svga->monitor != video_primary_monitor))
         return -1;
-    if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1))
+    if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1) || svga_render_is_pixels(svga))
         return 0;
     *base = map_base[(svga->gdcreg[6] >> 2) & 3] + ((((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) << 1);
     return 1;
