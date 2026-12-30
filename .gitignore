@@ -116,6 +116,7 @@ beige.cfg
 # Local firmware, converted disk images and investigation outputs
 /converted/
 /tmp/
+/temporary/
 
 # Separate local project and source-installer backup state
 /98bridge-software/
