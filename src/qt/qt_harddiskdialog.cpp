@@ -131,7 +131,8 @@ HarddiskDialog::HarddiskDialog(bool existing, QWidget *parent)
     Models::AddEntry(model, tr("Custom (large)…"), HDD_TABLE_COUNT + 1);
 
     ui->lineEditSize->setValidator(new QIntValidator());
-    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(false);
+    fileReady_ = false;
+    updateOkButton();
 
     filters = QStringList({ tr("Raw image") % util::DlgFilter({ "img" }, true),
                             tr("HDI image") % util::DlgFilter({ "hdi" }, true),
@@ -162,16 +163,18 @@ HarddiskDialog::HarddiskDialog(bool existing, QWidget *parent)
         setWindowTitle(tr("Add New Hard Disk"));
         ui->fileField->setCreateFile(true);
 
-        // Enable the OK button as long as the filename length is non-zero
+        // Enable the OK button as long as the filename length is non-zero and a channel is available
         connect(ui->fileField, &FileField::fileTextEntered, this, [this] {
-            ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled((this->fileName().length() > 0));
+            fileReady_ = (this->fileName().length() > 0);
+            updateOkButton();
         });
 
         connect(ui->fileField, &FileField::fileSelected, this, [this] {
             int filter = filters.indexOf(ui->fileField->selectedFilter());
             if (filter > -1)
                 ui->comboBoxFormat->setCurrentIndex(filter);
-            ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
+            fileReady_ = true;
+            updateOkButton();
         });
         // Set the default format to Dynamic-size VHD. Do it last after everything is set up
         // so the currentIndexChanged signal can do what is needed
@@ -196,7 +199,9 @@ HarddiskDialog::bus() const
 uint8_t
 HarddiskDialog::channel() const
 {
-    return static_cast<uint8_t>(ui->comboBoxChannel->currentData().toUInt());
+    return (ui->comboBoxChannel->currentIndex() >= 0)
+        ? static_cast<uint8_t>(ui->comboBoxChannel->currentData().toUInt())
+        : CHANNEL_NONE;
 }
 
 QString
@@ -523,7 +528,8 @@ HarddiskDialog::onExistingFileSelected(const QString &fileName, bool precheck)
     QByteArray       fileNameUtf8 = fileName.toUtf8();
     hdd_image_info_t info         = {};
 
-    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(false);
+    fileReady_ = false;
+    updateOkButton();
 
     int res = hdd_image_probe(fileNameUtf8.constData(), &info);
     if (res == HDD_IMAGE_ERR_VHD_TIMESTAMP) {
@@ -594,7 +600,8 @@ HarddiskDialog::onExistingFileSelected(const QString &fileName, bool precheck)
     ui->lineEditSectors->setEnabled(true);
     ui->lineEditSize->setEnabled(true);
     ui->comboBoxType->setEnabled(true);
-    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
+    fileReady_ = true;
+    updateOkButton();
 }
 
 uint32_t
@@ -811,12 +818,22 @@ HarddiskDialog::on_comboBoxBus_currentIndexChanged(int index)
                 break;
         }
 
-        if (chanIdx == 0xFF)
-            chanIdx = 0;
+        if (chanIdx == CHANNEL_NONE)
+            chanIdx = -1;
         ui->comboBoxChannel->setCurrentIndex(chanIdx);
     }
 
     refreshSpeeds();
+    updateOkButton();
+}
+
+void
+HarddiskDialog::updateOkButton()
+{
+    const int  idx    = ui->comboBoxChannel->currentIndex();
+    const bool chanOk = (idx >= 0) &&
+                        ui->comboBoxChannel->model()->index(idx, 0).flags().testFlag(Qt::ItemIsEnabled);
+    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(fileReady_ && chanOk);
 }
 
 void
@@ -836,6 +853,7 @@ HarddiskDialog::refreshSpeeds()
 void
 HarddiskDialog::on_comboBoxChannel_currentIndexChanged(int index)
 {
+    updateOkButton();
     if (index < 0)
         return;
 
