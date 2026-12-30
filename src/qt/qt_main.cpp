@@ -524,6 +524,27 @@ headless_signal_handler(int sig)
     headless_stop_signal = sig;
 }
 
+#ifdef Q_OS_WINDOWS
+/* Closing the terminal, logging off, shutting down and Ctrl+Break end every
+   program on its console, Beige too since it is attached to it. The machine is
+   saved first: Windows ends the process when this returns, or after a few
+   seconds. Ctrl+C goes on to signal(), a second Ctrl+Break kills. */
+static BOOL WINAPI
+headless_console_handler(DWORD event)
+{
+    static volatile LONG asked = 0;
+
+    if (event == CTRL_C_EVENT)
+        return FALSE;
+    if (InterlockedExchange(&asked, 1) && (event == CTRL_BREAK_EVENT))
+        return FALSE;
+    headless_stop_signal = SIGTERM;
+    if (event != CTRL_BREAK_EVENT)
+        Sleep(INFINITE);
+    return TRUE;
+}
+#endif
+
 /* --headless is looked for before QApplication exists, since that is when
    the platform plugin is chosen; pc_init() parses it again with the rest. */
 static bool
@@ -939,6 +960,10 @@ main(int argc, char *argv[])
         signal(SIGTERM, headless_signal_handler);
 #ifdef SIGHUP
         signal(SIGHUP, headless_signal_handler);
+#endif
+#ifdef Q_OS_WINDOWS
+        /* After signal(): the last handler set is asked first. */
+        SetConsoleCtrlHandler(headless_console_handler, TRUE);
 #endif
         QObject::connect(&headless_signals, &QTimer::timeout, &app, [] {
             if (!headless_stop_signal)
