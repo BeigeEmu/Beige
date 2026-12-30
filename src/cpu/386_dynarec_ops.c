@@ -255,6 +255,8 @@ dynarec_dtr_access(uint32_t op)
             CHECK_WRITE_EA(6);
             CHECK_WRITE_COMMON(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
             seteaw_mem((op & 0x08) ? idt.limit : gdt.limit);
+            if (cpu_state.abrt)
+                return 1;
             writememl(easeg, cpu_state.eaaddr + 2, (op & 0x08) ? idt.base : gdt.base);
             break;
         default: /*LGDT, LIDT*/
@@ -292,6 +294,21 @@ dynarec_dtr(uint32_t op)
     ret              = dynarec_dtr_access(op);
     cpu_state.ea_seg = ea_seg;
     return ret;
+}
+
+/*Compiled POPA/POPAD: the interpreter's op, which reads all its values before it
+  changes a register, so a faulting stack read leaves them as they were.
+  Returns 1 on abort.*/
+int
+dynarec_popa_16(void)
+{
+    return !!opPOPA_w(0);
+}
+
+int
+dynarec_popa_32(void)
+{
+    return !!opPOPA_l(0);
 }
 
 /*The compiled CALL far, direct and indirect: the interpreter's CALL_FAR
