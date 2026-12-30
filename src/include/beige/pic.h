@@ -87,7 +87,17 @@ extern void pic_kbd_latch(int enable);
 extern void pic_mouse_latch(int enable);
 extern void pic_set_serirq_block(uint16_t mask);
 extern void pic_handler(int set, uint16_t base, int size);
-extern uint8_t pic_any_pending(void);
+extern int     i8018x_pcb_cascade; /* intel_8018x.c */
+
+/* The CPU cores ask at every instruction, so it is inline. */
+static inline uint8_t
+pic_any_pending(void)
+{
+    if (!cascade && i8018x_pcb_cascade)
+        return 0;
+
+    return pic.int_pending || (!cascade && pic2.int_pending);
+}
 extern void pic_init(void);
 extern void    pic_init_pc98(int mirror_reads);
 extern void pic_init_pcjr(void);

@@ -179,11 +179,14 @@ const OpFn dynarec_fpu_illegal_a32 = FPU_ILLEGAL_a32;
 void
 dynarec_iret_pm(int is32)
 {
-    optype = IRET;
+    /* NMIs are unblocked before the stack is read, so also if IRET faults */
+    nmi_enable = 1;
+    optype     = IRET;
     op_pmodeiret(is32);
     optype = 0;
+    if (cpu_state.abrt)
+        return;
     flags_extract();
-    nmi_enable       = 1;
     rf_flag_no_clear = 1;
     if (cpu_debug_regs_486)
         dynarec_rf_after_op();
@@ -255,6 +258,8 @@ dynarec_dtr_access(uint32_t op)
             CHECK_WRITE_EA(6);
             CHECK_WRITE_COMMON(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
             seteaw_mem((op & 0x08) ? idt.limit : gdt.limit);
+            if (cpu_state.abrt)
+                return 1;
             writememl(easeg, cpu_state.eaaddr + 2, (op & 0x08) ? idt.base : gdt.base);
             break;
         default: /*LGDT, LIDT*/
@@ -292,6 +297,35 @@ dynarec_dtr(uint32_t op)
     ret              = dynarec_dtr_access(op);
     cpu_state.ea_seg = ea_seg;
     return ret;
+}
+
+/*Compiled POPA/POPAD: the interpreter's op, which reads all its values before it
+  changes a register, so a faulting stack read leaves them as they were.
+  Returns 1 on abort.*/
+int
+dynarec_popa_16(void)
+{
+    return !!opPOPA_w(0);
+}
+
+int
+dynarec_popa_32(void)
+{
+    return !!opPOPA_l(0);
+}
+
+/*Compiled PUSHA/PUSHAD with a 16-bit stack, where the limit test may have to
+  take the eight items one by one. Returns 1 on abort.*/
+int
+dynarec_pusha_16(void)
+{
+    return !!opPUSHA_w(0);
+}
+
+int
+dynarec_pusha_32(void)
+{
+    return !!opPUSHA_l(0);
 }
 
 /*The compiled CALL far, direct and indirect: the interpreter's CALL_FAR
@@ -476,7 +510,7 @@ dynarec_mov_drx(uint32_t op)
         else if ((dr_nr == 4) || (dr_nr == 6))
             cpu_dr[6] = (cpu_dr[6] & 0xffff0ff0) | (cpu_state.regs[rm].l & (is586 ? 0x0000e00f : 0x0000f00f));
         else {
-            cpu_dr[7] = (cpu_state.regs[rm].l | 0x00000400) & (is586 ? ~0x0000d800 : ~0);
+            cpu_dr[7] = cpu_dr7_value(cpu_state.regs[rm].l);
             cpu_dr7_update();
         }
     } else {

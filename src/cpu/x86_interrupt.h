@@ -41,19 +41,9 @@ x86_ap_interrupt_pending(int n)
 }
 
 /* IOAPIC arbitrates first; PIC remains only while platform allows fallback. */
-static inline int
-x86_external_interrupt_pending(void)
+static __attribute__((noinline, unused)) int
+x86_external_interrupt_pending_apic(void)
 {
-    if (UNLIKELY(cpu_smp_current))
-        return x86_ap_interrupt_pending(cpu_smp_current);
-
-    if (!ioapic_irq_path_active) {
-        /* In cascade mode only the master's output reaches the CPU. */
-        if (cascade)
-            return !!pic.int_pending;
-        return pic_any_pending();
-    }
-
     /* Nothing from the 8259, nothing in the processor's IRR (local APIC
        0's), no ExtINT: the full answer below would be no, whatever the
        APIC's enable state. */
@@ -76,6 +66,23 @@ x86_external_interrupt_pending(void)
         return 0;
 
     return pic_any_pending();
+}
+
+/* Asked at every instruction: the common case without the APICs is inline. */
+static inline __attribute__((always_inline)) int
+x86_external_interrupt_pending(void)
+{
+    if (UNLIKELY(cpu_smp_current))
+        return x86_ap_interrupt_pending(cpu_smp_current);
+
+    if (!ioapic_irq_path_active) {
+        /* In cascade mode only the master's output reaches the CPU. */
+        if (cascade)
+            return !!pic.int_pending;
+        return pic_any_pending();
+    }
+
+    return x86_external_interrupt_pending_apic();
 }
 
 static inline int

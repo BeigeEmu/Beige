@@ -111,9 +111,13 @@ opIRET_186(UNUSED(uint32_t fetchdat))
         return 1;
     }
     if (msw & 1) {
-        optype = IRET;
+        /* NMIs are unblocked before the stack is read, so also if IRET faults */
+        nmi_enable = 1;
+        optype     = IRET;
         op_pmodeiret(0);
         optype = 0;
+        if (cpu_state.abrt)
+            return 1;
     } else {
         uint16_t new_cs;
         if (stack32) {
@@ -151,9 +155,13 @@ opIRET_286(UNUSED(uint32_t fetchdat))
         return 1;
     }
     if (msw & 1) {
-        optype = IRET;
+        /* NMIs are unblocked before the stack is read, so also if IRET faults */
+        nmi_enable = 1;
+        optype     = IRET;
         op_pmodeiret(0);
         optype = 0;
+        if (cpu_state.abrt)
+            return 1;
     } else {
         uint16_t new_cs;
         if (stack32) {
@@ -218,9 +226,13 @@ opIRET(UNUSED(uint32_t fetchdat))
         }
     } else {
         if (msw & 1) {
-            optype = IRET;
+            /* NMIs are unblocked before the stack is read, so also if IRET faults */
+            nmi_enable = 1;
+            optype     = IRET;
             op_pmodeiret(0);
             optype = 0;
+            if (cpu_state.abrt)
+                return 1;
         } else {
             uint16_t new_cs;
             if (stack32) {
@@ -259,9 +271,13 @@ opIRETD(UNUSED(uint32_t fetchdat))
         return 1;
     }
     if (msw & 1) {
-        optype = IRET;
+        /* NMIs are unblocked before the stack is read, so also if IRET faults */
+        nmi_enable = 1;
+        optype     = IRET;
         op_pmodeiret(1);
         optype = 0;
+        if (cpu_state.abrt)
+            return 1;
     } else {
         uint16_t new_cs;
         if (stack32) {

@@ -394,7 +394,7 @@
 #define UOP_PFCMPGT (UOP_TYPE_PARAMS_REGS | 0xc1)
 /*UOP_PF2ID - (packed long)dest_reg = (packed float)src_reg_a*/
 #define UOP_PF2ID (UOP_TYPE_PARAMS_REGS | 0xc2)
-/*UOP_PF2IW - (packed long)dest_reg = (packed float)src_reg_a truncated to signed words, saturated (NaN 8000h), sign-extended*/
+/*UOP_PF2IW - (packed long)dest_reg = (packed float)src_reg_a truncated to signed words, saturated (a NaN by its sign), sign-extended*/
 #define UOP_PF2IW (UOP_TYPE_PARAMS_REGS | 0xc9)
 /*UOP_PI2FD - (packed float)dest_reg = (packed long)src_reg_a*/
 #define UOP_PI2FD (UOP_TYPE_PARAMS_REGS | 0xc3)
@@ -569,6 +569,10 @@ typedef struct uop_t {
     ir_host_reg_t dest_reg_a_real;
     ir_host_reg_t src_reg_a_real, src_reg_b_real, src_reg_c_real;
     int           is_a16;
+    /*On a limit test: the parts of it that may move to the slow path of its
+      access. On an access: the parts it makes there (LATE_LIMIT_*,
+      codegen_late_limits_pass)*/
+    int           late_limits;
     int           jump_dest_uop;
     int           jump_list_next;
     void         *jump_dest;
@@ -578,6 +582,11 @@ typedef struct uop_t {
       x86-64 backend runs the RC-sensitive x87 uops under it*/
     uint8_t       fp_rc;
 } uop_t;
+
+/*The low limit of a wide0 segment*/
+#define LATE_LIMIT_LOW 1
+/*A push or pop whose end passes 4 GB on a stack with base 0*/
+#define LATE_LIMIT_TOP 2
 
 #define UOP_NR_MAX 8192
 
@@ -601,7 +610,7 @@ extern int  codegen_exit_cycles(int held);
   clears it); copied into each uop allocated*/
 extern int  codegen_fp_rc;
 /*Beige: 0 keeps x87 arithmetic under another RC interpreted
-  (BEIGE_X87_RC_JIT=0; only x86-64 compiles it)*/
+  (BEIGE_X87_RC_JIT=0; x86-64 and arm64 compile it)*/
 extern int  codegen_x87_rc_jit;
 /*Beige: 0 keeps DIV and IDIV interpreted (BEIGE_DIV_JIT=0; only a backend
   with CODEGEN_BACKEND_HAS_DIV_UOPS compiles them)*/
@@ -733,8 +742,9 @@ uop_alloc(ir_data_t *ir, uint32_t uop_type)
     if (uop_type & UOP_TYPE_JUMP)
         ir->jump_uops[ir->nr_jump_uops++] = ir->wr_pos - 1;
 
-    uop->is_a16     = 0;
-    uop->fp_rc      = codegen_fp_rc;
+    uop->is_a16      = 0;
+    uop->late_limits = 0;
+    uop->fp_rc       = codegen_fp_rc;
     if (uop_type_can_fault(uop_type)) {
         uop->imm_data2 = codegen_exit_cycles(EXIT_FAULT_HELD);
         codegen_record_exit(ir->wr_pos - 1, EXIT_FAULT_HELD);
@@ -769,8 +779,9 @@ uop_alloc_unroll(ir_data_t *ir, uint32_t uop_type)
     if (uop_type & UOP_TYPE_JUMP)
         ir->jump_uops[ir->nr_jump_uops++] = ir->wr_pos - 1;
 
-    uop->is_a16     = 0;
-    uop->fp_rc      = 0; /*duplicate_uop() copies the original's*/
+    uop->is_a16      = 0;
+    uop->late_limits = 0;
+    uop->fp_rc       = 0; /*duplicate_uop() copies the original's*/
 
     uop->dest_reg_a = invalid_ir_reg;
     uop->src_reg_a  = invalid_ir_reg;

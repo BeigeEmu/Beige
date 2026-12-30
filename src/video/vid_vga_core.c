@@ -4450,6 +4450,94 @@ vgacore_writel(uint32_t addr, uint32_t val, void *priv)
     write_l(svga, addr, val);
 }
 
+/* The writes a place in memory can be worked out for from the offset alone:
+   chain 4, packed or IBM's, with all planes on, and planar with one plane,
+   all with the CPU's byte as it is. The rest stays with write_b() and the
+   others: more than one plane or none, odd/even, the write modes, set/reset,
+   rotation, logic functions and bit masks, the cards' own memory
+   organizations and banks (cpu_bank), a bank past the memory, and addresses
+   that wrap in the window. */
+void
+vgacore_window_set(const mem_mapping_t *map)
+{
+    svga_t               *svga   = (svga_t *) map->priv;
+    const video_timing_t *timing = video_timing_get(&svga->timing);
+    vgacore_t            *c      = CORE(svga);
+    vgacore_priv_t       *p;
+    const vgacore_path_t *t;
+    uint32_t              bank;
+    uint32_t              base;
+    uint32_t              first;
+    uint32_t              last;
+    uint32_t              spread = 0;
+    uint32_t              turn   = 0;
+    uint8_t               planes = 0x0f;
+
+    if (!c || (map->write_w != vgacore_writew) || (map->write_l != vgacore_writel) || (vgacore_xga_write_test && svga->xga))
+        return;
+    p = core_priv(c);
+    t = cpu_path(svga, c);
+    if (!p || !t->vram_max || !t->addr || (t->data != DATA_CPU) || (t->base != 0xa0000) || (t->size < 0x10000) || c->cpu_bank)
+        return;
+
+    bank = t->banked ? svga->write_bank : 0;
+    /* Whole dwords in one block of mark_write(), and no wrap at the bank. */
+    if ((bank & 3) || (bank >> 28) || (p->bucket_shift < 2) || past_mem(svga, t, bank, bank) || past_mem(svga, t, bank, bank + 0xffff))
+        return;
+
+    switch (t->addr) {
+        case PATH_C4P:
+            first = bank >> 2;
+            last  = (bank + 0xffff) >> 2;
+            base  = bank;
+            break;
+        case PATH_C4:
+        case PATH_C4X:
+            /* Offset bits 16-17 change what 14-15 become (chain4_offset()). */
+            if ((bank & 0xffff) || ((t->addr == PATH_C4X) && (bank & 0x30000)))
+                return;
+            first  = (t->addr == PATH_C4X) ? (bank >> 2) : 0;
+            last   = first + 0xffff;
+            base   = first << 2;
+            spread = ~3u;
+            turn   = 0x0c;
+            break;
+        case PATH_PLANAR:
+            planes = svga->seqregs[2] & 0x0f;
+            if (!planes || (planes & (planes - 1)))
+                return;
+            first  = bank;
+            last   = bank + 0xffff;
+            base   = (bank << 2) + __builtin_ctz(planes);
+            spread = ~0u;
+            break;
+        default:
+            return;
+    }
+    if ((first & ~t->pmask) || (last & ~t->pmask) || (((last << 2) | 3) >= svga->vram_max))
+        return;
+
+    /* What mark_write() does beside the block itself, once for all of them:
+       the line being skipped is drawn, and the character maps may change. */
+    p->line_skip = 0;
+    if (planes & 0x0c) {
+        for (uint32_t b = first >> p->font_shift; b <= (last >> p->font_shift); b++)
+            p->font_gen[b] = p->line_ctr;
+    }
+
+    vga_window.vram      = svga->vram;
+    vga_window.marks     = p->bucket_gen;
+    vga_window.mark      = p->line_ctr;
+    vga_window.shift     = p->bucket_shift + 2;
+    vga_window.base      = base;
+    vga_window.spread    = spread;
+    vga_window.turn      = turn;
+    vga_window.charge[0] = timing->write_b;
+    vga_window.charge[1] = timing->write_w;
+    vga_window.charge[2] = timing->write_l;
+    vga_window.len       = 0x10000;
+}
+
 uint8_t
 vgacore_read(uint32_t addr, void *priv)
 {

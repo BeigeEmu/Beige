@@ -59,6 +59,19 @@ opPAVGUSB(UNUSED(uint32_t fetchdat))
 
     return 0;
 }
+/*Lane f of PF2ID (limit 2^31) or PF2IW (limit 2^15): truncated toward zero to
+  an integer, saturated to the limit and sign-extended. A NaN, quiet or
+  signalling, saturates by its sign as an infinity does, as measured on an
+  Athlon; so the magnitude bits are compared, not the values*/
+static inline int32_t
+pf_to_int(MMX_REG src, int lane, uint32_t limit)
+{
+    const uint32_t limit_f = 0x3f800000 + ((limit == 0x80000000) ? (31u << 23) : (15u << 23));
+
+    if ((src.l[lane] & 0x7fffffff) >= limit_f)
+        return (src.sl[lane] < 0) ? (int32_t) (0u - limit) : (int32_t) (limit - 1);
+    return (int32_t) src.f[lane];
+}
 static int
 opPF2ID(UNUSED(uint32_t fetchdat))
 {
@@ -67,29 +80,12 @@ opPF2ID(UNUSED(uint32_t fetchdat))
 
     MMX_GETSRC();
 
-    dst->sl[0] = (int32_t) src.f[0];
-    dst->sl[1] = (int32_t) src.f[1];
+    dst->sl[0] = pf_to_int(src, 0, 0x80000000);
+    dst->sl[1] = pf_to_int(src, 1, 0x80000000);
 
     MMX_SETEXP(cpu_reg);
 
     return 0;
-}
-/*Beige: PF2IW as AMD defines it (22466D, "AMD Extensions to the 3DNow! and
-  MMX Instruction Sets"): each single truncated to a signed word, saturated
-  to 7FFFh/8000h, sign-extended into its doubleword. Infinities saturate by
-  sign; a NaN ("unsupported", undefined there) gives 8000h, the most negative
-  word, as the integer indefinite the other conversions give (the compiled
-  forms do the same)*/
-static inline int32_t
-pf2iw_convert(float f)
-{
-    if (isnan(f))
-        return -32768;
-    if (f >= 32768.0f)
-        return 32767;
-    if (f <= -32768.0f)
-        return -32768;
-    return (int32_t) f;
 }
 static int
 opPF2IW(UNUSED(uint32_t fetchdat))
@@ -99,8 +95,8 @@ opPF2IW(UNUSED(uint32_t fetchdat))
 
     MMX_GETSRC();
 
-    dst->sl[0] = pf2iw_convert(src.f[0]);
-    dst->sl[1] = pf2iw_convert(src.f[1]);
+    dst->sl[0] = pf_to_int(src, 0, 0x8000);
+    dst->sl[1] = pf_to_int(src, 1, 0x8000);
 
     MMX_SETEXP(cpu_reg);
 

@@ -15,6 +15,7 @@
 #include <beige/beige.h>
 #include "cpu.h"
 #include <beige/pic.h>
+#include "x86_interrupt.h"
 #include "x87_sf.h"
 #include "x87.h"
 
@@ -104,6 +105,21 @@ x87_ferr_assert(void)
     fpu_ferr = 1;
     if (!fpu_ferr_irq_off)
         picint(1 << fpu_irq);
+}
+
+/* A waiting instruction with an error pending: FERR# goes up, and the
+   processor freezes before the instruction until an interrupt, a reset or
+   IGNNE#. The caller has put pc back on it, so it is run again until then.
+   The block ends and time goes on meanwhile, or nothing could end the wait:
+   as in HLT, unless an interrupt that can be taken now is about to be.
+   Beige: an AP's IRQ 13 goes to the BSP, which answers it in its own turn,
+   so the AP's has to end: some cycles pass in either case. */
+void
+x87_ferr_wait(void)
+{
+    x87_ferr_assert();
+    cycles -= ((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending()) ? 4 : 100;
+    cpu_block_end = 1;
 }
 
 /* ES cleared (FNCLEX, FNINIT, FNSAVE, or an environment or control word

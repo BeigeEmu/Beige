@@ -185,6 +185,7 @@ host_x86_ADD32_ABS_IMM(codeblock_t *block, void *p, uint32_t imm_data)
     int     imm_len = is_imm8(imm_data) ? 1 : 4;
     uint8_t op      = (imm_len == 1) ? 0x83 : 0x81;
 
+    codegen_link_store(block, p, 4);
     if (imm_len == 1)
         imm_data &= 0xff;
     if (emit_global(block, 0, 0, 0, 1, op, 0, p, imm_len, imm_data)) /*ADD [p], imm_data*/
@@ -276,6 +277,7 @@ host_x86_AND32_REG_REG(codeblock_t *block, int dst_reg, int src_reg)
 void
 host_x86_CALL(codeblock_t *block, void *p)
 {
+    codegen_link_call(block, p);
     call(block, (uintptr_t) p);
 }
 
@@ -524,6 +526,7 @@ host_x86_LEA_REG_REG_SHIFT(codeblock_t *block, int dst_reg, int src_reg_a, int s
 void
 host_x86_MOV8_ABS_IMM(codeblock_t *block, void *p, uint32_t imm_data)
 {
+    codegen_link_store(block, p, 1);
     if (emit_global(block, 0, 0, 0, 1, 0xc6, 0, p, 1, imm_data))
         return;
     emit_far(block, 0, 0, 0, 1, 0xc6, 0, p, 1, imm_data);
@@ -531,6 +534,7 @@ host_x86_MOV8_ABS_IMM(codeblock_t *block, void *p, uint32_t imm_data)
 void
 host_x86_MOV16_ABS_IMM(codeblock_t *block, void *p, uint16_t imm_data)
 {
+    codegen_link_store(block, p, 2);
     if (emit_global(block, 0x66, 0, 0, 1, 0xc7, 0, p, 2, imm_data))
         return;
     emit_far(block, 0x66, 0, 0, 1, 0xc7, 0, p, 2, imm_data);
@@ -538,6 +542,7 @@ host_x86_MOV16_ABS_IMM(codeblock_t *block, void *p, uint16_t imm_data)
 void
 host_x86_MOV32_ABS_IMM(codeblock_t *block, void *p, uint32_t imm_data)
 {
+    codegen_link_store(block, p, 4);
     if (emit_global(block, 0, 0, 0, 1, 0xc7, 0, p, 4, imm_data))
         return;
     emit_far(block, 0, 0, 0, 1, 0xc7, 0, p, 4, imm_data);
@@ -546,6 +551,7 @@ host_x86_MOV32_ABS_IMM(codeblock_t *block, void *p, uint32_t imm_data)
 void
 host_x86_MOV8_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 1);
     if (emit_global(block, 0, 0, 1, 1, 0x88, src_reg, p, 0, 0))
         return;
     emit_far(block, 0, 0, 1, 1, 0x88, src_reg, p, 0, 0);
@@ -553,6 +559,7 @@ host_x86_MOV8_ABS_REG(codeblock_t *block, void *p, int src_reg)
 void
 host_x86_MOV16_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 2);
     if (emit_global(block, 0x66, 0, 0, 1, 0x89, src_reg, p, 0, 0))
         return;
     emit_far(block, 0x66, 0, 0, 1, 0x89, src_reg, p, 0, 0);
@@ -560,6 +567,7 @@ host_x86_MOV16_ABS_REG(codeblock_t *block, void *p, int src_reg)
 void
 host_x86_MOV32_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 4);
     if (emit_global(block, 0, 0, 0, 1, 0x89, src_reg, p, 0, 0))
         return;
     emit_far(block, 0, 0, 0, 1, 0x89, src_reg, p, 0, 0);
@@ -567,6 +575,7 @@ host_x86_MOV32_ABS_REG(codeblock_t *block, void *p, int src_reg)
 void
 host_x86_MOV64_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 8);
     if (emit_global(block, 0, 1, 0, 1, 0x89, src_reg, p, 0, 0))
         return;
     emit_far(block, 0, 1, 0, 1, 0x89, src_reg, p, 0, 0);
@@ -1274,6 +1283,7 @@ host_x86_SUB64_REG_IMM(codeblock_t *block, int dst_reg, uint64_t imm_data)
 void
 host_x86_SUB32_ABS_REG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 4);
     /* Beige: cpu_state through RBP, other globals RIP-relative, as MOV32_ABS_REG */
     if (emit_global(block, 0, 0, 0, 1, 0x29, src_reg, p, 0, 0)) /*SUB [p], src_reg*/
         return;
