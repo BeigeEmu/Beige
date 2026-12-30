@@ -565,6 +565,29 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
+    # Voodoo triangles through the interpreter, the recompiler and, with a Vulkan device, the GPU lane.
+    add_executable(voodoo_draw_tests vid_voodoo_draw_test.c)
+    if(NV4_TEST_VK_INCLUDE_DIR)
+        target_sources(voodoo_draw_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/video/vid_voodoo_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_voodoo_vk.c)
+        target_compile_definitions(voodoo_draw_tests PRIVATE VOODOO_GPU_HAVE_VULKAN)
+        target_include_directories(voodoo_draw_tests PRIVATE ${NV4_TEST_VK_INCLUDE_DIR})
+    endif()
+    target_include_directories(voodoo_draw_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
+        target_compile_options(voodoo_draw_tests PRIVATE "-msse2")
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(voodoo_draw_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Draw COMMAND voodoo_draw_tests)
+    set_tests_properties(Voodoo.Draw PROPERTIES TIMEOUT 300)
+
     # TMS34010 core: known-answer rows, coverage gate, and a boot test that
     # runs when TMS34010_TIGAGM names a TIGA graphics manager file.
     add_executable(tms34010_tests
