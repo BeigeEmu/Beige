@@ -251,7 +251,7 @@ UsbManager::poll()
         const QString choice = remembered(rememberKey(d.vid, d.pid));
         if (choice == "vm")
             connectToVm(d, true);
-        else if ((choice != "host") && config_get_int((char *) "USB", (char *) "ask_on_plug", 1))
+        else if (!headless && (choice != "host") && config_get_int((char *) "USB", (char *) "ask_on_plug", 1))
             ask(d);
     }
 }

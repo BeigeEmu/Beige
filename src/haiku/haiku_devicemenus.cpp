@@ -854,7 +854,7 @@ usb_poll(BWindow *window)
         const std::string      choice = usb_remembered(usb_id(d.vid, d.pid));
         if (choice == "vm")
             usb_connect(d, true);
-        else if ((choice != "host") && config_get_int("USB", "ask_on_plug", 1)) {
+        else if (!headless && (choice != "host") && config_get_int("USB", "ask_on_plug", 1)) {
             bool to_vm    = false;
             bool remember = false;
             (new UsbAskWindow(window, usb_label(d), &to_vm, &remember))->Go();
