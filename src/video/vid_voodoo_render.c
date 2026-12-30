@@ -2182,8 +2182,9 @@ voodoo_gpu_setup(voodoo_t *voodoo, voodoo_params_t *params, voodoo_gpu_setup_t *
             x2 -= (1 << 16);
         else
             x -= (1 << 16);
-        x  = (x + 0x7000) >> 16;
-        x2 = (x2 + 0x7000) >> 16;
+        /* rounded as voodoo_half_triangle() does */
+        x  = (x + 0x7fff) >> 16;
+        x2 = (x2 + 0x7fff) >> 16;
 
         clip_left  = (params->fbzMode & 1) ? params->clipLeft : 0;
         clip_right = (params->fbzMode & 1) ? params->clipRight : 4096;
