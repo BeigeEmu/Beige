@@ -21,6 +21,7 @@ int      wavetable_pos_global;
 uint64_t TIMER_USEC;
 
 void fatal(const char *fmt, ...) { (void) fmt; abort(); }
+int sound_clock_pos(const int *clock) { return *clock; }
 FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return NULL; }
 /* The chips here have no worker and no ports. */
 void snd_worker_sync(snd_worker_t *w, int pos) { (void) w; (void) pos; }

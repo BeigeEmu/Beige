@@ -173,6 +173,9 @@ int                   cpu_lock_active;
 CPU_LOCK_TLS int      bql_depth = 1;
 CPU_LOCK_TLS int      cpu_lock_in_turn;
 cpu_state_t           cpu_states[1];
+int                   nmi_mask;
+void                  nmi_raise(void) { }
+void                 *device_add(const device_t *d) { (void) d; return NULL; }
 int                   is486;
 int                   hasfpu;
 int                   isa_cycles;

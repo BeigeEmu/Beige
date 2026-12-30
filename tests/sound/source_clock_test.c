@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/device.h>
 #include <beige/ini.h>
 #include <beige/timer.h>
@@ -21,6 +22,7 @@ static unsigned checks, failures;
 
 /* What snd_source.c and timer.c need of the emulator. */
 uint64_t              tsc;
+cpu_state_t           cpu_states[1];
 int                   sound_sample_rate = 48000;
 int                   sound_pos_global, music_pos_global, ym2151_pos_global, wavetable_pos_global;
 unsigned long long    src_freqs[I_MAX];

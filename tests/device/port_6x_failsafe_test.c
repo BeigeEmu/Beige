@@ -23,6 +23,9 @@ int             isa_cycles;
 cpu_state_t     cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 fdd_drive_t     drives[FDD_NUM];
 uint64_t        TIMER_USEC;
+uint64_t        tsc;
+int             timer_cb_active;
+uint128_t       timer_cb_ts;
 const machine_t machines[1];
 const device_t  i8254_sec_fast_device;
 
@@ -30,6 +33,7 @@ static void set_gate(void *data, int id, int gate) { if ((data == &fail_safe_gat
 static void set_out_func(void *data, int id, void (*func)(int, int, void *)) { if ((data == &fail_safe_gate) && (id == 0)) fail_safe_out = func; }
 const pit_intf_t pit_fast_intf = { .set_gate = set_gate, .set_out_func = set_out_func };
 
+void  pitf_refresh_sync(void) { }
 void  nmi_raise(void) { nmi |= 1; }
 void *device_add(const device_t *d) { return (d == &i8254_sec_fast_device) ? &fail_safe_gate : NULL; }
 void  speaker_set_input(int gate, int data) { (void) gate; (void) data; }
