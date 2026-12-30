@@ -244,6 +244,9 @@ int mem_a20_key     = 0;
 int mem_a20_alt     = 0;
 int mem_a20_chipset = 0;
 int mem_a20_state   = 0;
+/* A chipset that can only force A20 low, whatever the requests say (the
+   NEAT's RB12 bit 1): while set, A20 stays masked. */
+int mem_a20_inhibit = 0;
 
 int mmuflush        = 0;
 /* Beige: bumped by every flush of the lookup tables (flushmmucache*): an A20
@@ -5728,6 +5731,9 @@ mem_a20_recalc(void)
         }
         state = mem_a20_gate;
     }
+
+    if (mem_a20_inhibit)
+        state = 0;
 
     /* In SMM with A20 unmasked there, the mask is the one RSM puts back. */
     mask = (in_smm && unmask_a20_in_smm) ? &old_rammask : &rammask;
