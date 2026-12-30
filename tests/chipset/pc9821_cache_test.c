@@ -4,8 +4,6 @@
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the Beige distribution.
- *
  *          Tests of the PC-9821An cache-test window with and without the AMD
  *          K6 data prefetch.
  *

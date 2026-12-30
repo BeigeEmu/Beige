@@ -449,3 +449,10 @@ dual-port VRAM timing; `pc98_graphics` checks both GDCs of each PC-98 model
 with the character generator, EGC and PEGC, and the vector and arc cursor masks
 against uPD72020 measurements. `pc98_bios_patch_sasi_rom` exists
 only when `roms/machines/pc9801/sasi.rom` is there at configure time.
+
+The GDCs' microcode option ("Use GDC microcode", off by default) needs your
+own `roms/video/upd7220/upd7220.bin`: 256 bytes, 128 little-endian 14-bit
+words, CRC32 `b984efea`. Without it the emulator logs so and uses its own
+command processor. The tests use small synthetic programs; for the checks with
+the ROM set `UPD7220_TEST_ROM` to its absolute path and run
+`ctest --test-dir build -R '^(Upd7220|pc98_graphics|pc98_video_mapping)$'`.
