@@ -43,6 +43,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_s3_clkgen.h>
+#include <beige/vid_s3_lpb.h>
 #include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
@@ -2878,7 +2879,7 @@ s3_lpb_write(s3_t *s3, uint32_t addr, uint32_t val, uint32_t mask)
                 lpb->r.pending_sel = 0;
                 lpb->r.intr &= ~0x0f;
             }
-            lpb->r.mode = val & 0x07633e7f;
+            lpb->r.mode = val & ((s3->chip == S3_TRIO64V2) ? 0x07633eff : 0x07633e7f);
             if ((mask & 0xff00) && (val & S3_LPB_LOAD_BASE))
                 s3_lpb_load_base(s3);
             if ((mask & 0xff00) && (val & S3_LPB_CPU_HSYNC)) {
@@ -3062,11 +3063,19 @@ s3_lpb_timer(void *priv)
                 }
                 src = sline;
             } else
-                src = vinput_line(lpb->vin, l);
+                src = vinput_line_hum(lpb->vin, l, sline);
 
-            for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
-                if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
-                    s3_lpb_store(s3, src[hoff + b]);
+            if (lpb->r.mode & S3_LPB_NEW_HDECIM) { /* Trio64V2 only */
+                uint8_t   out[2048];
+                const int n = s3_lpb_new_hdecim(src, hoff, width, linelen, lpb->r.hmask, out);
+
+                for (int b = 0; b < n; b++)
+                    s3_lpb_store(s3, out[b]);
+            } else {
+                for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
+                    if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
+                        s3_lpb_store(s3, src[hoff + b]);
+                }
             }
             written++;
             s3_lpb_hsync(s3);

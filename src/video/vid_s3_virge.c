@@ -33,6 +33,7 @@
 #include <beige/rom.h>
 #include <beige/device.h>
 #include <beige/plat.h>
+#include <beige/plat_unused.h>
 #include <beige/thread.h>
 #include <beige/video.h>
 #include <beige/i2c.h>
@@ -41,9 +42,11 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_s3_clkgen.h>
+#include <beige/vid_s3_lpb.h>
 #include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_tv.h>
 #include <beige/debug_cmd.h>
 
 #ifdef MIN
@@ -643,7 +646,10 @@ s3_virge_status_busy(virge_t *virge)
    Pass-through mode (100) sends the CPU's dwords (MMFF40-MMFF5C) through
    the same masks to the buffer, CPU HSYNC/VSYNC/load-base (bits 12/11/13)
    driving it. There is no Scenic/MX2: its register accesses do nothing and
-   the output FIFO is always empty. */
+   the output FIFO is always empty.
+   S3's TV tuner board (S3 Live; from 86Box) plugs on it with the option
+   tv_board: an SAA7110A at 9Eh, an Alps TSBH1 tuner at C2h, the channel list
+   of vid_tvchan.c and an audio-out (vid_tvmod.c). */
 typedef struct virge_lpb_t {
     struct {
         uint32_t mode;   /* FF00 */
@@ -671,6 +677,9 @@ typedef struct virge_lpb_t {
     vinput_t  *vin;
     void      *decoder; /* an SAA711x on the serial port (option vin_decoder), NULL for none */
     pc_timer_t timer;
+
+    tv_module_t  *tv;       /* the S3 Live board's TV part, NULL without the board */
+    vinput_src_t *vin_test; /* what vin_source puts on its composite socket */
 } virge_lpb_t;
 
 #define LPB_ENABLE      (1 << 0)
@@ -2267,44 +2276,39 @@ s3_virge_lpb_write(virge_t *virge, uint32_t addr, uint32_t val, uint32_t mask)
     }
 }
 
-/* A field of the video input arrives on the LPB (Video 8 In / Video 16). */
+/* A field's lines into the buffer: `lines` of `linelen` bytes, `unit` bytes a clock. */
 static void
-s3_virge_lpb_timer(void *priv)
+s3_virge_lpb_take_field(virge_t *virge, int unit, int lines, int linelen,
+                        const uint8_t *(*get_line)(void *priv, int line, uint8_t *buf), void *priv)
 {
-    virge_t     *virge = (virge_t *) priv;
-    virge_lpb_t *lpb   = virge->lpb;
-
-    timer_on_auto(&lpb->timer, vinput_field_period(lpb->vin));
-    vinput_next_field(lpb->vin);
-
-    if (!(lpb->r.mode & LPB_ENABLE) || ((LPB_MODE(virge) != LPB_MODE_V8) && (LPB_MODE(virge) != LPB_MODE_V16)))
-        return;
-    /* with a decoder, only what it sends: locked and its outputs on */
-    if (!saa711x_output_ready(lpb->decoder))
-        return;
-
-    const int v16     = (LPB_MODE(virge) == LPB_MODE_V16);
-    const int unit    = v16 ? 2 : 1; /* bytes a clock (and a mask bit) */
-    const int width   = v16 ? (((lpb->r.window & 0xfff) + 2) * 2) : ((lpb->r.window & 0xfff) + 2);
-    const int height  = ((lpb->r.window >> 16) & 0x1ff) + 1;
-    const int hoff    = (lpb->r.offsets & 0xfff) * unit;
-    const int voff    = (lpb->r.offsets >> 16) & 0x1ff;
-    const int lines   = vinput_field_lines(lpb->vin);
-    const int linelen = vinput_width(lpb->vin) * 2;
-    int       written = 0;
+    virge_lpb_t *lpb     = virge->lpb;
+    const int    width   = ((lpb->r.window & 0xfff) + 2) * unit;
+    const int    height  = ((lpb->r.window >> 16) & 0x1ff) + 1;
+    const int    hoff    = (lpb->r.offsets & 0xfff) * unit;
+    const int    voff    = (lpb->r.offsets >> 16) & 0x1ff;
+    int          written = 0;
+    uint8_t      line[2048];
+    uint8_t      out[2048];
 
     s3_virge_lpb_load_base(virge);
 
     if (!(lpb->r.mode & LPB_SKIP_FRAMES) || !(lpb->r.frames++ & 1)) {
         for (int l = voff; (l < lines) && (written < height); l++) {
-            const uint8_t *src = vinput_line(lpb->vin, l);
-
             if ((lpb->r.vmask >> (l & 31)) & 1)
                 continue; /* the line mask counts from VSYNC */
 
-            for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
-                if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
-                    s3_virge_lpb_store(virge, src[hoff + b]);
+            const uint8_t *src = get_line(priv, l, line);
+
+            if (lpb->r.mode & S3_LPB_NEW_HDECIM) {
+                const int n = s3_lpb_new_hdecim(src, hoff, width, linelen, lpb->r.hmask, out);
+
+                for (int b = 0; b < n; b++)
+                    s3_virge_lpb_store(virge, out[b]);
+            } else {
+                for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
+                    if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
+                        s3_virge_lpb_store(virge, src[hoff + b]);
+                }
             }
             written++;
             s3_virge_lpb_hsync(virge);
@@ -2314,6 +2318,65 @@ s3_virge_lpb_timer(void *priv)
     }
 
     s3_virge_lpb_frame_end(virge);
+}
+
+static const uint8_t *
+s3_virge_lpb_vin_line(void *priv, int line, uint8_t *buf)
+{
+    return vinput_line_hum(((virge_lpb_t *) priv)->vin, line, buf);
+}
+
+/* S3 Live: the line as the SAA7110A sends it. */
+static const uint8_t *
+s3_virge_lpb_saa7110_line(void *priv, int line, uint8_t *buf)
+{
+    virge_lpb_t *lpb = (virge_lpb_t *) priv;
+    uint8_t      hum[2048];
+
+    saa7110_line(lpb->decoder, vinput_line_hum(lpb->vin, line, hum), buf);
+    return buf;
+}
+
+/* S3 Live: the input its RFMK2V.DLL selects. S-Video sets the decoder's Y/C mode (06h bit 7), and without that its
+   switch output (0Eh bit 0) is 1 for the composite socket and 0 for the tuner. */
+static int
+s3_virge_tv_input(const virge_lpb_t *lpb)
+{
+    if (saa711x_input_svideo(lpb->decoder))
+        return TV_INPUT_SVIDEO;
+    return saa711x_gpsw(lpb->decoder) ? TV_INPUT_COMPOSITE : TV_INPUT_TUNER;
+}
+
+/* S3 Live's audio-out: the tuner's sound, or the sockets' while one of them is selected. */
+static double
+s3_virge_tv_audio(void *priv, int *src, UNUSED(int *matrix), double *right)
+{
+    *src   = (s3_virge_tv_input((virge_lpb_t *) priv) == TV_INPUT_TUNER) ? MSP_SRC_TUNER : MSP_SRC_SCART;
+    *right = 1.0;
+    return 1.0;
+}
+
+/* A field of the video input arrives on the LPB (Video 8 In / Video 16). */
+static void
+s3_virge_lpb_timer(void *priv)
+{
+    virge_t     *virge = (virge_t *) priv;
+    virge_lpb_t *lpb   = virge->lpb;
+
+    timer_on_auto(&lpb->timer, vinput_field_period(lpb->vin));
+    if (lpb->tv)
+        tv_module_update(lpb->tv, s3_virge_tv_input(lpb));
+    vinput_next_field(lpb->vin);
+
+    if (!(lpb->r.mode & LPB_ENABLE) || ((LPB_MODE(virge) != LPB_MODE_V8) && (LPB_MODE(virge) != LPB_MODE_V16)))
+        return;
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if (!saa711x_output_ready(lpb->decoder))
+        return;
+
+    s3_virge_lpb_take_field(virge, (LPB_MODE(virge) == LPB_MODE_V16) ? 2 : 1, vinput_field_lines(lpb->vin),
+                            (lpb->tv ? saa7110_width(lpb->decoder) : vinput_width(lpb->vin)) * 2,
+                            lpb->tv ? s3_virge_lpb_saa7110_line : s3_virge_lpb_vin_line, lpb);
 }
 
 static void
@@ -9096,6 +9159,7 @@ s3_virge_reset(void *priv)
         /* Beige: the LPB registers back to their power-on values */
         memset(&dev->lpb->r, 0, sizeof(dev->lpb->r));
         saa711x_reset(dev->lpb->decoder);
+        tv_module_reset(dev->lpb->tv);
         if (dev->core) {
             /* Beige: the core draws from the registers as they are now. */
             dev->shown.frame = -1;
@@ -9138,6 +9202,30 @@ s3_virge_debug_hook(UNUSED(const char *args))
     always_log("virge: streams pri_ctrl %08x pri_fb0 %08x pri_stride %08x pri_w %d pri_h %d blend %08x\n",
                virge->streams.pri_ctrl, virge->streams.pri_fb0, virge->streams.pri_stride,
                virge->streams.pri_w, virge->streams.pri_h, virge->streams.blend_ctrl);
+}
+
+/* The S3 Live board (option tv_board): its tuner is an NTSC one, so the port is 60 Hz. vin_source feeds the composite
+   socket in place of the channel list's entry for it. */
+static void
+s3_virge_tv_init(virge_t *virge)
+{
+    virge_lpb_t *lpb    = virge->lpb;
+    void        *bus    = i2c_gpio_get_bus(virge->i2c);
+    const int    source = device_get_config_int("vin_source");
+    const int    plan   = (device_get_config_int("tv_plan") == (TV_PLAN_NTSC_AIR + 1)) ? TV_PLAN_NTSC_AIR : TV_PLAN_NTSC_CABLE;
+
+    lpb->vin = vinput_init_port(0);
+    lpb->tv  = tv_module_init("S3 Live", lpb->vin, plan, device_get_config_string("tv_channels"),
+                              device_get_config_int("tv_audio_out"));
+    tv_module_add_tuner(lpb->tv, bus, 0x61, TUNER_ALPS_TSBH1);
+    tv_module_set_audio_proc(lpb->tv, s3_virge_tv_audio, lpb);
+    if ((source == VINPUT_BARS) || (source == VINPUT_FILE)) {
+        const char *fn = (source == VINPUT_FILE) ? device_get_config_string("vin_file") : NULL;
+
+        lpb->vin_test = vinput_src_open((fn && fn[0]) ? fn : "bars:", 0);
+        tv_module_set_socket(lpb->tv, TV_INPUT_COMPOSITE, lpb->vin_test);
+    }
+    lpb->decoder = saa711x_init(bus, SAA711X_7110A_9E);
 }
 
 static void *
@@ -9477,13 +9565,17 @@ s3_virge_init(const device_t *info)
 
     /* Beige: the LPB and the video input on it; none by default */
     virge->lpb      = calloc(1, sizeof(virge_lpb_t));
-    virge->lpb->vin = vinput_init();
+    if (device_get_config_int("tv_board"))
+        s3_virge_tv_init(virge);
+    else {
+        virge->lpb->vin = vinput_init();
+        /* and the decoder a capture driver programs over the serial port (I2C) */
+        virge->lpb->decoder = saa711x_init_config(i2c_gpio_get_bus(virge->i2c));
+    }
     if (virge->lpb->vin) {
         timer_add(&virge->lpb->timer, s3_virge_lpb_timer, virge, 0);
         timer_on_auto(&virge->lpb->timer, vinput_field_period(virge->lpb->vin));
     }
-    /* and the decoder a capture driver programs over the serial port (I2C) */
-    virge->lpb->decoder = saa711x_init_config(i2c_gpio_get_bus(virge->i2c));
     saa711x_set_source(virge->lpb->decoder, virge->lpb->vin);
 
     virge_debug = virge;
@@ -9520,6 +9612,7 @@ s3_virge_close(void *priv)
     svga_close(&virge->svga);
 
     saa711x_close(virge->lpb->decoder);
+    tv_module_close(virge->lpb->tv); /* before its bus and its port */
     ddc_close(virge->ddc);
     i2c_gpio_close(virge->i2c);
 
@@ -9527,6 +9620,7 @@ s3_virge_close(void *priv)
         timer_disable(&virge->lpb->timer);
         vinput_close(virge->lpb->vin);
     }
+    vinput_src_close(virge->lpb->vin_test);
     free(virge->lpb);
 
     free(virge->reset_state);
@@ -9617,6 +9711,63 @@ s3_virge_force_redraw(void *priv)
         .bios           = { { 0 } }                           \
     }
 
+/* S3's TV tuner board, for the ViRGE cards with its connector */
+#define S3_VIRGE_TV_CONFIG                                                                  \
+    {                                                                                       \
+        .name           = "tv_board",                                                       \
+        .description    = "S3 Live TV tuner board (SAA7110A, Alps TSBH1)",                  \
+        .type           = CONFIG_BINARY,                                                    \
+        .default_string = NULL,                                                             \
+        .default_int    = 0,                                                                \
+        .file_filter    = NULL,                                                             \
+        .spinner        = { 0 },                                                            \
+        .selection      = { { 0 } },                                                        \
+        .bios           = { { 0 } }                                                         \
+    },                                                                                      \
+    {                                                                                       \
+        .name           = "tv_channels",                                                    \
+        .description    = "S3 Live: channel list (M3U)",                                    \
+        .type           = CONFIG_FNAME,                                                     \
+        .default_string = NULL,                                                             \
+        .default_int    = 0,                                                                \
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",                      \
+        .spinner        = { 0 },                                                            \
+        .selection      = { { 0 } },                                                        \
+        .bios           = { { 0 } }                                                         \
+    },                                                                                      \
+    {                                                                                       \
+        .name           = "tv_plan",                                                        \
+        .description    = "S3 Live: channel plan",                                          \
+        .type           = CONFIG_SELECTION,                                                 \
+        .default_string = NULL,                                                             \
+        .default_int    = TV_PLAN_NTSC_CABLE + 1,                                           \
+        .file_filter    = NULL,                                                             \
+        .spinner        = { 0 },                                                            \
+        .selection      = {                                                                 \
+            { .description = "NTSC cable (1-125)",    .value = TV_PLAN_NTSC_CABLE + 1 },    \
+            { .description = "NTSC broadcast (2-69)", .value = TV_PLAN_NTSC_AIR + 1   },    \
+            { .description = ""                                                       }     \
+        },                                                                                  \
+        .bios           = { { 0 } }                                                         \
+    },                                                                                      \
+    {                                                                                       \
+        .name           = "tv_audio_out",                                                   \
+        .description    = "S3 Live: audio-out cable",                                       \
+        .type           = CONFIG_SELECTION,                                                 \
+        .default_string = NULL,                                                             \
+        .default_int    = TV_AOUT_LINE,                                                     \
+        .file_filter    = NULL,                                                             \
+        .spinner        = { 0 },                                                            \
+        .selection      = {                                                                 \
+            { .description = "To the sound card's line input", .value = TV_AOUT_LINE },     \
+            { .description = "To the sound card's CD input",   .value = TV_AOUT_CD   },     \
+            { .description = "Straight to the host",           .value = TV_AOUT_HOST },     \
+            { .description = "None",                           .value = TV_AOUT_NONE },     \
+            { .description = ""                                                      }      \
+        },                                                                                  \
+        .bios           = { { 0 } }                                                         \
+    }
+
 static const device_config_t s3_virge_config[] = {
     // clang-format off
     {
@@ -9668,6 +9819,7 @@ static const device_config_t s3_virge_config[] = {
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    S3_VIRGE_TV_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -9765,6 +9917,7 @@ static const device_config_t s3_virge_pci_config[] = {
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    S3_VIRGE_TV_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -9902,6 +10055,7 @@ static const device_config_t s3_virge_vx_pci_config[] = {
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    S3_VIRGE_TV_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -9989,6 +10143,7 @@ static const device_config_t s3_virge_dx_pci_config[] = {
     S3_VIRGE_GPU_RASTER_CONFIG,
     VINPUT_CONFIG, /* Beige: the LPB's video input */
     SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    S3_VIRGE_TV_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };

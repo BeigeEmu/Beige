@@ -1318,6 +1318,61 @@ test_clock_load(void)
     }
 }
 
+static const uint8_t *
+lpb_test_line(void *src, int line, uint8_t *buf)
+{
+    (void) line; (void) buf;
+    return src;
+}
+
+/* MMFF00 bit 7: the horizontal mask drops pixels of a YUYV line, not bytes. */
+static void
+test_lpb_new_hdecim(void)
+{
+    /* Y0 U01 Y1 V01 Y2 U23 Y3 V23 Y4 U45 Y5 V45 Y6 U67 Y7 V67 */
+    static const uint8_t src[16] = {
+        0x10, 0x20, 0x11, 0x30, 0x12, 0x40, 0x13, 0x50,
+        0x14, 0x60, 0x15, 0x70, 0x16, 0x80, 0x17, 0x90
+    };
+    static const struct {
+        uint32_t hmask;
+        uint32_t hoff;
+        uint8_t  expected[16];
+        int      len;
+        const char *name;
+    } cases[] = {
+        { 0x55555555u, 0, { 0x11, 0x20, 0x13, 0x30, 0x15, 0x60, 0x17, 0x70 }, 8,  "drop even Y" },
+        { 0xaaaaaaaau, 0, { 0x10, 0x20, 0x12, 0x30, 0x14, 0x60, 0x16, 0x70 }, 8,  "drop odd Y"  },
+        { 0x00000000u, 0, { 0x10, 0x20, 0x11, 0x30, 0x12, 0x40, 0x13, 0x50,
+                            0x14, 0x60, 0x15, 0x70, 0x16, 0x80, 0x17, 0x90 }, 16, "identity"    },
+        { 0x55555555u, 2, { 0x12, 0x40, 0x14, 0x50, 0x16, 0x80 },             6,  "hoff=2 drop even" },
+        { 0xaaaaaaaau, 2, { 0x11, 0x20, 0x13, 0x30, 0x15, 0x60, 0x17, 0x70 }, 8,  "hoff=2 drop odd"  },
+    };
+    virge_lpb_t lpb;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(&virge, 0, sizeof(virge));
+        virge.svga.priv        = &virge;
+        virge.vram_mask        = VRAM_SIZE - 1;
+        memset(&lpb, 0, sizeof(lpb));
+        memset(vram, 0xee, 64);
+        memset(changed, 0, sizeof(changed));
+        monitor.mon_changeframecount = 1;
+        virge.svga.vram        = vram;
+        virge.svga.vram_mask   = VRAM_SIZE - 1;
+        virge.svga.changedvram = changed;
+        virge.svga.monitor     = &monitor;
+        virge.lpb              = &lpb;
+        lpb.r.mode             = LPB_ENABLE | (LPB_MODE_V8 << 1) | LPB_NO_SWAP | S3_LPB_NEW_HDECIM;
+        lpb.r.window           = 14; /* 16 bytes wide, 1 line tall */
+        lpb.r.offsets          = cases[i].hoff;
+        lpb.r.hmask            = cases[i].hmask;
+
+        s3_virge_lpb_take_field(&virge, 1, 1, 16, lpb_test_line, (void *) src);
+        report("lpb", cases[i].name, "ViRGE/DX", memcmp(vram, cases[i].expected, (size_t) cases[i].len) == 0);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1342,6 +1397,7 @@ main(int argc, char **argv)
     test_dclk_div2();
     test_strapping_locks();
     test_clock_load();
+    test_lpb_new_hdecim();
 
     if (failures)
         printf("%d failed\n", failures);

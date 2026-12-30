@@ -86,9 +86,21 @@ extern void saa711x_set_source(void *priv, vinput_t *src);
 extern void saa711x_set_input_handler(void *priv, void (*cb)(void *p, int input), void *p);
 extern int  saa711x_input(void *priv);
 /* Whether the decoder now sends a picture on its output port: locked to a
-   signal and (SAA7111/7113) the YUV outputs enabled by OEYC. A card's
-   capture takes fields only while this is 1. */
+   signal and (SAA7111/7113) the YUV outputs enabled by OEYC. An empty
+   channel's snow comes out as well while the outputs are on: the decoder
+   runs free, unlocked. A card's capture takes fields only while this is 1. */
 extern int saa711x_output_ready(void *priv);
+/* The SAA7110A's general purpose switch output (0Eh bit 0): S3's TV tuner
+   board (S3 Live) selects the tuner (0) or the composite socket (1) with it. */
+extern int saa711x_gpsw(void *priv);
+/* The SAA7110A's output line from a 720-pixel one: square pixels, 640 wide at
+   60 Hz and 768 at 50 Hz, with its contrast, brightness, saturation and hue
+   (13h, 19h, 12h, 07h). */
+#define SAA7110_MAX_WIDTH 768
+#ifdef EMU_VID_VINPUT_H
+extern int  saa7110_width(void *priv);
+extern void saa7110_line(void *priv, const uint8_t *src, uint8_t *dst);
+#endif
 /* The MODE bits select a Y/C (S-Video) input. */
 extern int saa711x_input_svideo(void *priv);
 /* A decoder that windows and scales its output (the VPX 3220A): 1 and its

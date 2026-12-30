@@ -1218,6 +1218,17 @@ if(BUILD_TESTING)
     )
     add_test(NAME TvTuner.Frequencies COMMAND tvtuner_tests)
 
+    # The SAA7110A decoder and an empty channel's snow (vid_tv_i2c.c).
+    add_executable(saa7110_tests vid_saa7110_test.c)
+    target_include_directories(saa7110_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT WIN32)
+        target_link_libraries(saa7110_tests PRIVATE m)
+    endif()
+    add_test(NAME Saa7110.Decoder COMMAND saa7110_tests)
+
     # The VPX 3225D's output lines (vid_vpx3225.c).
     add_executable(vpx3225_tests vid_vpx3225_test.c)
     target_include_directories(vpx3225_tests PRIVATE

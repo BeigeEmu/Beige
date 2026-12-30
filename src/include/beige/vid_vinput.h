@@ -107,6 +107,12 @@ extern int           vinput_src_audio(vinput_src_t *src, int16_t *buf, int frame
 extern void          vinput_set_source(vinput_t *vin, vinput_src_t *src);
 extern vinput_src_t *vinput_get_source(const vinput_t *vin);
 extern int           vinput_has_signal(const vinput_t *vin);
+/* The port carries the snow of an empty channel (no signal, but noise). */
+extern int           vinput_is_snow(const vinput_t *vin);
+/* A snow line of the current field with the hum bar that drifts down an
+   empty channel's picture, in buf (width * 2 bytes); any other source's line
+   as vinput_line() has it. */
+extern const uint8_t *vinput_line_hum(const vinput_t *vin, int line, uint8_t *buf);
 extern uint64_t      vinput_time_us(const vinput_t *vin);
 extern void          vinput_rgb_to_yuv(int r, int g, int b, uint8_t *y, uint8_t *u, uint8_t *v);
 

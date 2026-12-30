@@ -194,6 +194,22 @@ int vinput_field_lines(const vinput_t *vin) { (void) vin; return 0; }
 double vinput_field_period(const vinput_t *vin) { (void) vin; return 1.0; }
 void vinput_next_field(vinput_t *vin) { (void) vin; }
 const uint8_t *vinput_line(const vinput_t *vin, int line) { (void) vin; (void) line; return NULL; }
+const uint8_t *vinput_line_hum(const vinput_t *vin, int line, uint8_t *buf) { (void) vin; (void) line; (void) buf; return NULL; }
+vinput_t *vinput_init_port(int pal) { (void) pal; return NULL; }
+vinput_src_t *vinput_src_open(const char *url, int pal) { (void) url; (void) pal; return NULL; }
+void vinput_src_close(vinput_src_t *src) { (void) src; }
+void *saa711x_init(void *i2c, int type) { (void) i2c; (void) type; return NULL; }
+int saa711x_gpsw(void *priv) { (void) priv; return 0; }
+int saa711x_input_svideo(void *priv) { (void) priv; return 0; }
+int saa7110_width(void *priv) { (void) priv; return 0; }
+void saa7110_line(void *priv, const uint8_t *src, uint8_t *dst) { (void) priv; (void) src; (void) dst; }
+tv_module_t *tv_module_init(const char *name, struct vinput_t *vin, int plan, const char *chan_file, int aout) { (void) name; (void) vin; (void) plan; (void) chan_file; (void) aout; return NULL; }
+void tv_module_close(tv_module_t *m) { (void) m; }
+void tv_module_reset(tv_module_t *m) { (void) m; }
+void tv_module_update(tv_module_t *m, int input) { (void) m; (void) input; }
+void tv_module_add_tuner(tv_module_t *m, void *i2c, uint8_t addr, int type) { (void) m; (void) i2c; (void) addr; (void) type; }
+void tv_module_set_audio_proc(tv_module_t *m, tv_audio_proc_t fn, void *priv) { (void) m; (void) fn; (void) priv; }
+void tv_module_set_socket(tv_module_t *m, int input, struct vinput_src_t *src) { (void) m; (void) input; (void) src; }
 void *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
 void saa711x_close(void *priv) { (void) priv; }
 void saa711x_reset(void *priv) { (void) priv; }

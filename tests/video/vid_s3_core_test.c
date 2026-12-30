@@ -194,6 +194,7 @@ void vinput_next_field(vinput_t *vin) { (void) vin; }
 int vinput_width(const vinput_t *vin) { (void) vin; return 0; }
 int vinput_field_lines(const vinput_t *vin) { (void) vin; return 0; }
 const uint8_t *vinput_line(const vinput_t *vin, int line) { (void) vin; (void) line; return NULL; }
+const uint8_t *vinput_line_hum(const vinput_t *vin, int line, uint8_t *buf) { (void) vin; (void) line; (void) buf; return NULL; }
 int vinput_field(const vinput_t *vin) { (void) vin; return 0; }
 void *saa711x_init(void *i2c, int type) { (void) i2c; (void) type; return NULL; }
 void saa711x_close(void *priv) { (void) priv; }
