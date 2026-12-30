@@ -313,6 +313,23 @@ typedef struct {
     int              minx, maxx, miny, maxy;
 } savage2000_prim_t;
 
+/* Its transform and lighting (vid_s3_savage2000_tl.c): a light, and all of it, from the registers. */
+typedef struct {
+    int   type; /* 0 point, 1 spot, 2 directional */
+    float pos[3], dir[3], att[3];
+    float amb[3], diff[3], spec[3];
+    float falloff, theta, phi, range2;
+} savage2000_light_t;
+
+typedef struct {
+    int                stages, lit, local, specular, nlights;
+    float              mv[4][4], nm[3][3], proj[4][4];
+    float              vp[5];
+    float              base[3], power, view;
+    uint32_t           alpha;
+    savage2000_light_t light[8];
+} savage2000_tl_t;
+
 /* A 2D rectangle that goes through the render threads' queue: one colour, or a copy that keeps its rows.
    The corners are inside it; bitmaps as savage_bd_t has them. */
 typedef struct {
@@ -506,6 +523,8 @@ typedef struct savage_t {
     int              s2k_3d_dirty; /* a 3D register was written since s2k_tri was made */
     int              s2k_sets;     /* the coordinate sets the vertices have, a bit each */
     savage2000_tri_t s2k_tri;
+    int              s2k_tl_dirty; /* a register was written since s2k_tl was made */
+    savage2000_tl_t  s2k_tl;
     savage2000_vtx_t s2k_vtx[3];
     uint32_t         s2k_vbuf[20];
     uint32_t tiled_surf[6];
@@ -5061,8 +5080,12 @@ savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
         s3_savage_mmio_writel_reg(dev, 0x8000 + off, val);
     else if ((index >> 12) != 4)
         s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
-    else
-        dev->s2k_3d_dirty = 1;
+    else {
+        if ((index <= 0x4130) || (index == 0x4164) || (index == 0x4181))
+            dev->s2k_tl_dirty = 1;
+        if (index > 0x4130)
+            dev->s2k_3d_dirty = 1;
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -8960,6 +8983,7 @@ s3_savage_reset_regs(savage_t *dev)
     dev->s2k_shadow  = 0;
     dev->s2k_dma_open = 0;
     memset(dev->s2k_regs, 0, sizeof(dev->s2k_regs));
+    dev->s2k_tl_dirty = 1;
     dev->s2k_3d_dirty = 1;
     dev->event_tag   = 0;
     dev->flip_tag      = 0;

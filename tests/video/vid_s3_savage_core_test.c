@@ -3464,6 +3464,386 @@ s3d_frames(int b32)
     }
 }
 
+/* ---- its transform and lighting ---- */
+
+typedef struct {
+    float    x, y, z, n[3];
+    uint32_t c;
+    float    u, v;
+} tl_vtx_t;
+
+static float tl_mv[4][4], tl_proj[4][4]; /* by rows: X' = m[0] . (x, y, z, 1) */
+
+static void
+tl_send(void)
+{
+    for (uint32_t i = 0; i < 16; i++) {
+        s3d_reg(0x4100 + i, s3d_f(tl_mv[i / 4][i % 4]));
+        s3d_reg(0x411c + i, s3d_f(tl_proj[i / 4][i % 4]));
+    }
+}
+
+/* Unit matrices, a viewport over 128 x 128, no lights. */
+static void
+tl_init(int bits32, uint32_t stages)
+{
+    static const float vp[5] = { 64.0f, 64.0f, -64.0f, 64.0f, 2147483648.0f };
+
+    s3d_init(bits32);
+    for (uint32_t r = 0x4000; r < 0x4100; r++)
+        s3d_reg(r, 0);
+    memset(tl_mv, 0, sizeof(tl_mv));
+    memset(tl_proj, 0, sizeof(tl_proj));
+    for (int i = 0; i < 4; i++)
+        tl_mv[i][i] = tl_proj[i][i] = 1.0f;
+    tl_send();
+    for (uint32_t i = 0; i < 9; i++)
+        s3d_reg(0x4110 + i, (i % 4) ? 0 : s3d_f(1.0f));
+    for (uint32_t i = 0; i < 5; i++)
+        s3d_reg(0x412c + i, s3d_f(vp[i]));
+    s3d_reg(0x4164, 0xe40048c0u | stages);
+}
+
+/* Direct3D's perspective, 90 degrees, depth 0 at 1 and 1 at 9. */
+static void
+tl_perspective(void)
+{
+    tl_proj[2][2] = 9.0f / 8.0f;
+    tl_proj[2][3] = -9.0f / 8.0f;
+    tl_proj[3][2] = 1.0f;
+    tl_proj[3][3] = 0.0f;
+    tl_send();
+}
+
+/* X, Y, Z, normal, diffuse, one coordinate pair, as S3's Direct3D driver sends them. */
+static void
+tl_draw(int type, const tl_vtx_t *p, int n)
+{
+    s3_savage_bci_write(v, 0x80000772u | ((uint32_t) type << 25) | ((uint32_t) n << 16));
+    for (int i = 0; i < n; i++) {
+        const uint32_t d[9] = { s3d_f(p[i].x), s3d_f(p[i].y), s3d_f(p[i].z), s3d_f(p[i].n[0]), s3d_f(p[i].n[1]), s3d_f(p[i].n[2]),
+                                p[i].c, s3d_f(p[i].u), s3d_f(p[i].v) };
+
+        for (int k = 0; k < 9; k++)
+            s3_savage_bci_write(v, d[k]);
+    }
+}
+
+/* What the processor would have made of a vertex. */
+static s3d_vtx_t
+tl_cpu(const tl_vtx_t *p)
+{
+    const double in[4] = { p->x, p->y, p->z, 1.0 };
+    double       e[4], c[4];
+    s3d_vtx_t    o = { 0 };
+
+    for (int i = 0; i < 4; i++) {
+        e[i] = 0.0;
+        for (int k = 0; k < 4; k++)
+            e[i] += in[k] * tl_mv[i][k];
+    }
+    for (int i = 0; i < 4; i++) {
+        c[i] = 0.0;
+        for (int k = 0; k < 4; k++)
+            c[i] += e[k] * tl_proj[i][k];
+    }
+    o.x = (float) (c[0] / c[3] * 64.0 + 64.0);
+    o.y = (float) (c[1] / c[3] * -64.0 + 64.0);
+    o.z = (float) (c[2] / c[3]);
+    o.w = (float) (1.0 / c[3]);
+    o.c = p->c;
+    o.u = p->u;
+    o.v = p->v;
+    return o;
+}
+
+/* Pixels of the two pictures, colour and depth, that differ by more than tol. */
+static uint32_t tl_shot[2][128 * 128];
+
+static void
+tl_keep(void)
+{
+    for (int i = 0; i < 128 * 128; i++) {
+        tl_shot[0][i] = s3d_get(i & 127, i >> 7);
+        tl_shot[1][i] = s3d_getz(i & 127, i >> 7);
+    }
+}
+
+static int
+tl_differ(int tol, int ztol, int *drawn)
+{
+    int bad = 0;
+
+    *drawn = 0;
+    for (int i = 0; i < 128 * 128; i++) {
+        const uint32_t c = s3d_get(i & 127, i >> 7), z = s3d_getz(i & 127, i >> 7);
+
+        *drawn += (c != 0);
+        bad += !s3d_near(c, tl_shot[0][i], tol) || (abs((int) z - (int) tl_shot[1][i]) > ztol);
+    }
+    return bad;
+}
+
+/* The colour of a vertex at p with normal n, seen on a triangle over the whole screen. */
+static uint32_t
+tl_lit(float x, float y, float z, float nx, float ny, float nz)
+{
+    const tl_vtx_t q[3] = { { x, y, z, { nx, ny, nz }, 0x12345678u, 0, 0 }, { x + 4000.0f, y, z, { nx, ny, nz }, 0x12345678u, 0, 0 },
+                            { x, y - 4000.0f, z, { nx, ny, nz }, 0x12345678u, 0, 0 } };
+
+    s3d_clear(0, 0);
+    s3d_reg(0x412d, s3d_f(-64.0f * x + 1.0f)); /* the first corner at pixel 1, 1 */
+    s3d_reg(0x412f, s3d_f(64.0f * y + 1.0f));
+    tl_draw(0, q, 3);
+    return s3d_get(1, 1);
+}
+
+static uint32_t
+tl_13(float f)
+{
+    return (uint32_t) (int32_t) (f * 1024.0f) & 0x1fff;
+}
+
+static void
+tl_light(uint32_t n, uint32_t type, const float *pos, const float *dir, const float *att, float amb, float diff, float spec)
+{
+    const uint32_t r = 0x4000u + n * 0x20;
+
+    for (uint32_t i = 0; i < 3; i++) {
+        s3d_reg(r + i, s3d_f(pos[i]));
+        s3d_reg(r + 3 + i, s3d_f(dir[i]));
+        s3d_reg(r + 6 + i, s3d_f(att[i]));
+    }
+    for (uint32_t i = 0; i < 3; i++) { /* red whole, green half, blue a quarter */
+        const float f = (i == 0) ? amb : ((i == 1) ? diff : spec);
+
+        s3d_reg(r + 9 + i * 2, tl_13(f));
+        s3d_reg(r + 10 + i * 2, (tl_13(f / 2.0f) << 16) | tl_13(f / 4.0f));
+    }
+    s3d_reg(r + 15, type | (2u << 20)); /* falloff 2 */
+    s3d_reg(r + 16, s3d_f(0.9f));
+    s3d_reg(r + 17, s3d_f(0.5f));
+    s3d_reg(r + 19, s3d_f(100.0f));
+}
+
+static void
+test_savage2000_tl(void)
+{
+    int bad, drawn;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+
+    for (int b32 = 0; b32 < 2; b32++) {
+        /* Turned and moved, in perspective, textured coordinates and colours: as the processor's. */
+        static const tl_vtx_t q[4] = { { -1, 1, 0, { 0 }, 0xffff0000u, 0, 0 }, { 1, 1, 0, { 0 }, 0xff00ff00u, 1, 0 },
+                                       { -1, -1, 0, { 0 }, 0xff0000ffu, 0, 1 }, { 1, -1, 0, { 0 }, 0xffffffffu, 1, 1 } };
+        s3d_vtx_t             c[4];
+
+        tl_init(b32, 0x1f);
+        tl_perspective();
+        tl_mv[0][0] = 0.6f;
+        tl_mv[0][2] = 0.8f;
+        tl_mv[2][0] = -0.8f;
+        tl_mv[2][2] = 0.6f;
+        tl_mv[0][3] = 0.25f;
+        tl_mv[2][3] = 3.0f;
+        tl_send();
+        s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+        for (int bit14 = 0; bit14 < 2; bit14++) {
+            s3d_reg(0x4164, (bit14 ? 0xe40048c0u : 0xe40008c0u) | 0x1f);
+            s3d_clear(0, 0);
+            tl_draw(1, q, 4);
+            tl_keep();
+            for (int i = 0; i < 4; i++)
+                c[i] = tl_cpu(&q[i]);
+            s3d_reg(0x4164, bit14 ? 0xe40048c0u : 0xe40008c0u);
+            s3d_clear(0, 0);
+            s3d_draw(1, c, 4);
+            bad = tl_differ(b32 ? 1 : 0x21, 256, &drawn);
+            CHECK(bad <= 4 && drawn > 1000, "a turned square in perspective: %d pixels of %d differ", bad, drawn);
+        }
+
+        /* The same square sent in eye space, then in clip space. */
+        for (uint32_t st = 0x1e; st >= 0x16; st -= 8) {
+            tl_vtx_t e[4];
+
+            s3d_clear(0, 0);
+            s3d_reg(0x4164, 0xe40048dfu);
+            tl_draw(1, q, 4);
+            tl_keep();
+            memcpy(e, q, sizeof(e));
+            for (int i = 0; i < 4; i++) {
+                e[i].x = q[i].x * tl_mv[0][0] + tl_mv[0][3];
+                e[i].z = q[i].x * tl_mv[2][0] + tl_mv[2][3];
+            }
+            s3d_reg(0x4164, 0xe40048c0u | st);
+            s3d_clear(0, 0);
+            if (st & 8)
+                tl_draw(1, e, 4);
+            else {
+                s3d_vtx_t k[4];
+
+                for (int i = 0; i < 4; i++)
+                    k[i] = (s3d_vtx_t) { e[i].x, e[i].y, e[i].z * 1.125f - 1.125f, e[i].z, e[i].c, 0, e[i].u, e[i].v, 0, 0 };
+                s3d_draw(1, k, 4);
+            }
+            bad = tl_differ(b32 ? 1 : 0x21, 256, &drawn);
+            CHECK(bad <= 4 && drawn > 1000, "stages %02x: %d pixels of %d differ", st, bad, drawn);
+        }
+
+        /* A floor from behind the eye to past the far plane: the depths 1 to 9 of it are left. */
+        {
+            static const tl_vtx_t f[4] = { { -40, -2, -10, { 0 }, 0xff808080u, 0, 0 }, { -40, -2, 40, { 0 }, 0xff808080u, 0, 0 },
+                                           { 40, -2, -10, { 0 }, 0xff808080u, 0, 0 }, { 40, -2, 40, { 0 }, 0xff808080u, 0, 0 } };
+
+            tl_init(b32, 0x1f);
+            tl_perspective();
+            s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+            s3d_clear(0, 0);
+            tl_draw(1, f, 4);
+            /* Row y shows depth 128 / (y - 64): 9 at row 78.2; the row below the screen is at 2. */
+            CHECK(!s3d_get(64, 70) && !s3d_get(64, 78) && s3d_get(64, 79) && s3d_get(5, 100) && s3d_get(120, 127), "a floor cut at the far plane");
+            bad = 0;
+            for (int y = 79; y < 128; y++) {
+                const double z = 128.0 / (y - 64), want = (1.125 - 1.125 / z) * (b32 ? 16777215.0 : 65535.0);
+
+                bad += fabs((double) s3d_getz(64, y) - want) > (b32 ? 400.0 : 2.0);
+            }
+            CHECK(!bad, "the floor's depths: %d rows wrong", bad);
+            s3d_reg(0x4164, 0xe40048d9u); /* no clipping: to the horizon, and nothing from behind the eye */
+            s3d_clear(0, 0);
+            tl_draw(1, f, 4);
+            CHECK(s3d_get(64, 78) && !s3d_get(64, 60) && !s3d_get(64, 20), "without the clip bits");
+            /* The near plane, with the eye at the floor's height it would show at 1. */
+            tl_mv[1][3] = 1.5f; /* the floor half a unit below: depth 32 / (y - 64), 1 at row 96 */
+            tl_send();
+            s3d_reg(0x4164, 0xe40048dfu);
+            s3d_clear(0, 0);
+            tl_draw(1, f, 4);
+            CHECK(s3d_get(64, 95) && !s3d_get(64, 97) && !s3d_get(64, 120), "a floor cut at the near plane");
+        }
+
+        /* OpenGL's: depth -W to W, the offsets folded into the matrix, half the Z scale. */
+        {
+            static const tl_vtx_t g[4] = { { -1, 1, -2, { 0 }, 0xffff0000u, 0, 0 }, { 1, 1, -2, { 0 }, 0xff00ff00u, 0, 0 },
+                                           { -1, -1, -4, { 0 }, 0xff0000ffu, 0, 0 }, { 1, -1, -4, { 0 }, 0xffffffffu, 0, 0 } };
+
+            tl_init(b32, 0x1f);
+            tl_proj[3][2] = -1.0f;
+            tl_proj[3][3] = 0.0f;
+            tl_proj[2][2] = -10.0f / 8.0f - 1.0f; /* near 1, far 9, plus W */
+            tl_proj[2][3] = -18.0f / 8.0f;
+            tl_proj[1][1] = 1.0f;
+            tl_proj[1][2] = 1.0f; /* 64 / -64 times W */
+            tl_send();
+            s3d_reg(0x412f, 0);
+            s3d_reg(0x4130, 0x4e800000u);
+            s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+            s3d_clear(0, 0);
+            tl_draw(1, g, 4);
+            tl_keep();
+            tl_init(b32, 0x00);
+            s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+            {
+                static const s3d_vtx_t k[4] = { { 32, 32, 0.5625f, 0.5f, 0xffff0000u, 0 }, { 96, 32, 0.5625f, 0.5f, 0xff00ff00u, 0 },
+                                                { 48, 80, 0.84375f, 0.25f, 0xff0000ffu, 0 }, { 80, 80, 0.84375f, 0.25f, 0xffffffffu, 0 } };
+
+                s3d_clear(0, 0);
+                s3d_draw(1, k, 4);
+            }
+            bad = tl_differ(b32 ? 1 : 0x21, 256, &drawn);
+            CHECK(bad <= 4 && drawn > 1000, "OpenGL's matrices: %d pixels of %d differ", bad, drawn);
+        }
+    }
+
+    /* Culling and flat shading follow the triangle, cut or whole. */
+    tl_init(1, 0x1f);
+    tl_perspective();
+    for (int cull = 0; cull < 4; cull++) {
+        static const tl_vtx_t f[4] = { { -40, -2, 42, { 0 }, 0xffff0000u, 0, 0 }, { 40, -2, 42, { 0 }, 0xff00ff00u, 0, 0 },
+                                       { -40, -2, -38, { 0 }, 0xff0000ffu, 0, 0 }, { 40, -2, -38, { 0 }, 0xffffffffu, 0, 0 } };
+
+        s3d_reg(0x4164, 0xe40068dfu);
+        s3d_reg(0x416a, (uint32_t) cull << 26);
+        s3d_clear(0, 0);
+        tl_draw(1, f, 4);
+        CHECK((s3d_get(20, 120) != 0) == (cull != 2) && (s3d_get(110, 120) != 0) == (cull != 2), "culling %d of cut triangles", cull);
+        if (cull != 2)
+            CHECK(s3d_get(20, 120) == 0xff0000ffu && s3d_get(110, 120) == 0xffffffffu, "flat: %08x %08x", s3d_get(20, 120), s3d_get(110, 120));
+    }
+
+    /* Lighting. The vertex's own colour is not looked at; its alpha comes from 40F8h. */
+    {
+        static const float zero[3] = { 0, 0, 0 }, one[3] = { 1, 0, 0 }, half[3] = { 0, 0.5f, 0 }, back[3] = { 0, 0, -1 }, at[3] = { 0, 0, -2 };
+        static const float side[3] = { 0.6f, 0, -0.8f };
+        uint32_t           c;
+
+        tl_init(1, 0x19);
+        s3d_reg(0x40f8, 0x00800000u | tl_13(0.2f));
+        s3d_reg(0x40f9, (tl_13(0.4f) << 16) | tl_13(2.0f));
+        CHECK(tl_lit(0, 0, 0.5f, 0, 0, -1) == 0x12345678u, "lighting off");
+        s3d_reg(0x40fc, 0x08000000u);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(s3d_near(c, 0x803366ffu, 1), "ambient alone: %08x", c);
+        s3d_reg(0x40f8, 0xff0000u);
+        s3d_reg(0x40f9, 0);
+        tl_light(0, 2, back, zero, one, 0.0f, 0.8f, 0.0f);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(s3d_near(c, 0xffcc6633u, 1), "a directional light: %08x", c);
+        c = tl_lit(0, 0, 0.5f, 0.8f, 0, -0.6f);
+        CHECK(s3d_near(c, 0xff7a3d1fu, 1), "at an angle: %08x", c);
+        c = tl_lit(0, 0, 0.5f, 0, 0, 1);
+        CHECK(c == 0xff000000u, "from behind: %08x", c);
+        s3d_reg(0x4110, 0);
+        s3d_reg(0x4112, s3d_f(-1.0f)); /* X' = -Z */
+        s3d_reg(0x4116, s3d_f(1.0f));  /* Z' = X */
+        s3d_reg(0x4118, 0);
+        c = tl_lit(0, 0, 0.5f, -1, 0, 0);
+        CHECK(s3d_near(c, 0xffcc6633u, 1), "the normal's matrix: %08x", c);
+        s3d_reg(0x4110, s3d_f(1.0f));
+        s3d_reg(0x4112, 0);
+        s3d_reg(0x4116, 0);
+        s3d_reg(0x4118, s3d_f(1.0f));
+        tl_light(0, 2, back, zero, one, 0.2f, 0.4f, 0.0f);
+        tl_light(1, 2, back, zero, one, 0.0f, -0.2f, 0.0f);
+        s3d_reg(0x40fc, 0x09000000u);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(s3d_near(c, 0xff66331au, 1), "two lights, one that takes away: %08x", c);
+
+        /* A point light 2.5 from the vertex, attenuated by distance alone: 1 / (0.5 x 2.5). */
+        s3d_reg(0x40fc, 0x08000000u);
+        tl_light(0, 0, at, zero, half, 0.0f, 1.0f, 0.0f);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(s3d_near(c, 0xffcc6633u, 1), "a point light: %08x", c);
+        s3d_reg(0x4013, s3d_f(2.4f));
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(c == 0xff000000u, "out of its range: %08x", c);
+        /* A spot, the vertex on its axis, in the ring (cosine 0.7: half way, squared), and outside. */
+        tl_light(0, 1, at, back, one, 0.0f, 1.0f, 0.0f);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(s3d_near(c, 0xffff8040u, 1), "a spot: %08x", c);
+        c = tl_lit(2.5f * 1.0202041f, 0, 0.5f, -0.7141428f, 0, -0.7f);
+        CHECK(s3d_near(c, 0xff402010u, 2), "in the spot's ring: %08x", c);
+        c = tl_lit(2.5f * 2.0f, 0, 0.5f, -0.8944272f, 0, -0.4472136f);
+        CHECK(c == 0xff000000u, "outside the spot: %08x", c);
+
+        /* The highlight, only when the last step adds the specular colour. */
+        tl_light(0, 2, side, zero, one, 0.0f, 0.0f, 1.0f);
+        s3d_reg(0x40fc, 0x08000000u | (0x20u << 12)); /* power 2 */
+        s3d_reg(0x40f8, 0xff0000u);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1);
+        CHECK(c == 0xff000000u, "no specular colour: %08x", c);
+        s3d_reg(0x4181, 0x1081u);
+        c = tl_lit(0, 0, 0.5f, 0, 0, -1); /* N.H squared = 0.9 */
+        CHECK(s3d_near(c & 0xffffffu, 0xe67339u, 1), "a highlight: %08x", c);
+        s3d_reg(0x40fc, 0x28000000u | (0x20u << 12));
+        c = tl_lit(1.0f, 0, 1.0f, 0, 0, -1); /* seen from (-1, 0, -1) / sqrt 2 */
+        CHECK(s3d_near(c & 0xffffffu, 0xfd7e3fu, 2), "a highlight from the origin: %08x", c);
+    }
+    tl_init(1, 0);
+}
+
 static void
 test_savage2000_threads(void)
 {
@@ -3795,6 +4175,7 @@ main(int argc, char **argv)
         test_line_clip();
         test_savage2000_bci();
         test_savage2000_3d();
+        test_savage2000_tl();
         test_savage2000_threads();
     test_savage2000_system();
         test_savage2000_flip();
