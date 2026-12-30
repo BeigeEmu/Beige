@@ -22,6 +22,8 @@ typedef struct port_6x_t {
     uint8_t flags;
 
     pc_timer_t refresh_timer;
+    uint64_t   refresh_step;
+    uint32_t   refresh_ahead; /* toggles the timer is armed past the next one */
 } port_6x_t;
 #endif
 
