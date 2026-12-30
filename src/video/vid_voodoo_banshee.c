@@ -4687,7 +4687,7 @@ banshee_tv_init(banshee_t *banshee, int type)
     /* On a PAL D/K plan 3dfx's WDM driver puts the picture carrier at 40.125 MHz, not the FI1216's 38.9 MHz
        of B/G (upstream 86Box, commit d7412896f4: divider 059Ah for DS-1's 49.5 MHz, 1FF6h for DS-13's
        471.25 MHz, in steps of 62.5 kHz). */
-    if (board_pal && (plan == TV_PLAN_PAL_DK) && ((tuner == TUNER_PHILIPS_FI1216) || (tuner == TUNER_PHILIPS_FI1216MK2)))
+    if (board_pal && ((plan == TV_PLAN_PAL_DK) || (plan == TV_PLAN_PAL_DK_CN)) && ((tuner == TUNER_PHILIPS_FI1216) || (tuner == TUNER_PHILIPS_FI1216MK2)))
         tvtuner_set_if(tv_module_tuner(banshee->tv), 40125);
     /* Beige: the US board's MSP decodes BTSC: 3dfxV3TV.sys selects standard
        20h (BTSC stereo), VisualReality offers SAP, and the driver knows the
@@ -5783,6 +5783,7 @@ static const device_config_t voodoo_3_3500_agp_config[] = {
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }

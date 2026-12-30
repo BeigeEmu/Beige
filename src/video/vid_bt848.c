@@ -1953,6 +1953,7 @@ bt_tv_update(bt848_t *dev)
                 std = 0x000a;
                 break;
             case TV_PLAN_PAL_DK:
+            case TV_PLAN_PAL_DK_CN:
                 std = 0x0004;
                 break;
             case TV_PLAN_NTSC_AIR:
@@ -3222,6 +3223,7 @@ static const device_config_t bt_tv_config[] = {
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }

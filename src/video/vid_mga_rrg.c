@@ -1088,6 +1088,7 @@ rrg_tv_update(mga_vin_t *v)
                 std = 0x000a;
                 break;
             case TV_PLAN_PAL_DK:
+            case TV_PLAN_PAL_DK_CN:
                 std = 0x0004;
                 break;
             case TV_PLAN_NTSC_AIR:

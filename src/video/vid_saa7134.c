@@ -372,6 +372,7 @@ saa_plan_carrier(const saa7134_t *dev, int *second)
             *second = 6552;
             return 6000;
         case TV_PLAN_PAL_DK:
+        case TV_PLAN_PAL_DK_CN:
             *second = 6258;
             return 6500;
         case TV_PLAN_NTSC_AIR:
@@ -1806,6 +1807,7 @@ static const device_config_t saa_flyvideo_config[] = {
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }

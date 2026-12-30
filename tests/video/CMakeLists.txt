@@ -1218,6 +1218,14 @@ if(BUILD_TESTING)
     )
     add_test(NAME TvTuner.Frequencies COMMAND tvtuner_tests)
 
+    # The TV cards' channel plans and channel list (vid_tvchan.c).
+    add_executable(tvchan_tests vid_tvchan_test.c)
+    target_include_directories(tvchan_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME TvChan.Plans COMMAND tvchan_tests)
+
     # The VPX 3225D's output lines (vid_vpx3225.c).
     add_executable(vpx3225_tests vid_vpx3225_test.c)
     target_include_directories(vpx3225_tests PRIVATE
