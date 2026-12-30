@@ -8892,6 +8892,7 @@ mach_disable_handlers(mach_t *mach)
     mach->reset_state->bios_rom.mapping    = mach->bios_rom.mapping;
 
     mach->reset_state->svga.timer          = mach->svga.timer;
+    svga_reset_keep_attached(&mach->reset_state->svga, &mach->svga);
 }
 
 static void

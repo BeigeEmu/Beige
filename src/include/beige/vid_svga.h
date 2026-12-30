@@ -455,7 +455,13 @@ svga_reset_keep_attached(svga_t *image, const svga_t *svga)
     image->dev8514       = svga->dev8514;
     image->ext8514       = svga->ext8514;
     image->clock_gen8514 = svga->clock_gen8514;
+    image->getclock8514  = svga->getclock8514;
+    image->clock_8514    = svga->clock_8514;
+    image->render8514    = svga->render8514;
     image->xga           = svga->xga;
+    image->clock_xga     = svga->clock_xga;
+    image->render_xga    = svga->render_xga;
+    image->timing        = svga->timing; /* the XGA puts its own there */
 }
 
 extern void     ati8514_init(svga_t *svga, void *ext8514, void *dev8514);
