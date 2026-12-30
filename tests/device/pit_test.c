@@ -13,7 +13,7 @@
 
 cpu_state_t   cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t      tsc;
-int           cpu_use_dynarec, machine, cpu_16bitbus, is286, is386, is486, is8086, isa_cycles = 4;
+int           cpu_use_dynarec, inboard386_present, machine, cpu_16bitbus, is286, is386, is486, is8086, isa_cycles = 4;
 const machine_t machines[1] = { { .name = "Test" } };
 
 static uint64_t   random_state, hash, events;

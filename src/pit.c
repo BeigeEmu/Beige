@@ -782,16 +782,20 @@ pit_log(const char *fmt, ...)
 #endif
 
 /* Match the fast PIT's ISA bus I/O delay on 386+ CPUs (leaving 808x/286
-   cycle-exact timing untouched) and, where the access looks at a count,
-   bring the TSC up to date when using the dynarec, so back-to-back PIT
-   accesses see time advance as on real hardware. */
+   cycle-exact timing untouched) and bring the TSC up to date when using
+   the dynarec, so back-to-back PIT accesses see time advance as on real
+   hardware. The IBM PS/1 2121's timer test needs it for a counter being set
+   up too ("102" without it).
+   Not so with an Inboard 386/PC: the timer test of the IBM XT's BIOS, 22
+   LOOPs for a count of 22, runs without the card's LOOP delay in the dynarec
+   and misses the interrupt ("101") if setting the counter up syncs. */
 static __inline void
 pit_io_sync(int looks_at_count)
 {
     if (is386)
         cycles -= ISA_CYCLES(8);
 #ifdef USE_DYNAREC
-    if (cpu_use_dynarec && looks_at_count)
+    if (cpu_use_dynarec && (looks_at_count || !inboard386_present))
         update_tsc();
 #endif
 }
@@ -1341,9 +1345,7 @@ pit_write(uint16_t addr, uint8_t val, void *priv)
     int    t   = (addr & 3);
     ctr_t *ctr;
 
-    /* Only the latch and read-back commands look at a count. A sync as a counter
-       is set up moves its end: the timer test of the IBM XT's BIOS, 22 LOOPs for
-       a count of 22, then missed the interrupt on the Inboard 386/PC ("101"). */
+    /* Only the latch and read-back commands look at a count. */
     pit_io_sync((t == 3) && (!(val & 0x30) || ((val & 0xc0) == 0xc0)));
 
     if ((dev->flags & (PIT_8254 | PIT_EXT_IO))) {
