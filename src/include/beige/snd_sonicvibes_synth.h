@@ -15,7 +15,7 @@
 #define SOUND_SONICVIBES_SYNTH_H
 
 #define SVS_PROGRAM_WORDS 0x4000
-#define SVS_CLOCK         24576000 /* instructions a second */
+#define SVS_CLOCK         49152000 /* instructions a second, at the power-on clock */
 
 typedef struct svs_t svs_t;
 
@@ -26,6 +26,7 @@ extern svs_t      *svs_init(const uint16_t *program, svs_read_t read, void *priv
 extern void        svs_close(svs_t *s);
 extern void        svs_reset(svs_t *s);
 extern void        svs_set_reverb(svs_t *s, int fitted);
+extern void        svs_set_clock(svs_t *s, int hz);
 extern void        svs_midi(svs_t *s, uint8_t val);
 extern void        svs_sample(svs_t *s, int rate, int16_t *l, int16_t *r);
 extern const char *svs_error(const svs_t *s, uint16_t *pc);

@@ -94,6 +94,7 @@ snd_worker_advance(snd_worker_t *w, int pos)
 
 void  snd_worker_sync(snd_worker_t *w, int pos) { snd_worker_advance(w, pos); }
 void  snd_worker_reset(snd_worker_t *w) { w->wpos = 0; }
+void  timer_on_auto(pc_timer_t *timer, double period) { (void) timer; (void) period; }
 void  snd_worker_write(snd_worker_t *w, int pos, uint32_t a, uint8_t v) { snd_worker_advance(w, pos); sv_wt_apply(&dev.wt, a, v); }
 int   sound_source_get_rate(void *src) { (void) src; return wt_src_rate; }
 void  midi_tx_write(midi_tx_t *tx, uint8_t val) { (void) tx; (void) val; txd_bytes++; }
@@ -572,6 +573,7 @@ test_synth(void)
     static uint16_t program[SVS_PROGRAM_WORDS];
     static int32_t  out[SOUNDBUFLEN * 2];
     uint8_t         msg[4] = { 0x11, 0x22, 0x33, 0x44 };
+    double          wt[2];
 
     /* Left is the last MIDI byte, right the next sample byte. */
     program[0x00] = 0xc010; /* jump to 80h */
@@ -600,6 +602,11 @@ test_synth(void)
     wr(CM_CONTROL, CTRL_ENHANCED | CTRL_INTA);
     CHECK(dev.wt.rate == 32000);
     CHECK(dev.wt.base == WT_NO_SAMPLES);
+    CHECK(dev.wt.synth->clock == SVS_CLOCK);
+    cx(CX_SYN_PLL_M, 0x02);
+    CHECK(dev.wt.synth->clock == 16384000);
+    cx(CX_SYN_PLL_M, 0x0a);
+    CHECK(dev.wt.synth->clock == SVS_CLOCK);
 
     /* Without samples the bytes also go to the MIDI output. */
     midi_byte(0x55);
@@ -624,6 +631,31 @@ test_synth(void)
     CHECK(!svs_error(dev.wt.synth, NULL));
     CHECK(out[2 * 639] == 0x40);
     CHECK((out[2 * 639 + 1] - out[2 * 638 + 1] + 0x80) % 0x80 == 1);
+
+    /* The ADC gets it too: 1 ms blocks in, at its own rate out. */
+    dev.rec_input = 1;
+    wt_pos        = 0;
+    worker.wpos   = 0;
+    sv_wt_ring_flush(&dev);
+    sv_wt_frame(&dev, 48000.0, wt);
+    CHECK((wt[0] == 0.0) && (wt[1] == 0.0));
+    for (int i = 1; i <= 10; i++) {
+        wt_pos = i * 32;
+        sv_wt_advance(&dev);
+    }
+    CHECK(dev.wt_ring_wr == 320);
+    sv_wt_frame(&dev, 48000.0, wt);
+    CHECK((wt[0] == 0x40) && (dev.wt_ring_rd == (320 - 98)));
+    for (int i = 0; i < 48; i++) /* 1 ms: 32 frames */
+        sv_wt_frame(&dev, 48000.0, wt);
+    CHECK((dev.wt_ring_rd == (320 - 98 + 32)) && (wt[0] == 0x40));
+    CHECK(near_to(sv_dac_out(&dev, wt, 0), 0x40));
+    for (int i = 0; i < 480; i++) /* it ran dry: silence, then again */
+        sv_wt_frame(&dev, 48000.0, wt);
+    CHECK((wt[0] == 0.0) && !dev.wt_ring_primed);
+    dev.rec_input = 0;
+    wt_pos        = 0;
+    worker.wpos   = 0;
 
     /* The level is the synthesizer input's; FM stops it, MIDI goes on. */
     cx(CX_SYNTH, 0x88);
