@@ -2343,8 +2343,8 @@ write_cmd_toshiba(void *priv, uint8_t val)
                       T3100e, these keystrokes could only be generated
                       using 'Fn'. */
             kbc_at_log("ATkbc: T3100e: Read 'Fn' key\n");
-            if (keyboard_recv(0xb8) || /* Right Alt */
-                keyboard_recv(0x9d))   /* Right Ctrl */
+            if (keyboard_recv(0x138) || /* Right Alt */
+                keyboard_recv(0x11d))   /* Right Ctrl */
                 kbc_delay_to_ob(dev, 0x04, 0, 0x00);
             else
                 kbc_delay_to_ob(dev, 0x00, 0, 0x00);
