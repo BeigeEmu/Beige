@@ -322,6 +322,78 @@ TEST_F(ImgTrack, SwappedDriveGoesByItsOwnTypeNotTheOtherDrives)
     EXPECT_EQ(file_contents()[0], 0xa5);
 }
 
+// The order in which a guest lays the sectors on the track is not the image's:
+// a raw image has them by number, or it is scrambled once it is opened again.
+TEST_F(ImgTrack, InterleavedFormatKeepsTheImageInSectorOrder)
+{
+    mount("35_2dd");
+    auto expected = file_contents();
+    int  cylinder = 1;
+    for (int interleave : { 1, 2, 3, 4 })
+        for (int skew : { 0, 1, 5 }) {
+            SCOPED_TRACE(testing::Message() << "interleave " << interleave << " skew " << skew);
+            const auto             c = static_cast<uint8_t>(cylinder++);
+            std::array<uint8_t, 9> order {};
+            int                    pos = skew;
+            for (uint8_t sector = 1; sector <= 9; ++sector) {
+                while (order[pos % 9])
+                    ++pos;
+                order[pos % 9] = sector;
+                pos += interleave;
+            }
+            std::vector<uint8_t> ids;
+            for (uint8_t sector : order)
+                ids.insert(ids.end(), { c, 1, sector, 2 });
+            fdd_do_seek(drv, c);
+            command(0x4d, { 4, 2, 9, 0x50, 0xf6 });
+            transfer(ids);
+            expect_success();
+            for (uint8_t sector = 1; sector <= 9; ++sector) {
+                const std::vector<uint8_t> data(512, static_cast<uint8_t>(c * 16 + sector));
+                command(0x45, { 4, c, 1, sector, 2, sector, 0x2a, 0xff });
+                transfer(data);
+                expect_success();
+                EXPECT_EQ(read_sector(c, 1, sector), data);
+                expect_success();
+                std::copy(data.begin(), data.end(), expected.begin() + ((c * 2 + 1) * 9 + sector - 1) * 512);
+            }
+            // Elsewhere and back: the track is built anew from the image.
+            fdd_do_seek(drv, 0);
+            fdd_do_seek(drv, c);
+            EXPECT_EQ(read_sector(c, 1, 4), std::vector<uint8_t>(512, static_cast<uint8_t>(c * 16 + 4)));
+            expect_success();
+        }
+    EXPECT_EQ(file_contents(), expected);
+}
+
+// Numbers a raw image has no place for stay readable while it is mounted, as
+// the PS/2 Model 25 diagnostics want.
+TEST_F(ImgTrack, OddSectorNumbersKeepTheirPlaceOnTheTrack)
+{
+    mount("35_2dd");
+    auto                         expected = file_contents();
+    const std::array<uint8_t, 9> order { 20, 3, 0x41, 7, 1, 90, 5, 200, 30 };
+    std::vector<uint8_t>         ids;
+    for (uint8_t sector : order)
+        ids.insert(ids.end(), { 1, 0, sector, 2 });
+    fdd_do_seek(drv, 1);
+    command(0x4d, { 0, 2, 9, 0x50, 0xf6 });
+    transfer(ids);
+    expect_success();
+    for (size_t i = 0; i < order.size(); ++i) {
+        const std::vector<uint8_t> data(512, order[i]);
+        command(0x45, { 0, 1, 0, order[i], 2, order[i], 0x2a, 0xff });
+        transfer(data);
+        expect_success();
+        std::copy(data.begin(), data.end(), expected.begin() + (2 * 9 + i) * 512);
+    }
+    for (uint8_t sector : order) {
+        EXPECT_EQ(read_sector(1, 0, sector), std::vector<uint8_t>(512, sector));
+        expect_success();
+    }
+    EXPECT_EQ(file_contents(), expected);
+}
+
 int gap2_unit;
 
 // The second controller's drives are 4 to 7 here, and 0 to 3 to the controller.

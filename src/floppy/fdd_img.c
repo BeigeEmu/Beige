@@ -624,6 +624,25 @@ format_track(void *priv, const int side, const d86f_format_id_t *ids,
     return 1;
 }
 
+/* A raw image keeps a track's sectors in the order of their numbers, whatever
+   the interleave and skew they were formatted with. Only a layout that is not
+   numbered 1 to n, each once, stays in the order it has on the track. */
+static int
+img_formatted_by_number(const d86f_format_id_t *ids, const int sectors)
+{
+    uint8_t seen[256] = { 0 };
+
+    for (int sector = 0; sector < sectors; sector++) {
+        const uint8_t r = ids[sector][2];
+
+        if ((r == 0) || (r > sectors) || seen[r])
+            return 0;
+        seen[r] = 1;
+    }
+
+    return 1;
+}
+
 static void
 img_seek(void *priv, int track)
 {
@@ -709,6 +728,9 @@ img_seek(void *priv, int track)
                 ((track >= 0) && (track < 256))
                     ? dev->formatted_sector_count[track][side]
                     : 0;
+            const int      by_number =
+                (formatted_count != dev->sectors) ||
+                img_formatted_by_number(dev->formatted_sector_ids[track][side], dev->sectors);
 
             current_pos = d86f_prepare_pretrack(drv, side, 0);
 
@@ -741,7 +763,7 @@ img_seek(void *priv, int track)
                     id[3] = dev->sector_size;
                 }
 
-                buf_pos = ((formatted_count == dev->sectors) ? sector : (sr - 1)) * ssize;
+                buf_pos = (by_number ? (sr - 1) : sector) * ssize;
                 dev->sector_pos_side[id[1]][id[2]] = side;
                 dev->sector_pos[id[1]][id[2]]      = buf_pos;
                 current_pos = d86f_prepare_sector(
