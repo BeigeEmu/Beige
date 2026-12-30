@@ -27,11 +27,13 @@ VMManagerServerSocket::VMManagerServerSocket(const QFileInfo &config_path, const
     serverIsRunning = false;
     socket          = nullptr;
     server          = new QLocalServer;
+    connect(server, &QLocalServer::newConnection, this, &VMManagerServerSocket::serverConnectionReceived);
     setupVars();
 }
 
 VMManagerServerSocket::~VMManagerServerSocket()
 {
+    stopServer();
     delete server;
 }
 
@@ -41,22 +43,48 @@ VMManagerServerSocket::startServer()
 
     // Remove socket file (if it exists) in order to start a new one
     qInfo("Socket path is %s", qPrintable(socket_path.filePath()));
+    socket_path.refresh();
     if (socket_path.exists() and !socket_path.isDir()) {
-        auto socket_file = new QFile(socket_path.filePath());
-        if (!socket_file->remove()) {
-            qInfo("Failed to remove the old socket file (Error %i): %s", socket_file->error(), qPrintable(socket_file->errorString()));
+        QFile socket_file(socket_path.filePath());
+        if (!socket_file.remove()) {
+            qInfo("Failed to remove the old socket file (Error %i): %s", socket_file.error(), qPrintable(socket_file.errorString()));
             return false;
         }
     }
 
     if (server->listen(socket_path.fileName())) {
         serverIsRunning = true;
-        connect(server, &QLocalServer::newConnection, this, &VMManagerServerSocket::serverConnectionReceived);
         return true;
     } else {
         qInfo("Failed to start server: %s", qPrintable(server->errorString()));
         serverIsRunning = false;
         return false;
+    }
+}
+
+/* Ends the connection and removes the socket file; startServer() can be called
+   again afterwards. Another manager may have a machine of the same folder open,
+   so the file is only removed when this server made it. */
+void
+VMManagerServerSocket::stopServer()
+{
+    const bool was_running = serverIsRunning;
+
+    serverIsRunning = false;
+    if (server && server->isListening())
+        server->close();
+    if (socket) {
+        QLocalSocket *old_socket = socket;
+
+        socket = nullptr;
+        old_socket->disconnect(this);
+        old_socket->disconnectFromServer();
+        old_socket->deleteLater();
+    }
+    if (was_running) {
+        socket_path.refresh();
+        if (socket_path.exists() && !socket_path.isDir())
+            QFile::remove(socket_path.filePath());
     }
 }
 

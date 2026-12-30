@@ -114,6 +114,13 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     // Server type for this instance (Standard should always be used instead of Legacy)
     socket_server_type = VMManagerServerSocket::ServerType::Standard;
     socket_server      = new VMManagerServerSocket(config_file, socket_server_type);
+    connect(socket_server, &VMManagerServerSocket::dataReceived, this, &VMManagerSystem::dataReceived);
+    connect(socket_server, &VMManagerServerSocket::windowStatusChanged, this, &VMManagerSystem::windowStatusChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
+    connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
+    connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
 
     // NOTE: When unique names or UUIDs are written to the individual VM config file, use that
     // here instead of the auto-generated unique_name
@@ -1298,13 +1305,6 @@ VMManagerSystem::startServer()
 {
     if (socket_server->startServer()) {
         serverIsRunning = true;
-        connect(socket_server, &VMManagerServerSocket::dataReceived, this, &VMManagerSystem::dataReceived);
-        connect(socket_server, &VMManagerServerSocket::windowStatusChanged, this, &VMManagerSystem::windowStatusChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
-        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
-        connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
         return true;
     } else
         return false;
@@ -1380,6 +1380,17 @@ VMManagerSystem::processStatusChanged()
         if (process_status == VMManagerSystem::ProcessStatus::Stopped)
             process_status = VMManagerSystem::ProcessStatus::Running;
     } else if (process->state() == QProcess::ProcessState::NotRunning) {
+        if (serverIsRunning) {
+            /* What the machine said last (a changed global configuration) may
+               still be waiting to be read. */
+            serverIsRunning = false;
+            if (socket_server->socket) {
+                socket_server->socket->waitForReadyRead(0);
+                if (socket_server->socket->bytesAvailable() > 0)
+                    socket_server->serverReceivedMessage();
+            }
+            socket_server->stopServer();
+        }
         process_status  = VMManagerSystem::ProcessStatus::Stopped;
         window_obscured = false;
         settingsOnly    = false;
