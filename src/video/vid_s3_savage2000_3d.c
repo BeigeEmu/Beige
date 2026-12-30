@@ -917,18 +917,141 @@ savage2000_raster(savage_t *dev, const savage2000_tri_t *t, const savage2000_pri
     }
 }
 
-/* The bytes that rows miny to maxy of a surface take; 0 if the triangle is wider than the surface, whose
-   rows of tiles then run into each other. */
-static int
-savage2000_rt_surface(savage_t *dev, uint32_t base, int tiles, int bpp, const savage2000_prim_t *p, uint32_t *lo, uint32_t *hi)
+/* A rectangle, or a render thread's bands of it. */
+static void
+savage2000_rect(savage_t *dev, const savage2000_rect_t *r, int tid, int nthreads)
 {
-    uint32_t row = (uint32_t) tiles << 12;
+    const savage_bd_t d     = { r->d[0], r->d[1] };
+    const savage_bd_t s     = { r->s[0], r->s[1] };
+    uint8_t          *vram  = dev->svga.vram;
+    int               shift = r->bpp >> 1;
 
-    if (((p->maxx * bpp) >> 7) >= tiles)
+    for (int y = r->y0; y <= r->y1; y++) {
+        if ((nthreads > 1) && (((y >> savage4_rt_band) % nthreads) != tid)) {
+            y |= (1 << savage4_rt_band) - 1;
+            continue;
+        }
+        /* Eight pixels are together in a tile. */
+        for (int x = r->x0, n; x <= r->x1; x += n) {
+            uint32_t a = savage_bd_addr(dev, &d, x, y, r->bpp);
+
+            n = MIN(8 - (x & 7), r->x1 - x + 1);
+            if (r->copy) {
+                n = MIN(n, 8 - ((x + r->sx) & 7));
+                memcpy(&vram[a], &vram[savage_bd_addr(dev, &s, x + r->sx, y, r->bpp)], (size_t) n << shift);
+            } else if (r->bpp == 4) {
+                for (int i = 0; i < n; i++)
+                    *(uint32_t *) &vram[a + (i << 2)] = r->color;
+            } else if (r->bpp == 2) {
+                for (int i = 0; i < n; i++)
+                    *(uint16_t *) &vram[a + (i << 1)] = r->color;
+            } else
+                memset(&vram[a], r->color, n);
+            savage_3d_mark(dev, a >> 12);
+            savage_3d_mark(dev, (a + (n << shift) - 1) >> 12);
+        }
+    }
+}
+
+static void
+savage2000_job(savage_t *dev, const savage2000_job_t *job, const savage2000_tri_t *t, int tid, int nthreads)
+{
+    if (t)
+        savage2000_raster(dev, t, &job->p, tid, nthreads);
+    else
+        savage2000_rect(dev, &job->r, tid, nthreads);
+}
+
+/* The bytes that rows y0 to y1 of a surface take; 0 if x1 is past its right edge, where rows of tiles run
+   into each other, or it goes past the end of the memory. */
+static int
+savage2000_rt_surface(savage_t *dev, savage2000_surf_t *s, int x1, int y0, int y1)
+{
+    uint32_t row = (s->tiles < 0) ? (uint32_t) -s->tiles : ((uint32_t) s->tiles << 12);
+    int      sh  = (s->tiles < 0) ? 0 : 5;
+
+    if (((x1 + 1) * s->bpp) > ((s->tiles < 0) ? -s->tiles : (s->tiles << 7)))
         return 0;
-    *lo = (base & dev->svga.vram_mask) + (uint32_t) (p->miny >> 5) * row;
-    *hi = *lo + (uint32_t) ((p->maxy >> 5) - (p->miny >> 5) + 1) * row;
-    return *hi <= dev->svga.vram_max;
+    s->base &= dev->svga.vram_mask;
+    s->lo    = s->base + (uint32_t) (y0 >> sh) * row;
+    s->hi    = s->base + (uint32_t) ((y1 >> sh) + 1) * row;
+    return s->hi <= dev->svga.vram_max;
+}
+
+static inline int
+savage2000_rt_same(const savage2000_surf_t *a, const savage2000_surf_t *b)
+{
+    return (a->base == b->base) && (a->tiles == b->tiles) && (a->bpp == b->bpp);
+}
+
+/* Whether a surface is one of the queue's already, rows and all. */
+static int
+savage2000_rt_known(const savage4_rt_t *rt, const savage2000_surf_t *s)
+{
+    for (int i = 0; i < rt->nsurf; i++) {
+        if (savage2000_rt_same(&rt->surf[i], s))
+            return (rt->surf[i].lo <= s->lo) && (rt->surf[i].hi >= s->hi);
+    }
+    return 0;
+}
+
+/* Whether what is queued has to be drawn before a surface is used: it takes the same memory as another
+   one, whose rows are in other threads' bands, or reads textures there. */
+static int
+savage2000_rt_conflict(const savage4_rt_t *rt, const savage2000_surf_t *s, int written)
+{
+    for (int i = 0; i < rt->nsurf; i++) {
+        if ((rt->surf[i].lo < s->hi) && (rt->surf[i].hi > s->lo) && !savage2000_rt_same(&rt->surf[i], s))
+            return 1;
+    }
+    return written && savage4_rt_is_read(rt, s->lo, s->hi);
+}
+
+/* The surfaces of the job that comes next; the first nw are written. */
+static void
+savage2000_rt_use(savage_t *dev, const savage2000_surf_t *s, int n, int nw)
+{
+    savage4_rt_t *rt   = dev->rt;
+    uint32_t      next = atomic_load(&rt->tail) + 1;
+
+    for (int k = 0; k < n; k++) {
+        int i = 0;
+
+        if (k < nw)
+            savage4_rt_wrote(rt, s[k].lo, s[k].hi);
+        while ((i < rt->nsurf) && !savage2000_rt_same(&rt->surf[i], &s[k]))
+            i++;
+        if (i == rt->nsurf) {
+            rt->surf[i] = s[k];
+            rt->nsurf++;
+        } else {
+            rt->surf[i].lo = MIN(rt->surf[i].lo, s[k].lo);
+            rt->surf[i].hi = MAX(rt->surf[i].hi, s[k].hi);
+        }
+        rt->surf[i].last = next;
+    }
+}
+
+/* A job that is filled in, to the workers. */
+static void
+savage2000_rt_push(savage_t *dev, const savage2000_job_t *job, const savage2000_tri_t *t)
+{
+    savage4_rt_t *rt = dev->rt;
+
+    rt->tris++;
+    if (rt->verify) {
+        if (!rt->nvjobs)
+            memcpy(rt->vsnap, dev->svga.vram, dev->svga.vram_max);
+        if (rt->nvjobs == rt->vjobs_cap) {
+            rt->vjobs_cap = rt->vjobs_cap ? (rt->vjobs_cap * 2) : 256;
+            rt->vjobs2k   = (savage2000_job_t *) realloc(rt->vjobs2k, rt->vjobs_cap * sizeof(savage2000_job_t));
+            rt->vstates   = (savage2000_tri_t *) realloc(rt->vstates, rt->vjobs_cap * sizeof(savage2000_tri_t));
+        }
+        if (t)
+            rt->vstates[rt->nvjobs] = *t;
+        rt->vjobs2k[rt->nvjobs++] = *job;
+    }
+    savage4_rt_push(rt);
 }
 
 /* Queue a triangle for the render threads, or draw it here after what is queued if they cannot. */
@@ -936,11 +1059,8 @@ static void
 savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_prim_t *p)
 {
     savage4_rt_t     *rt = dev->rt;
-    struct {
-        uint32_t base, lo, hi;
-        int      tiles, bpp;
-    }                 wr[2];
-    int               nw = 0, why = -1, sync = 0;
+    savage2000_surf_t wr[2];
+    int               nw = 0, why = -1, sync = 0, known;
     savage2000_job_t *job;
 
     if ((p->minx > p->maxx) || (p->miny > p->maxy))
@@ -960,91 +1080,81 @@ savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_p
     if (!nw)
         return;
     for (int k = 0; k < nw; k++) {
-        if (!savage2000_rt_surface(dev, wr[k].base, wr[k].tiles, wr[k].bpp, p, &wr[k].lo, &wr[k].hi))
+        if (!savage2000_rt_surface(dev, &wr[k], p->maxx, p->miny, p->maxy))
             why = 1;
     }
     if ((why < 0) && (nw == 2) && (wr[0].lo < wr[1].hi) && (wr[0].hi > wr[1].lo))
         why = 3;
 
-    /* Memory that queued triangles write as another surface has its rows in other threads' bands. */
-    for (int k = 0; (why < 0) && (k < nw); k++) {
-        for (int i = 0; i < rt->nsurf; i++) {
-            if ((rt->surf[i].lo < wr[k].hi) && (rt->surf[i].hi > wr[k].lo)
-                && ((rt->surf[i].base != wr[k].base) || (rt->surf[i].tiles != wr[k].tiles) || (rt->surf[i].bpp != wr[k].bpp)))
-                sync = 1;
-        }
-    }
+    /* Mostly nothing is new since the last triangle. */
+    known = (why < 0) && rt->checked && !dev->s2k_state_new;
+    for (int k = 0; known && (k < nw); k++)
+        known = savage2000_rt_known(rt, &wr[k]);
 
-    /* What it reads: textures and palettes, in video memory. */
-    for (int n = 0; (why < 0) && (n < (t->second ? 4 : 2)); n++) {
-        const savage2000_tex_t *tx  = &t->tex[n];
-        int                     big = MAX(tx->wlog, tx->hlog);
-        int                     pal = (tx->fmt == 1) || (tx->fmt == 2) || (tx->fmt == 7);
+    if (!known) {
+        uint32_t rlo[4 * 11], rhi[4 * 11];
+        int      nr = 0;
 
-        if (!tx->on)
-            continue;
-        for (int l = pal ? -1 : 0; (why < 0) && (l < (tx->mip ? MIN(tx->levels, MAX(big - 2, 0) + 1) : 1)); l++) {
-            uint32_t lo, hi;
+        if (!savage4_rt_pending(dev))
+            savage4_rt_sync(dev); /* all drawn: nothing to look out for any more */
+        for (int k = 0; (why < 0) && (k < nw); k++)
+            sync |= savage2000_rt_conflict(rt, &wr[k], 1);
 
-            if (l < 0) {
-                lo = tx->pal & ~0xf & dev->svga.vram_mask;
-                hi = lo + 512;
-            } else {
-                int      wl   = MAX(MAX(tx->wlog - l, 0), tx->tile->wmin);
-                int      hl   = MAX(MAX(tx->hlog - l, 0), tx->tile->hmin);
-                int      bits = tx->tile->low + (wl - tx->tile->xs) + (hl - tx->tile->ys);
+        /* What it reads: textures and palettes, in video memory. */
+        for (int n = 0; (why < 0) && (n < (t->second ? 4 : 2)); n++) {
+            const savage2000_tex_t *tx  = &t->tex[n];
+            int                     big = MAX(tx->wlog, tx->hlog);
+            int                     pal = (tx->fmt == 1) || (tx->fmt == 2) || (tx->fmt == 7);
 
-                if (tx->addr[l] & 1) {
-                    why = 0;
-                    break;
+            if (!tx->on)
+                continue;
+            for (int l = pal ? -1 : 0; l < (tx->mip ? MIN(tx->levels, MAX(big - 2, 0) + 1) : 1); l++) {
+                uint32_t lo, hi;
+
+                if (l < 0) {
+                    lo = tx->pal & ~0xf & dev->svga.vram_mask;
+                    hi = lo + 512;
+                } else {
+                    int wl = MAX(MAX(tx->wlog - l, 0), tx->tile->wmin);
+                    int hl = MAX(MAX(tx->hlog - l, 0), tx->tile->hmin);
+
+                    if (tx->addr[l] & 1) {
+                        why = 0;
+                        break;
+                    }
+                    lo = tx->addr[l] & ~0xf & dev->svga.vram_mask;
+                    hi = lo + (1u << (tx->tile->low + (wl - tx->tile->xs) + (hl - tx->tile->ys)));
                 }
-                lo = tx->addr[l] & ~0xf & dev->svga.vram_mask;
-                hi = lo + (1u << bits);
-            }
-            if (hi > dev->svga.vram_max) { /* it goes on at the start of the memory */
-                lo = 0;
-                hi = dev->svga.vram_max;
-            }
-            for (int k = 0; k < nw; k++) {
-                if ((lo < wr[k].hi) && (hi > wr[k].lo))
-                    why = 2;
-            }
-            for (int i = 0; i < rt->nsurf; i++) {
-                if ((lo < rt->surf[i].hi) && (hi > rt->surf[i].lo))
-                    sync = 1; /* it reads what they draw */
+                if (hi > dev->svga.vram_max) { /* it goes on at the start of the memory */
+                    lo = 0;
+                    hi = dev->svga.vram_max;
+                }
+                for (int k = 0; k < nw; k++) {
+                    if ((lo < wr[k].hi) && (hi > wr[k].lo))
+                        why = 2;
+                }
+                for (int i = 0; i < rt->nsurf; i++) {
+                    if ((lo < rt->surf[i].hi) && (hi > rt->surf[i].lo))
+                        sync = 1; /* it reads what they draw */
+                }
+                rlo[nr]   = lo;
+                rhi[nr++] = hi;
             }
         }
-    }
 
-    if (why >= 0) {
-        savage4_rt_sync(dev);
-        rt->inline_tris++;
-        rt->why[why]++;
-        savage2000_raster(dev, t, p, 0, 1);
-        return;
-    }
-    if (sync || ((rt->nsurf + nw) > S2KRT_SURF))
-        savage4_rt_sync(dev);
-
-    for (int k = 0; k < nw; k++) {
-        int i;
-
-        savage4_rt_wrote(rt, wr[k].lo, wr[k].hi);
-        for (i = 0; i < rt->nsurf; i++) {
-            if ((rt->surf[i].base == wr[k].base) && (rt->surf[i].tiles == wr[k].tiles) && (rt->surf[i].bpp == wr[k].bpp))
-                break;
+        if (why >= 0) {
+            savage4_rt_sync(dev);
+            rt->inline_tris++;
+            rt->why[why]++;
+            rt->checked = 0;
+            savage2000_raster(dev, t, p, 0, 1);
+            return;
         }
-        if (i == rt->nsurf) {
-            rt->surf[i].base  = wr[k].base;
-            rt->surf[i].tiles = wr[k].tiles;
-            rt->surf[i].bpp   = wr[k].bpp;
-            rt->surf[i].lo    = wr[k].lo;
-            rt->surf[i].hi    = wr[k].hi;
-            rt->nsurf++;
-        } else {
-            rt->surf[i].lo = MIN(rt->surf[i].lo, wr[k].lo);
-            rt->surf[i].hi = MAX(rt->surf[i].hi, wr[k].hi);
-        }
+        if (sync || ((rt->nsurf + nw) > S2KRT_SURF))
+            savage4_rt_sync(dev);
+        for (int i = 0; i < nr; i++)
+            savage4_rt_reads(rt, rlo[i], rhi[i]);
+        rt->checked = 1;
     }
 
     if (dev->s2k_state_new) {
@@ -1058,20 +1168,133 @@ savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_p
     job->t = &rt->states[rt->state];
     job->p = *p;
     rt->state_last[rt->state] = atomic_load(&rt->tail) + 1;
-    rt->tris++;
+    savage2000_rt_use(dev, wr, nw, nw);
+    savage2000_rt_push(dev, job, t);
+}
 
-    if (rt->verify) {
-        if (!rt->nvjobs)
-            memcpy(rt->vsnap, dev->svga.vram, dev->svga.vram_max);
-        if (rt->nvjobs == rt->vjobs_cap) {
-            rt->vjobs_cap = rt->vjobs_cap ? (rt->vjobs_cap * 2) : 256;
-            rt->vjobs2k   = (savage2000_job_t *) realloc(rt->vjobs2k, rt->vjobs_cap * sizeof(savage2000_job_t));
-            rt->vstates   = (savage2000_tri_t *) realloc(rt->vstates, rt->vjobs_cap * sizeof(savage2000_tri_t));
+static void
+savage2000_rt_bitmap(savage2000_surf_t *s, const savage_bd_t *bd, int bpp)
+{
+    int stride = bd->hi & 0xffff;
+
+    s->base  = bd->offset;
+    s->bpp   = bpp;
+    s->tiles = ((bd->hi >> 24) & 3) ? ((stride * bpp + 127) >> 7) : -(stride * bpp);
+}
+
+/* A 2D rectangle with triangles queued: a depth buffer's clear, or the finished picture's copy to the
+   screen, goes through the queue too. 0: it is to be drawn here, and what was queued is drawn. */
+static int
+savage2000_rt_rect(savage_t *dev)
+{
+    uint32_t          cmd  = dev->bci.cmd;
+    int               src  = savage_src_type(cmd);
+    int               w    = dev->bci.p[P_WH] & 0xfff;
+    int               h    = (dev->bci.p[P_WH] >> 16) & 0xfff;
+    int               dy   = (int16_t) (dev->bci.p[P_DST_XY] >> 16);
+    int               dx   = (int16_t) (dev->bci.p[P_DST_XY] & 0xffff);
+    int               clip = (cmd >> 13) & 3;
+    savage4_rt_t     *rt   = dev->rt;
+    savage2000_surf_t s[2];
+    savage2000_job_t *job;
+    savage2000_rect_t r = { 0 };
+    const savage_bd_t *d, *sb = NULL;
+    uint32_t          mask;
+
+    if (!rt || (dev->chip != SAVAGE_2000) || !savage4_rt_pending(dev))
+        goto here;
+
+    d     = savage_bd(dev, savage_dst_bd(cmd));
+    r.bpp = savage_bd_bytespp(d);
+    mask  = savage_color_mask(r.bpp);
+    if (savage_pat_type(cmd) || (((cmd >> 16) & 0xff) != 0xcc) || ((dev->write_mask & mask) != mask) || (cmd & BCI_SRC_TRANSP)
+        || savage_src_is_mono(src) || !w || !h)
+        goto here;
+    if (!(cmd & BCI_X_POSITIVE))
+        dx -= w - 1;
+    if (!(cmd & BCI_Y_POSITIVE))
+        dy -= h - 1;
+    r.x0 = MAX(dx, 0);
+    r.y0 = MAX(dy, 0);
+    r.x1 = dx + w - 1;
+    r.y1 = dy + h - 1;
+    if (clip) {
+        r.x0 = MAX(r.x0, dev->bci.clip_l);
+        r.x1 = MIN(r.x1, dev->bci.clip_r);
+        if (clip != 2) {
+            r.y0 = MAX(r.y0, dev->bci.clip_t);
+            r.y1 = MIN(r.y1, dev->bci.clip_b);
         }
-        rt->vstates[rt->nvjobs]   = *t;
-        rt->vjobs2k[rt->nvjobs++] = *job;
     }
-    savage4_rt_push(rt);
+    if ((r.x0 > r.x1) || (r.y0 > r.y1))
+        return 1; /* nothing of it */
+
+    savage2000_rt_bitmap(&s[0], d, r.bpp);
+    if ((s[0].base & 15) || !s[0].tiles || !savage2000_rt_surface(dev, &s[0], r.x1, r.y0, r.y1))
+        goto here;
+    r.d[0]  = d->offset;
+    r.d[1]  = d->hi;
+    r.color = dev->bci.p[P_COLOR0] & mask;
+    if (savage_src_bd(src) != BD_NONE) {
+        int sx = (int16_t) (dev->bci.p[P_SRC_XY] & 0xffff);
+
+        /* The same rows, so that each thread copies what it drew, and another place. */
+        sb = savage_bd(dev, savage_src_bd(src));
+        if ((dev->bci.p[P_SRC_XY] ^ dev->bci.p[P_DST_XY]) >> 16)
+            goto here;
+        if (!(cmd & BCI_X_POSITIVE))
+            sx -= w - 1;
+        r.copy = 1;
+        r.sx   = sx - dx;
+        r.s[0] = sb->offset;
+        r.s[1] = sb->hi;
+        savage2000_rt_bitmap(&s[1], sb, r.bpp);
+        if ((savage_bd_bytespp(sb) != r.bpp) || (s[1].base & 15) || !s[1].tiles || ((r.x0 + r.sx) < 0)
+            || !savage2000_rt_surface(dev, &s[1], r.x1 + r.sx, r.y0, r.y1) || ((s[0].lo < s[1].hi) && (s[0].hi > s[1].lo)))
+            goto here;
+    }
+
+    if (savage2000_rt_conflict(rt, &s[0], 1) || (r.copy && savage2000_rt_conflict(rt, &s[1], 0))
+        || ((rt->nsurf + 1 + r.copy) > S2KRT_SURF))
+        goto here;
+    job    = &rt->jobs2k[savage4_rt_slot(rt)];
+    job->t = NULL;
+    job->r = r;
+    savage2000_rt_use(dev, s, 1 + r.copy, 1);
+    savage2000_rt_push(dev, job, NULL);
+    return 1;
+
+here:
+    savage_gpu_sync(dev);
+    return 0;
+}
+
+/* A picture is about to be shown: what is queued for it is drawn first. The rest may go on. */
+static void
+savage2000_rt_show(savage_t *dev)
+{
+    savage4_rt_t *rt = dev->rt;
+    uint32_t      lo, hi, stride, last = 0;
+    int           lines, found = 0;
+
+    if (!rt || (dev->chip != SAVAGE_2000) || !savage4_rt_pending(dev))
+        return;
+    if (!savage_primary_mmio(dev) || (dev->svga.crtc[0x67] & 0x04) || rt->verify) { /* also the overlay's picture */
+        savage4_rt_sync(dev);
+        return;
+    }
+    stride = savage_primary_stride(dev);
+    lines  = dev->core ? ((const vgacore_t *) dev->svga.vgacore)->vdispend : dev->svga.dispend;
+    lo     = savage_primary_start(dev) & dev->svga.vram_mask;
+    hi     = lo + (uint32_t) ((lines + 31) & ~31) * (stride & savage_stride_mask(dev));
+    for (int i = 0; i < rt->nsurf; i++) {
+        if ((rt->surf[i].lo < hi) && (rt->surf[i].hi > lo) && (!found || ((int32_t) (rt->surf[i].last - last) > 0))) {
+            last  = rt->surf[i].last;
+            found = 1;
+        }
+    }
+    if (found)
+        savage4_rt_wait(rt, last);
 }
 
 /* Triangle v0 v1 v2; flat shading takes the colours of vertex 'flat'. */
