@@ -190,7 +190,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `gamepad3`/`gamepad4`; `--headless` without upstream's Docker files; 3dfx GPU lane, both recompilers and interpreter checked
   against each other by `Voodoo.Draw`. The GUS memory size changed meaning: `gus_ram_format = 1` in `[General]` marks a converted
   file, so a `beige.cfg` with a GUS taken from 86Box needs its size checked. The IMFC runs its own firmware when
-  `sound/ibm_mfc` is there, else the former emulation. 10559 replaced two of Beige's Revolution 3D rules (ELINE ties; fog
+  `sound/ibm_mfc` is there, else the former emulation; its output gets +7 dB, limited, to be as loud as that one. A Slot 1 board
+  starts with a Pentium II in Settings: a family that was the old board's own series is not carried over to a board of another
+  one (`cpu_family_carries_over()`). NEAT boards: RB12 bit 1 opens A20 beside the keyboard controller (`neat_a20_trap()`). 10559 replaced two of Beige's Revolution 3D rules (ELINE ties; fog
   changes alpha at every depth unless AMSK is set). CPU clocks come from the board (T1200, FE2010A, GRiD 1520, Laser XT3, Juko ST,
   T3100e differ from before). The YMF71x resets with CD and line muted, FM 4.5 dB louder. Upstream's `doc/` files are not
   taken into the repository.
