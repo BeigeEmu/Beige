@@ -1382,7 +1382,7 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    takes the rounding when it runs.
 
    Beige: RC other than nearest (Quake's renderer runs with chop) is compiled
-   too on x86-64 (codegen_x87_rc_jit). The legacy interpreter rounds by RC
+   too on x86-64 and arm64 (codegen_x87_rc_jit). The legacy interpreter rounds by RC
    as the chips do (x87_ops.h, X87_RC_DIRECTED; until 2026-11-21 only FADD
    and FIADD from memory did): the uops of an instruction that passes this
    check under RC other than nearest are marked (codegen_fp_rc,
@@ -1392,12 +1392,14 @@ codegen_fpu_guard_cw_unmasks(ir_data_t *ir, uint32_t next_pc, int cw_reg)
    keeps: x87_set_control_word(), the compiled FLDCW, the resets), as FIST
    does. The FDIV family goes through the call (x87_dyn_fdiv,
    x87_legacy_divide's own rounding by RC) instead of the in-block divide.
+   arm64 sets FPCR.RMode around each operation; its FROUND_S still clamps to
+   the single's range.
    So one block serves chop, up and down alike, and the key's
    nearest-or-not class is all it is built for. Returns 0 (left to the
    interpreter) for RC other than nearest where that is off. */
 int             codegen_fpu_class_dirty;
 int             codegen_fp_rc;
-#if defined __amd64__ || defined _M_X64
+#if defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64
 int             codegen_x87_rc_jit = 1;
 #else
 int             codegen_x87_rc_jit = 0;

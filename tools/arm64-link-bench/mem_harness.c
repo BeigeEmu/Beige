@@ -285,3 +285,62 @@ h_ptr_state(int cpu)
 {
     return (uint64_t) (uintptr_t) &cpu_states[cpu];
 }
+
+/* The x87 uops under RC other than nearest (uop_t.fp_rc): op 0 FADD, 1 FSUB,
+   2 FMUL, 3 FSQRT, 4 none, then FROUND_S with pc24, D8 and D9 in and D10 out
+   (which the caller reads from D8); op 5 is the single store's address in W0
+   and value in D8 */
+void
+h_x87_rc_build(int op, int pc24, int rc_jit)
+{
+    static uop_t uops[4];
+    const int    d8 = REG_V8 | IREG_SIZE_D;
+    const int    d9 = REG_V9 | IREG_SIZE_D;
+    int          n  = 0;
+
+    memset(uops, 0, sizeof(uops));
+    for (int c = 0; c < 4; c++) {
+        uops[c].type            = UOP_INVALID;
+        uops[c].fp_rc           = rc_jit;
+        uops[c].dest_reg_a_real = d8;
+        uops[c].src_reg_a_real  = d8;
+        uops[c].src_reg_b_real  = d9;
+    }
+    if (op < 4)
+        uops[n++].type = (op == 0) ? UOP_FADD : ((op == 1) ? UOP_FSUB : ((op == 2) ? UOP_FMUL : UOP_FSQRT));
+    if (pc24)
+        uops[n++].type = UOP_FROUND_S;
+
+    codegen_mem_ordered = 0;
+    block_write_data    = codeblock_allocator_get_ptr(NULL);
+    block_pos           = 0;
+    h_inl_abort         = block_write_data;
+    codegen_exit_rout   = h_inl_abort;
+    codegen_addlong(&h_dummy, 0x14000000);
+    h_inl = &block_write_data[block_pos];
+    codegen_mem_cold_reset();
+    host_arm64_STP_PREIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, -16);
+    if (op == 5) {
+        uops[0].type           = UOP_MEM_STORE_SINGLE;
+        uops[0].src_reg_a_real = REG_W19 | IREG_SIZE_L;
+        uops[0].src_reg_b_real = REG_W20 | IREG_SIZE_L;
+        uops[0].src_reg_c_real = d8;
+        codegen_mem_store_single = h_mem_rout[0][12];
+        codegen_MEM_STORE_SINGLE(&h_dummy, &uops[0]);
+    } else
+        for (int c = 0; c < n; c++)
+            uop_handlers[uops[c].type & UOP_MASK](&h_dummy, &uops[c]);
+    host_arm64_LDP_POSTIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, 16);
+    host_arm64_RET(&h_dummy, REG_X30);
+    h_inl_fast = &block_write_data[block_pos];
+    codegen_mem_cold_emit(&h_dummy);
+    h_inl_end = &block_write_data[block_pos];
+}
+
+/* What codegen_set_rounding_mode() stores (codegen_backend_arm64.c) */
+void
+h_set_rc(int rc)
+{
+    cpu_state.new_fp_control = rc << 3;
+    cpu_state.old_fp_control = 0;
+}

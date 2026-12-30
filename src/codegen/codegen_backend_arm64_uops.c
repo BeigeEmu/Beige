@@ -1119,6 +1119,41 @@ codegen_FCHS(codeblock_t *block, uop_t *uop)
 
     return 0;
 }
+/*Beige: an x87 uop compiled under RC other than nearest (uop->fp_rc) rounds by
+  the guest's run-time RC, as the legacy interpreter's x87_rc_* do: FPCR.RMode
+  is set from new_fp_control (RC << 3) before it and the host's own FPCR put
+  back after it. RMode (bits 23:22) has the RC's two bits the other way round
+  (1 is up and 2 down). The rounding to 24 bits that follows an operation runs
+  under the same setting. Uses W16.*/
+static int codegen_x87_rc_open;
+
+static void
+codegen_x87_rc_enter(codeblock_t *block, const uop_t *uop)
+{
+    if (!uop->fp_rc || codegen_x87_rc_open)
+        return;
+    host_arm64_LDR_IMM_W(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.new_fp_control - (uintptr_t) &cpu_state);
+    host_arm64_RBIT(block, REG_TEMP, REG_TEMP);
+    host_arm64_MOV_REG_LSR(block, REG_TEMP, REG_TEMP, 5);
+    host_arm64_MSR_FPCR(block, REG_TEMP);
+    codegen_x87_rc_open = 1;
+}
+
+static void
+codegen_x87_rc_leave(codeblock_t *block, const uop_t *uop)
+{
+    if (!codegen_x87_rc_open)
+        return;
+    /*the operation's own rounding to 24 bits is next (uop_FROUND_PC); what the
+      register allocator may put between the two only moves registers*/
+    if (((uop->type & UOP_MASK) != (UOP_FROUND_S & UOP_MASK)) && ((uop[1].type & UOP_MASK) == (UOP_FROUND_S & UOP_MASK)) && uop[1].fp_rc
+        && !(uop[1].type & UOP_TYPE_JUMP_DEST))
+        return;
+    host_arm64_LDR_IMM_X(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.old_fp_control - (uintptr_t) &cpu_state);
+    host_arm64_MSR_FPCR(block, REG_TEMP);
+    codegen_x87_rc_open = 0;
+}
+
 static int
 codegen_FSQRT(codeblock_t *block, uop_t *uop)
 {
@@ -1128,7 +1163,9 @@ codegen_FSQRT(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
+        codegen_x87_rc_enter(block, uop);
         host_arm64_FSQRT_D(block, dest_reg, src_reg_a);
+        codegen_x87_rc_leave(block, uop);
     } else
         fatal("codegen_FSQRT %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 
@@ -1143,8 +1180,10 @@ codegen_FROUND_S(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
+        codegen_x87_rc_enter(block, uop);
         host_arm64_FCVT_S_D(block, REG_V_TEMP, src_reg_a);
         host_arm64_FCVT_D_S(block, dest_reg, REG_V_TEMP);
+        codegen_x87_rc_leave(block, uop);
     } else
         fatal("codegen_FROUND_S %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 
@@ -1186,7 +1225,9 @@ codegen_FADD(codeblock_t *block, uop_t *uop)
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
+        codegen_x87_rc_enter(block, uop);
         host_arm64_FADD_D(block, dest_reg, src_reg_a, src_reg_b);
+        codegen_x87_rc_leave(block, uop);
     } else
         fatal("codegen_FADD %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
 
@@ -1301,7 +1342,9 @@ codegen_FMUL(codeblock_t *block, uop_t *uop)
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
+        codegen_x87_rc_enter(block, uop);
         host_arm64_FMUL_D(block, dest_reg, src_reg_a, src_reg_b);
+        codegen_x87_rc_leave(block, uop);
     } else
         fatal("codegen_FMUL %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
 
@@ -1318,7 +1361,9 @@ codegen_FSUB(codeblock_t *block, uop_t *uop)
     int src_size_b = IREG_GET_SIZE(uop->src_reg_b_real);
 
     if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && REG_IS_D(src_size_b)) {
+        codegen_x87_rc_enter(block, uop);
         host_arm64_FSUB_D(block, dest_reg, src_reg_a, src_reg_b);
+        codegen_x87_rc_leave(block, uop);
     } else
         fatal("codegen_FSUB %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
 
@@ -2120,6 +2165,15 @@ codegen_MEM_STORE_SINGLE(codeblock_t *block, uop_t *uop)
     host_arm64_ADD_REG(block, REG_W0, seg_reg, addr_reg, 0);
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
+    /*Beige: FST(P) m32 rounds by RC: the single that gives, widened again, is
+      what the store then converts, exactly*/
+    if (uop->fp_rc) {
+        codegen_x87_rc_enter(block, uop);
+        host_arm64_FCVT_S_D(block, REG_V1, src_reg);
+        codegen_x87_rc_leave(block, uop);
+        host_arm64_FCVT_D_S(block, REG_V1, REG_V1);
+        src_reg = REG_V1;
+    }
     codegen_mem_store(block, uop, MEM_INL_SINGLE, src_reg, 0, codegen_mem_store_single);
 
     return 0;

@@ -781,13 +781,15 @@ codegen_init(void)
        x86-64 only; BEIGE_MMXSHIFT_JIT=0 / BEIGE_3DNOW_JIT=0 leave them out */
     codegen_mmx_shift_tables_init();
     codegen_3dnow_tables_init();
+#if defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64
+    /* Beige: x87 arithmetic under RC other than nearest (codegen.c) */
+    if (getenv("BEIGE_X87_RC_JIT") != NULL)
+        codegen_x87_rc_jit = (atoi(getenv("BEIGE_X87_RC_JIT")) != 0);
+#endif
 #if defined __amd64__ || defined _M_X64
     /* Beige: which SSE instructions are compiled (codegen_ops_sse.c) */
     if (getenv("BEIGE_SSE_JIT") != NULL)
         codegen_sse_jit = (int) strtol(getenv("BEIGE_SSE_JIT"), NULL, 0);
-    /* Beige: x87 arithmetic under RC other than nearest (codegen.c) */
-    if (getenv("BEIGE_X87_RC_JIT") != NULL)
-        codegen_x87_rc_jit = (atoi(getenv("BEIGE_X87_RC_JIT")) != 0);
     /* Beige: RCL/RCR by an immediate or CL, and CMOVcc (codegen.c) */
     if (getenv("BEIGE_RCX_JIT") != NULL)
         codegen_rcx_jit = (atoi(getenv("BEIGE_RCX_JIT")) != 0);

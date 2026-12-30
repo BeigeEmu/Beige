@@ -2,8 +2,11 @@
 build and the one in x86's order (mem_tso.h), in unicorn (an arm64 "max" CPU,
 for LDAPR). Usage: run_mem.py mem_harness.o [-d]"""
 import os
+import random
 import struct
 import sys
+from fractions import Fraction
+from math import isqrt
 
 # The link bench's COFF loader, up to its first call
 here = os.path.dirname(os.path.abspath(__file__))
@@ -298,6 +301,73 @@ for op, oname in enumerate(OPS):
                     exp[at:at + size] = (val & ((1 << (8 * size)) - 1)).to_bytes(size, 'little')
                 check('%s %d bytes, %s, processor %d' % (oname, size, 'global' if far else 'fpu_state', cpu),
                       ok and bytes(mu.mem_read(here_p, 128)) == bytes(exp) and bytes(mu.mem_read(other, 128)) == bytes(128))
+
+# The x87 arithmetic under RC other than nearest, against exact arithmetic here
+def rounded(x, bits, rc):
+    """The Fraction x at bits of significand, by the x87 RC (0 nearest even, 1 down, 2 up, 3 chop)"""
+    if x == 0:
+        return x
+    a = abs(x)
+    e = a.numerator.bit_length() - a.denominator.bit_length() - bits
+    while a / Fraction(2) ** e >= 1 << bits:
+        e += 1
+    while a / Fraction(2) ** e < 1 << (bits - 1):
+        e -= 1
+    n, rest = divmod(a / Fraction(2) ** e, 1)
+    up = (rest > Fraction(1, 2) or (rest == Fraction(1, 2) and n & 1)) if rc == 0 else \
+        rest != 0 and rc == (1 if x < 0 else 2)
+    return (n + up) * Fraction(2) ** e * (-1 if x < 0 else 1)
+
+
+def root(x, rc):
+    """The square root of the Fraction x at 53 bits by RC: with far more bits and a sticky one"""
+    s = 2 * ((x.denominator.bit_length() + 1) // 2 + 90)
+    n = x * Fraction(2) ** s
+    r = isqrt(int(n))
+    sticky = r * r != n
+    return rounded((Fraction(r) + (Fraction(1, 2) if sticky else 0)) / Fraction(2) ** (s // 2), 53, rc)
+
+
+rnd = random.Random(1)
+VALUES = [(1.0, 2.0 ** -60), (1.0, -2.0 ** -60), (-1.0, 2.0 ** -60), (1.0, 3.0), (0.1, 0.2), (1.0 + 2.0 ** -24, 1.0)]
+VALUES += [(rnd.uniform(-1, 1) * 2.0 ** rnd.randint(-20, 20), rnd.uniform(-1, 1) * 2.0 ** rnd.randint(-20, 20)) for _ in range(40)]
+for op, oname in enumerate(['FADD', 'FSUB', 'FMUL', 'FSQRT', 'FROUND_S', 'FST m32']):
+    for pc24 in ((0, 1) if op < 4 else (1,)):
+        call('h_x87_rc_build', op, pc24, 1)
+        fast = [i.mnemonic for i in disasm(q('h_inl'), q('h_inl_fast'))]
+        check('%s pc24 %d: one switch and back %s' % (oname, pc24, fast), sum(m == 'msr' for m in fast) == 2)
+        for rc in range(4):
+            bad = 0
+            for a, b in VALUES:
+                if op == 3:
+                    a = abs(a)
+                call('h_mem_setup')
+                call('h_set_rc', rc)
+                fa, fb = Fraction(a), Fraction(b)
+                if op == 3:
+                    want = root(fa, rc)
+                elif op < 3:
+                    want = rounded([fa + fb, fa - fb, fa * fb][op], 53, rc)
+                else:
+                    want = fa
+                if pc24:
+                    want = rounded(want, 24, rc)
+                mu.reg_write(UC_ARM64_REG_X29, q('h_cpu_states'))
+                mu.reg_write(UC_ARM64_REG_X18, 0x7d000000)
+                mu.reg_write(UC_ARM64_REG_X19, 0x5000)
+                mu.reg_write(UC_ARM64_REG_X20, 0x48)
+                mu.reg_write(UC_ARM64_REG_Q8, le(struct.pack('<d', a)))
+                mu.reg_write(UC_ARM64_REG_Q9, le(struct.pack('<d', b)))
+                mu.reg_write(UC_ARM64_REG_SP, STACK - 0x100)
+                mu.reg_write(UC_ARM64_REG_LR, STOP)
+                mu.reg_write(UC_ARM64_REG_FPCR, 0)
+                mu.emu_start(q('h_inl'), STOP, count=1000)
+                if op == 5:
+                    got = struct.unpack('<f', ram(0)[0x48:0x4c])[0]
+                else:
+                    got = struct.unpack('<d', struct.pack('<Q', mu.reg_read(UC_ARM64_REG_Q8) & ((1 << 64) - 1)))[0]
+                bad += Fraction(got) != want or mu.reg_read(UC_ARM64_REG_FPCR) != 0 or mu.reg_read(UC_ARM64_REG_PC) != STOP
+            check('%s pc24 %d rc %d: %d wrong of %d' % (oname, pc24, rc, bad, len(VALUES)), bad == 0)
 
 print('%d passed, %d failed' % (passes, fails))
 sys.exit(1 if fails else 0)

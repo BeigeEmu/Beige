@@ -601,7 +601,7 @@ extern int  codegen_exit_cycles(int held);
   clears it); copied into each uop allocated*/
 extern int  codegen_fp_rc;
 /*Beige: 0 keeps x87 arithmetic under another RC interpreted
-  (BEIGE_X87_RC_JIT=0; only x86-64 compiles it)*/
+  (BEIGE_X87_RC_JIT=0; x86-64 and arm64 compile it)*/
 extern int  codegen_x87_rc_jit;
 /*Beige: 0 keeps DIV and IDIV interpreted (BEIGE_DIV_JIT=0; only a backend
   with CODEGEN_BACKEND_HAS_DIV_UOPS compiles them)*/
