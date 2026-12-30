@@ -192,14 +192,14 @@ make(int recompiler)
 }
 
 static void
-set_board(voodoo_t *v, const board_t *b, int dithersub, int bilinear, uint32_t trex)
+set_board(voodoo_t *v, const board_t *b, int dsub, int bil, uint32_t trex)
 {
     v->type              = b->type;
     v->dual_tmus         = b->dual;
     v->set               = b->sli ? &pair : NULL;
     v->fbiInit1          = b->sli ? FBIINIT1_SLI_ENABLE : 0;
-    v->dithersub_enabled = dithersub;
-    v->bilinear_enabled  = bilinear;
+    v->dithersub_enabled = dsub;
+    v->bilinear_enabled  = bil;
     v->trexInit1[0]      = trex;
 }
 
