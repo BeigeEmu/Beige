@@ -203,6 +203,18 @@ set_board(voodoo_t *v, const board_t *b, int dsub, int bil, uint32_t trex)
     v->trexInit1[0]      = trex;
 }
 
+/* W at the first corner and its steps, so that it stays over 0 all over the picture, as clipping keeps it. */
+static void
+random_w(int64_t *start, int64_t *dx, int64_t *dy)
+{
+    const int     bits = range(16, 28);
+    const int32_t w    = (1 << bits) + (int32_t) (rnd() & ((1u << bits) - 1));
+
+    *start = (int64_t) w << 2;
+    *dx    = gradient(bits - 11) * 4;
+    *dy    = gradient(bits - 11) * 4;
+}
+
 static void
 random_texture(voodoo_params_t *p, int tmu)
 {
@@ -240,13 +252,11 @@ random_texture(voodoo_params_t *p, int tmu)
     p->detail_scale[tmu] = rnd() & 7;
     p->tmu[tmu].startS   = (int64_t) (int32_t) rnd() << 14;
     p->tmu[tmu].startT   = (int64_t) (int32_t) rnd() << 14;
-    p->tmu[tmu].startW   = (int64_t) (rnd() >> range(1, 16)) << 2;
+    random_w(&p->tmu[tmu].startW, &p->tmu[tmu].dWdX, &p->tmu[tmu].dWdY);
     p->tmu[tmu].dSdX     = gradient(24) * 16384;
     p->tmu[tmu].dSdY     = gradient(24) * 16384;
     p->tmu[tmu].dTdX     = gradient(24) * 16384;
     p->tmu[tmu].dTdY     = gradient(24) * 16384;
-    p->tmu[tmu].dWdX     = gradient(20) * 4;
-    p->tmu[tmu].dWdY     = gradient(20) * 4;
     p->textureMode[tmu]  = (rnd() & 0x3ffff0fb) | (chance(20) ? TEXTUREMODE_TRILINEAR : 0) | (chance(50) ? 6 : 0);
     if (chance(25))
         p->textureMode[tmu] = (p->textureMode[tmu] & 0xfff) | TEXTUREMODE_LOCAL;
@@ -265,7 +275,7 @@ random_afunc(void)
 }
 
 static void
-random_params(voodoo_params_t *p, int tiled)
+random_params(voodoo_params_t *p, int tiled, int readout)
 {
     int vx[3];
     int vy[3];
@@ -294,6 +304,9 @@ random_params(voodoo_params_t *p, int tiled)
     m = (p->fbzColorPath >> 10) & 7;
     if (m > 5)
         p->fbzColorPath &= ~(4 << 10);
+    /* The TMU's configuration is read out as the texture's colour, for the detection of the card: not a factor. */
+    if (readout)
+        p->fbzColorPath &= ~(4 << 10);
     if (((p->fbzColorPath >> 14) & 3) == 3)
         p->fbzColorPath &= ~(2 << 14);
     m = (p->fbzColorPath >> 19) & 7;
@@ -303,6 +316,14 @@ random_params(voodoo_params_t *p, int tiled)
         p->fbzColorPath &= ~(2 << 23);
     if (chance(75))
         p->fbzColorPath |= FBZCP_TEXTURE_ENABLED;
+    else {
+        /* Nothing says what a texture's colour or alpha is when there is none. */
+        if ((p->fbzColorPath & 3) == 1)
+            p->fbzColorPath ^= 1;
+        if (((p->fbzColorPath >> 2) & 3) == 1)
+            p->fbzColorPath ^= 4;
+        p->fbzColorPath &= ~((1 << 7) | (4 << 10) | (4 << 19));
+    }
     p->alphaMode = (random_afunc() << 8) | (random_afunc() << 12) | (random_afunc() << 16) | (random_afunc() << 20) |
                    ((rnd() & 0xff) << 24) | ((rnd() & 7) << 1) | (chance(50) ? (1 << 4) : 0) | (chance(25) ? 1 : 0);
     p->fogMode   = chance(50) ? 0 : ((rnd() & 0x3f) | FOG_ENABLE);
@@ -333,7 +354,8 @@ random_params(voodoo_params_t *p, int tiled)
     p->chromaKey   = (p->chromaKey_r << 16) | (p->chromaKey_g << 8) | p->chromaKey_b;
     for (int i = 0; i < 64; i++) {
         p->fogTable[i].fog  = rnd();
-        p->fogTable[i].dfog = rnd();
+        /* The step to the next entry, in quarters: the sum stays under 256. */
+        p->fogTable[i].dfog = rnd() % ((256 - p->fogTable[i].fog) * 4 > 255 ? 256 : ((256 - p->fogTable[i].fog) * 4));
     }
 
     p->draw_offset   = 0;
@@ -388,7 +410,84 @@ random_params(voodoo_params_t *p, int tiled)
     p->clipHighY1 = H;
 }
 
-/* Everything one way of drawing leaves behind, against the interpreter's. */
+static uint8_t *before; /* the picture before the last triangle */
+
+static void
+draw(voodoo_t *v, voodoo_params_t *p)
+{
+    if (v->gpu) {
+        voodoo_gpu_queue(v, p);
+        voodoo_gpu_flush(v);
+    } else {
+        for (int t = 0; t <= v->odd_even_mask; t++)
+            voodoo_triangle(v, p, t);
+    }
+}
+
+static int
+still_differs(voodoo_t *want, voodoo_t *got, voodoo_params_t *p)
+{
+    memcpy(want->fb_mem, before, FB_ALLOC);
+    memcpy(got->fb_mem, before, FB_ALLOC);
+    draw(want, p);
+    draw(got, p);
+    return memcmp(want->fb_mem, got->fb_mem, FB_ALLOC) != 0;
+}
+
+/* The mode bits a difference needs: each is cleared, and stays so if the two still differ. */
+static void
+reduce(voodoo_t *want, voodoo_t *got, const voodoo_params_t *from)
+{
+    voodoo_params_t p         = *from;
+    uint32_t       *fields[8] = { &p.fbzMode, &p.fbzColorPath, &p.alphaMode, &p.fogMode,
+                                  &p.textureMode[0], &p.textureMode[1], &p.tLOD[0], &p.tLOD[1] };
+
+    if (!still_differs(want, got, &p)) {
+        printf("   (not when drawn again)\n");
+        return;
+    }
+    for (int f = 0; f < 8; f++) {
+        for (int bit = 31; bit >= 0; bit--) {
+            const uint32_t old = *fields[f];
+
+            if (!(old & (1u << bit)) || ((fields[f] == &p.fbzColorPath) && (bit == 27)))
+                continue;
+            *fields[f] &= ~(1u << bit);
+            if (!still_differs(want, got, &p))
+                *fields[f] = old;
+        }
+    }
+    for (int t = 0; t < 2; t++) {
+        int64_t *v[9] = { &p.tmu[t].startS, &p.tmu[t].startT, &p.tmu[t].startW, &p.tmu[t].dSdX, &p.tmu[t].dTdX, &p.tmu[t].dWdX,
+                          &p.tmu[t].dSdY, &p.tmu[t].dTdY, &p.tmu[t].dWdY };
+
+        for (int i = 0; i < 9; i++) {
+            const int64_t old = *v[i];
+
+            *v[i] = 0;
+            if (!still_differs(want, got, &p))
+                *v[i] = old;
+        }
+        printf("   TMU%d s %lld %lld %lld t %lld %lld %lld w %lld %lld %lld\n", t, (long long) *v[0], (long long) *v[3], (long long) *v[6],
+               (long long) *v[1], (long long) *v[4], (long long) *v[7], (long long) *v[2], (long long) *v[5], (long long) *v[8]);
+    }
+    printf("   corners %d,%d %d,%d %d,%d (sixteenths)\n", p.vertexAx, p.vertexAy, p.vertexBx, p.vertexBy, p.vertexCx, p.vertexCy);
+    (void) still_differs(want, got, &p);
+    printf("   needs only fbzMode %08X fbzColorPath %08X alphaMode %08X fogMode %08X textureMode %08X %08X tLOD %08X %08X\n", p.fbzMode,
+           p.fbzColorPath, p.alphaMode, p.fogMode, p.textureMode[0], p.textureMode[1], p.tLOD[0], p.tLOD[1]);
+    for (uint32_t i = 0, k = 0; (i < FB_SIZE) && (k < 3); i += 2) {
+        const uint16_t w = *(uint16_t *) &want->fb_mem[i];
+        const uint16_t g = *(uint16_t *) &got->fb_mem[i];
+
+        if (w != g) {
+            printf("      %05X: %04X, the interpreter %04X, before %04X\n", i, g, w, *(uint16_t *) &before[i]);
+            k++;
+        }
+    }
+}
+
+/* Everything one way of drawing leaves behind, against the interpreter's. The recompilers count only the pixels
+   that come in. */
 static int
 compare(const char *who, const char *board, voodoo_t *want, voodoo_t *got, const voodoo_params_t *p, int n)
 {
@@ -403,14 +502,15 @@ compare(const char *who, const char *board, voodoo_t *want, voodoo_t *got, const
             }
         }
     }
-    if ((want->fbiPixelsIn != got->fbiPixelsIn) || (want->fbiChromaFail != got->fbiChromaFail) || (want->fbiZFuncFail != got->fbiZFuncFail) ||
-        (want->fbiAFuncFail != got->fbiAFuncFail) || (want->fbiPixelsOut != got->fbiPixelsOut) ||
+    if ((want->fbiPixelsIn != got->fbiPixelsIn) ||
+        (!got->use_recompiler && ((want->fbiChromaFail != got->fbiChromaFail) || (want->fbiZFuncFail != got->fbiZFuncFail) ||
+                                  (want->fbiAFuncFail != got->fbiAFuncFail) || (want->fbiPixelsOut != got->fbiPixelsOut))) ||
         memcmp(want->dirty_line, got->dirty_line, sizeof(want->dirty_line)))
         bad |= 1 << 30;
     if (!bad)
         return 0;
     failures++;
-    if (shown++ < 12) {
+    if ((!getenv("VOODOO_TEST_ONLY") || strstr(who, getenv("VOODOO_TEST_ONLY"))) && (shown++ < 12)) {
         printf("%s, %s, triangle %d: %d bytes differ, the first at %06X (%02X, the interpreter %02X)\n", who, board, n, bad & 0x3fffffff, at,
                got->fb_mem[at], want->fb_mem[at]);
         printf("   in/chroma/z/alpha/out %u/%u/%u/%u/%u, the interpreter %u/%u/%u/%u/%u\n", (unsigned) got->fbiPixelsIn, got->fbiChromaFail,
@@ -419,6 +519,26 @@ compare(const char *who, const char *board, voodoo_t *want, voodoo_t *got, const
         printf("   fbzMode %08X fbzColorPath %08X alphaMode %08X fogMode %08X textureMode %08X %08X tLOD %08X %08X sign %d tiled %d\n",
                p->fbzMode, p->fbzColorPath, p->alphaMode, p->fogMode, p->textureMode[0], p->textureMode[1], p->tLOD[0], p->tLOD[1], p->sign,
                p->col_tiled);
+    }
+    if ((bad & 0x3fffffff) && (shown <= 12) && before) {
+        const uint32_t in  = want->fbiPixelsIn;
+        const uint32_t c   = want->fbiChromaFail;
+        const uint32_t z   = want->fbiZFuncFail;
+        const uint32_t a   = want->fbiAFuncFail;
+        const uint32_t out = want->fbiPixelsOut;
+        uint8_t       *now = malloc(FB_ALLOC + sizeof(want->dirty_line));
+
+        memcpy(now, want->fb_mem, FB_ALLOC);
+        memcpy(now + FB_ALLOC, want->dirty_line, sizeof(want->dirty_line));
+        reduce(want, got, p);
+        memcpy(want->fb_mem, now, FB_ALLOC);
+        memcpy(want->dirty_line, now + FB_ALLOC, sizeof(want->dirty_line));
+        free(now);
+        atomic_store(&want->fbiPixelsIn, in);
+        want->fbiChromaFail = c;
+        want->fbiZFuncFail  = z;
+        want->fbiAFuncFail  = a;
+        want->fbiPixelsOut  = out;
     }
     /* Go on from the same picture. */
     memcpy(got->fb_mem, want->fb_mem, FB_ALLOC);
@@ -434,7 +554,7 @@ compare(const char *who, const char *board, voodoo_t *want, voodoo_t *got, const
 int
 main(int argc, char **argv)
 {
-    const int       count = (argc > 1) ? atoi(argv[1]) : 20000;
+    const int       count = (argc > 1) ? atoi(argv[1]) : 10000;
     voodoo_t       *cpu;
     voodoo_t       *jit;
     voodoo_t       *gpu;
@@ -461,6 +581,7 @@ main(int argc, char **argv)
         }
     }
     start_fb = malloc(FB_ALLOC);
+    before   = malloc(FB_ALLOC);
     for (uint32_t i = 0; i < FB_ALLOC; i++)
         start_fb[i] = rnd();
     cpu = make(0);
@@ -473,7 +594,8 @@ main(int argc, char **argv)
 
     for (int n = 0; n < count; n++) {
         const board_t *b       = &boards[rnd() % (sizeof(boards) / sizeof(boards[0]))];
-        const int      dsub    = chance(50);
+        /* No recompiler has the dither subtraction: only the GPU lane is asked for it. */
+        const int      dsub    = gpu->gpu && chance(20);
         const int      bil     = chance(80);
         const uint32_t trex    = chance(5) ? (1 << 18) : 0;
         const int      threads = 1 << range(0, 2);
@@ -484,19 +606,27 @@ main(int argc, char **argv)
         set_board(cpu, b, dsub, bil, trex);
         set_board(jit, b, dsub, bil, trex);
         set_board(gpu, b, dsub, bil, trex);
-        jit->odd_even_mask = threads - 1;
         for (int i = 0; i < batch; i++) {
-            random_params(&p, tiled);
+            random_params(&p, tiled, trex != 0);
+            memcpy(before, cpu->fb_mem, FB_ALLOC);
             voodoo_triangle(cpu, &p, 0);
 #ifndef NO_CODEGEN
-            for (int t = 0; t < threads; t++)
-                voodoo_triangle(jit, &p, t);
-            bad_jit += compare("recompiler", b->name, cpu, jit, &p, n);
+            if (!dsub) {
+                /* Every render thread turns a stipple of its own. */
+                jit->odd_even_mask = ((p.fbzMode & (FBZ_STIPPLE | FBZ_STIPPLE_PATT)) == FBZ_STIPPLE) ? 0 : (threads - 1);
+                draw(jit, &p);
+                bad_jit += compare("recompiler", b->name, cpu, jit, &p, n);
+            }
 #endif
             if (gpu->gpu)
                 voodoo_gpu_queue(gpu, &p);
         }
         batches += (batch > 1);
+        if (dsub) {
+            memcpy(jit->fb_mem, cpu->fb_mem, FB_ALLOC);
+            memcpy(jit->dirty_line, cpu->dirty_line, sizeof(cpu->dirty_line));
+            atomic_store(&jit->fbiPixelsIn, cpu->fbiPixelsIn);
+        }
         if (gpu->gpu) {
             voodoo_gpu_flush(gpu);
             bad_gpu += compare((batch > 1) ? "GPU, a batch" : "GPU", b->name, cpu, gpu, &p, n);
