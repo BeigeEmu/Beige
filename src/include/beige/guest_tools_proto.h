@@ -109,6 +109,8 @@
 /* Agent state (POLL request). */
 #define GT_STATE_POINTER  0x0001 /* the agent follows the host pointer right now */
 #define GT_STATE_DRAG_OUT 0x0002 /* the agent caught a guest drag leaving the display */
+#define GT_STATE_NUDGE    0x0004 /* the agent moved the pointer since the last POLL and the guest
+                                    draws it only when the mouse moves (OS/2): nudge it */
 
 /* POLL reply flags. */
 #define GT_POLL_POINTER   0x0001 /* pointer integration active: x, y are valid */

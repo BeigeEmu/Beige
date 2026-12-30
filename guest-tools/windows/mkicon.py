@@ -3,9 +3,10 @@
 32 bits per pixel), which Windows 95 and NT 4.0 can read -- the emulator's
 own .ico files hold PNG images only.
 
-    mkicon.py <Beige .ico with PNG images> <out .ico> [--win16]
+    mkicon.py <Beige .ico with PNG images> <out .ico> [--win16 | --os2]
 
 --win16: one 32x32 16-colour image, all Windows 3.x reads.
+--os2: OS/2's own icon format, 32x32 and 40x40 in 256 and 16 colours.
 """
 import io
 import struct
@@ -93,15 +94,47 @@ def bmp_image(img, bpp):
     return header + pal + bytes(pixels) + and_mask(img)
 
 
+def os2_icon(images):
+    """A bitmap array of colour icons ('BA' of 'CI') with OS/2 1.x headers."""
+    head = b''
+    bits = b''
+    head_size = sum(14 + 2 * 26 + 6 + 3 * (1 << bpp) for _, bpp, _ in images)
+    for n, (size, bpp, data) in enumerate(images):
+        # data is a Windows icon image: header, palette, pixels, AND mask.
+        colors = 1 << bpp
+        pal = data[40:40 + 4 * colors]
+        mask_len = row_bytes(size) * size
+        pixels = data[40 + 4 * colors:-mask_len]
+
+        def header(height, depth, at):
+            return (struct.pack('<2sIhhI', b'CI', 26, size // 2, size // 2, at) +
+                    struct.pack('<IHHHH', 12, size, height, 1, depth))
+
+        # The masks: XOR (none) in the lower half, AND in the upper one.
+        entry = header(size * 2, 1, head_size + len(bits)) + bytes((0, 0, 0, 255, 255, 255))
+        bits += b'\0' * mask_len + data[-mask_len:]
+        entry += header(size, bpp, head_size + len(bits))
+        entry += b''.join(pal[i:i + 3] for i in range(0, len(pal), 4))
+        bits += pixels
+        after = 0 if n == len(images) - 1 else len(head) + 14 + len(entry)
+        head += struct.pack('<2sIIHH', b'BA', 40, after, 0, 0) + entry
+    return head + bits
+
+
 def main():
     src = source_images(sys.argv[1])
     entries = []
     formats = ((32, 4), (16, 4), (32, 8), (16, 8), (48, 32), (32, 32), (16, 32))
     if '--win16' in sys.argv[3:]:
         formats = ((32, 4),)
+    if '--os2' in sys.argv[3:]:
+        formats = ((32, 8), (40, 8), (32, 4), (40, 4))
     for size, bpp in formats:
         img = src[size] if size in src else src[max(src)].resize((size, size), Image.LANCZOS)
         entries.append((size, bpp, bmp_image(img, bpp)))
+    if '--os2' in sys.argv[3:]:
+        open(sys.argv[2], 'wb').write(os2_icon(entries))
+        return
     out = bytearray(struct.pack('<HHH', 0, 1, len(entries)))
     offset = 6 + 16 * len(entries)
     for size, bpp, data in entries:

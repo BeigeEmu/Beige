@@ -54,6 +54,19 @@ wcc -q -bt=windows -zW -ms -2 -os -s -wx -we -i="$proto" -fo="$obj/gtwin.obj" "$
     option resource=obj/gtwin.res option stack=8k option heapsize=4k \
     segment class "'CODE'" preload fixed)
 
+# ---- OS/2 agent (Open Watcom; Warp 3 and later, eComStation, ArcaOS) ----
+INCLUDE="$WATCOM/h:$WATCOM/h/os2"
+python3 "$here/windows/mkicon.py" "$icon" "$obj/gtos2.ico" --os2
+cp "$here/os2/gtos2.rc" "$obj/"
+wcc386 -q -bt=os2 -bm -mf -5r -os -s -wx -we -i="$proto" -fo="$obj/gtos2.obj" "$here/os2/gtos2.c"
+(cd "$obj" && wrc -q -r -bt=os2 -fo=gtos2.res gtos2.rc)
+# The description is what BLDLEVEL shows; wlink takes quotes only from a file.
+printf "option description '@#Beige:%s#@Beige Guest Tools agent for OS/2'\n" "$version" > "$obj/gtos2.lnk"
+(cd "$out" && wlink option quiet system os2v2_pm name GTOS2.EXE file obj/gtos2.obj \
+    option stack=64k @obj/gtos2.lnk)
+# (wlink ignores "option resource" for OS/2's LX programs.)
+(cd "$out" && wrc -q -bt=os2 obj/gtos2.res GTOS2.EXE)
+
 # ---- Disk images ----
 # Dates and serial follow the version: the same files give the same images, so
 # the copies the emulator embeds (images/, committed) change only when the
@@ -73,7 +86,7 @@ readme="$obj/README.TXT"
 sed 's/$/\r/' "$here/README.TXT" > "$readme"
 autorun="$obj/AUTORUN.INF"
 printf '[autorun]\r\nopen=BEIGEGT.EXE\r\nicon=BEIGEGT.EXE\r\nlabel=Beige Guest Tools\r\n' > "$autorun"
-files="$out/BEIGEGT.EXE $out/GTWIN.EXE $readme"
+files="$out/BEIGEGT.EXE $out/GTWIN.EXE $out/GTOS2.EXE $readme"
 touch -d "$stamp" $files "$autorun"
 
 rm -f "$out/beige-guest-tools.img"
@@ -92,4 +105,4 @@ xorriso -as mkisofs -quiet -iso-level 1 -J -V GUESTTOOLS \
 mkdir -p "$here/images"
 cp "$out/beige-guest-tools.img" "$out/beige-guest-tools.iso" "$here/images/"
 
-ls -l "$out/BEIGEGT.EXE" "$out/GTWIN.EXE" "$here/images/"
+ls -l "$out/BEIGEGT.EXE" "$out/GTWIN.EXE" "$out/GTOS2.EXE" "$here/images/"
