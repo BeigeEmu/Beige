@@ -3445,8 +3445,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         int       src_reg         = 0;
         int       dest_reg        = 4;
 
-        if (dest_alpha_used)
+        if (dest_alpha_used) {
+            /* 8 bits of alpha, whatever the depth buffer left above them. */
             addlong(ARM64_LDRH_REG_LSL1(5, 9, aux_x));
+            addlong(ARM64_UXTB(5, 5));
+        }
 
         /* v4 = dest color: rgb565[] decodes the 16-bit pixel to packed BGRA */
         if (dest_afunc != AFUNC_AZERO || src_afunc == AFUNC_A_COLOR || src_afunc == AFUNC_AOM_COLOR) {

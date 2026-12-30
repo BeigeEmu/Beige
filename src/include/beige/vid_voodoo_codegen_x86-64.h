@@ -2858,9 +2858,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         if (!dest_alpha_used) {
             /*EBX is not needed*/
         } else if (params->fbzMode & FBZ_ALPHA_ENABLE) {
-            addbyte(0x43); /*MOVZX EBX, word [R12+aux_x*2]*/
+            addbyte(0x43); /*MOVZX EBX, byte [R12+aux_x*2]: 8 bits of alpha, whatever the depth buffer left above them*/
             addbyte(0x0f);
-            addbyte(0xb7);
+            addbyte(0xb6);
             addbyte(0x1c);
             addbyte(0x44 | ((aux_x & 7) << 3));
         } else {
