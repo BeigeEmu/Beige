@@ -853,7 +853,7 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
         SetGeometryText();
 
         char text[2048];
-        snprintf(text, sizeof(text), "Detected block device: %s\nSize: %llu MB\nGeometry: %u cylinders, %u heads, %u sectors",
+        snprintf(text, sizeof(text), "Detected block device: %s\nSize: %llu MB\nGeometry (CHS): %u, %u, %u",
                  name.c_str(), (unsigned long long) (size >> 20), (unsigned) cylinders, (unsigned) heads, (unsigned) sectors);
         info_alert("Block device detected", text);
         Done(true);
