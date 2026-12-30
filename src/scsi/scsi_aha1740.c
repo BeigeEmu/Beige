@@ -948,7 +948,10 @@ aha1740_init(const device_t *info)
 
     timer_add(&dev->timer, aha1740_callback, dev, 1);
     dev->timer.period = 10.0;
-    timer_set_delay_u64(&dev->timer, (uint64_t) (dev->timer.period * ((double) TIMER_USEC)));
+
+    /* Power-on state: SCSI ID 7 and a free outgoing mailbox, which a driver waits
+       for before its first command. It starts the timer too. */
+    aha1740_reset(dev);
 
     aha1740_log("AHA1740: slot %i, id %02x%02x%02x%02x\n", dev->slot, id[0],
                 id[1], id[2], id[3]);
