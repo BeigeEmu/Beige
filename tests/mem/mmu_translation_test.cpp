@@ -142,7 +142,99 @@ TEST_P(MmuTranslationTest, PriorAbortDoesNotWalkOrOverwriteFaultState)
     EXPECT_EQ(table(), 0x5007u);
 }
 
+/* A page behind a handler: walked once, then once more after any flush. */
+class HandlerPageTest : public MmuTranslationTest {
+protected:
+    static inline uint32_t last;
+    static uint8_t read_b(uint32_t addr, void *) { last = addr; return 0x5a; }
+    static uint32_t read_l(uint32_t addr, void *) { last = addr; return 0x12345678; }
+    static void write_b(uint32_t addr, uint8_t, void *) { last = addr; }
+    static void write_l(uint32_t addr, uint32_t, void *) { last = addr; }
+    mem_mapping_t card{};
+
+    void SetUp() override
+    {
+        MmuTranslationTest::SetUp();
+        is_cpu_thread = 1;
+        resetreadlookup();
+        cr0          = 0x80000000;
+        rammask      = 0xffffffff;
+        card.read_b  = read_b;
+        card.read_l  = read_l;
+        card.write_b = write_b;
+        card.write_l = write_l;
+        for (uint32_t a = 0xa0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = &card;
+        table(0xa0007);
+    }
+
+    void TearDown() override
+    {
+        for (uint32_t a = 0xa0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = nullptr;
+        cr0 = 0;
+        MmuTranslationTest::TearDown();
+    }
+};
+
+TEST_P(HandlerPageTest, TranslationKeptUntilAFlush)
+{
+    EXPECT_EQ(readmembl(linear), 0x5a);
+    EXPECT_EQ(last, 0xa0234u);
+    table(0xb0007);
+    EXPECT_EQ(readmemll(linear), 0x12345678u);
+    EXPECT_EQ(last, 0xa0234u);
+    flushmmucache_nopc();
+    EXPECT_EQ(readmembl(linear), 0x5a);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
+TEST_P(HandlerPageTest, FirstWriteWalksAndSetsDirty)
+{
+    readmembl(linear);
+    EXPECT_EQ(table() & 0x60, 0x20u);
+    writememll(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(table() & 0x60, 0x60u);
+    table(0xb0007);
+    writemembl(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(table() & 0x60, 0u);
+}
+
+TEST_P(HandlerPageTest, SupervisorOrReadOnlyPageIsWalkedEachTime)
+{
+    table(0xa0003);
+    readmembl(linear);
+    table(0xb0003);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
+/* Each processor has its own, and one processor's flush reaches the others'. */
+TEST_P(HandlerPageTest, EachProcessorKeepsItsOwn)
+{
+    readmembl(linear);
+    table(0xb0007);
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xa0234u);
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    flushmmucache_nopc();
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
 INSTANTIATE_TEST_SUITE_P(PagingModes, MmuTranslationTest, testing::Bool());
+INSTANTIATE_TEST_SUITE_P(PagingModes, HandlerPageTest, testing::Bool());
 
 /* The dispatcher enters a compiled block without looking again when none of its
    bytes is marked dirty. */
