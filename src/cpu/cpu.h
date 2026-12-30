@@ -240,6 +240,36 @@ typedef struct {
     uint32_t mxcsr;
 } cpu_sse_t;
 
+/* The VGA window at A0000 while a write there does nothing but store its
+   bytes, mark their block of video memory as changed and take its cycles:
+   compiled code then does it without C. A byte at offset d goes to
+   vram[base + d + 3 * (d & spread) + ((d >> 12) & turn)], and the block is
+   that place >> shift: its entry in changed (one byte each, frames) or in
+   marks (64 bits each, mark), whichever the card has. The card's code
+   (mem_vga_window_set) fills it in at the second write in C, and
+   vga_window_drop() ends it before anything that can change a card runs: a
+   port access, a timer, a handler of another mapping, a flush.
+   Beige: each processor has its own, and it is only filled in on a machine
+   with one processor: with more, another could be changing the card's
+   registers at that moment, so the writes go through C and the big lock. */
+struct _mem_mapping_;
+typedef struct vga_window_t {
+    uint8_t                    *vram;
+    uint8_t                    *changed;
+    uint64_t                   *marks;     /* NULL: changed is used */
+    uint64_t                    mark;
+    const struct _mem_mapping_ *map;       /* the mapping last looked at */
+    uint32_t                    len;       /* 0 while writes go through C */
+    uint32_t                    seen;      /* writes in C since the last drop */
+    uint32_t                    base;
+    uint32_t                    spread;    /* bit 0 set: a word's bytes are 4 apart */
+    uint32_t                    turn;      /* 0Ch: IBM's chain 4, offset bits 14-15 to plane address bits 0-1 */
+    uint32_t                    shift;
+    uint32_t                    frames;    /* for changed[] */
+    int32_t                     charge[3]; /* cycles of a byte, a word, a dword */
+    int                         whole;     /* map has all of A0000-AFFFF */
+} vga_window_t;
+
 typedef struct {
     x86reg regs[8];
 
@@ -558,6 +588,8 @@ typedef struct {
     int              pc_prefetch_cycles;
     int              pc_prefetch_width;
     int              pc_mem_prefetch_cycles;
+    /* The VGA window compiled code writes to itself (vga_window, mem.h) */
+    vga_window_t     pc_vga_window;
     /* Beige: PAUSEs this processor's compiled code ran (each adds one; the
        ALR 6X6 panel's activity takes a processor running PAUSE as idle) */
     uint32_t         pc_pause_count;
@@ -758,6 +790,7 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup
+#define vga_window              cpu_state.pc_vga_window
 #define readlookup2_hi          cpu_state._readlookup2_hi
 #define writelookup2_hi         cpu_state._writelookup2_hi
 #define readlookup_flags        cpu_state._readlookup_flags

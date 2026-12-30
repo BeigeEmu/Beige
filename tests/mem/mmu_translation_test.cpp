@@ -12,6 +12,10 @@ extern "C" {
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint32_t cpu_features;
 int is486, isibm486;
+int cpu_use_exec;
+void mem_debug_check_addr(uint32_t, int) { }
+void (*mem_vga_window_set)(const mem_mapping_t *map); /* vid_svga.c has the emulator's */
+extern int cpu_lock_active;
 }
 
 class MmuTranslationTest : public testing::TestWithParam<bool> {
@@ -283,6 +287,98 @@ TEST_P(MmuTranslationTest, HighTablesFollowTheOthers)
 }
 #endif
 
+/* The VGA window compiled code writes to: looked at at the second write in a
+   row to the card, and gone before anything else reaches a handler. */
+class VgaWindowTest : public HandlerPageTest {
+protected:
+    static inline int looked_at;
+    static void set(const mem_mapping_t *) { looked_at++; vga_window.len = 0x10000; }
+    mem_mapping_t other{};
+
+    void SetUp() override
+    {
+        HandlerPageTest::SetUp();
+        other = card;
+        cr0   = 0;
+        for (uint32_t a = 0xb0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = &other;
+        looked_at          = 0;
+        mem_vga_window_set = set;
+        flushmmucache_nopc();
+    }
+
+    void TearDown() override
+    {
+        vga_window_drop();
+        mem_vga_window_set = nullptr;
+        cpu_lock_active    = 0;
+        HandlerPageTest::TearDown();
+    }
+
+    void open()
+    {
+        writemembl(0xa0000, 1);
+        EXPECT_EQ(vga_window.len, 0u);
+        writememll(0xa0010, 1);
+        EXPECT_EQ(vga_window.len, 0x10000u);
+        EXPECT_EQ(last, 0xa0010u);
+    }
+};
+
+TEST_P(VgaWindowTest, OpensAtTheSecondWriteAndStays)
+{
+    open();
+    writemembl(0xa1234, 1);
+    writemembl(0xaffff, 1);
+    EXPECT_EQ(readmembl(0xa0003), 0x5a);
+    EXPECT_EQ(looked_at, 1);
+    EXPECT_EQ(vga_window.len, 0x10000u);
+}
+
+TEST_P(VgaWindowTest, AnotherMappingEndsIt)
+{
+    open();
+    writemembl(0xb0000, 1);
+    EXPECT_EQ(vga_window.len, 0u);
+    open();
+    readmemll(0xb0000);
+    EXPECT_EQ(vga_window.len, 0u);
+    open();
+    EXPECT_EQ(looked_at, 3);
+}
+
+TEST_P(VgaWindowTest, AFlushEndsItAndForgetsTheMapping)
+{
+    open();
+    flushmmucache_nopc();
+    EXPECT_EQ(vga_window.len, 0u);
+    EXPECT_EQ(vga_window.map, nullptr);
+}
+
+TEST_P(VgaWindowTest, NotForAPartOfTheWindow)
+{
+    write_mapping[0xac000 >> MEM_GRANULARITY_BITS] = &other;
+    writemembl(0xa0000, 1);
+    writemembl(0xa0000, 1);
+    EXPECT_EQ(looked_at, 0);
+}
+
+TEST_P(VgaWindowTest, NotWithPagingOrSeveralProcessors)
+{
+    cpu_lock_active = 1;
+    for (int i = 0; i < 4; i++)
+        writemembl(0xa0000, 1);
+    EXPECT_EQ(looked_at, 0);
+    cpu_lock_active = 0;
+    flushmmucache_nopc();
+    cr0 = 0x80000000;
+    for (int i = 0; i < 4; i++)
+        writemembl(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(looked_at, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(PagingModes, VgaWindowTest, testing::Bool());
 INSTANTIATE_TEST_SUITE_P(PagingModes, MmuTranslationTest, testing::Bool());
 INSTANTIATE_TEST_SUITE_P(PagingModes, HandlerPageTest, testing::Bool());
 

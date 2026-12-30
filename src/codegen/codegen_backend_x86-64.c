@@ -332,6 +332,94 @@ jump_long_here(uint32_t *jump_p)
     *jump_p = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) jump_p + 4);
 }
 
+#    if !defined(USE_GDBSTUB)
+/*An aligned byte, word or dword store to the VGA window while the
+  processor's vga_window holds it: what the card's handler does, without a
+  call. Anything else takes the jump returned, to the C path, with EDI and ECX
+  unchanged. All jumps are rel32, as in build_store_tracked().
+  In - EDI = address, ECX = data
+  Corrupts RSI, R8-R11, and RCX and RDI once the window is known to hold it*/
+static uint32_t *
+build_store_vga(codeblock_t *block, int size)
+{
+    uint32_t *to_c;
+    uint32_t *has_marks;
+    uint32_t *marked;
+    uint32_t *apart = NULL;
+
+    /*RSI = place in vram, R10 = spread*/
+    host_x86_MOV32_REG_REG(block, REG_ESI, REG_EDI);
+    host_x86_SUB32_REG_IMM(block, REG_ESI, 0xa0000);
+    host_x86_MOV32_REG_ABS(block, REG_R8, &vga_window.len);
+    host_x86_CMP32_REG_REG(block, REG_ESI, REG_R8);
+    to_c = host_x86_JNB_long(block);
+    host_x86_MOV32_REG_ABS(block, REG_R10, &vga_window.spread);
+    host_x86_MOV32_REG_REG(block, REG_R9, REG_ESI);
+    host_x86_SHR32_IMM(block, REG_R9, 12);
+    host_x86_MOV32_REG_ABS(block, REG_R8, &vga_window.turn);
+    host_x86_AND32_REG_REG(block, REG_R9, REG_R8);
+    host_x86_MOV32_REG_REG(block, REG_R8, REG_ESI);
+    host_x86_AND32_REG_REG(block, REG_R8, REG_R10);
+    host_x86_ADD32_REG_REG(block, REG_ESI, REG_R8);
+    host_x86_ADD32_REG_REG(block, REG_R8, REG_R8);
+    host_x86_ADD32_REG_REG(block, REG_ESI, REG_R8);
+    host_x86_ADD32_REG_REG(block, REG_ESI, REG_R9);
+    host_x86_MOV32_REG_ABS(block, REG_R8, &vga_window.base);
+    host_x86_ADD32_REG_REG(block, REG_ESI, REG_R8);
+
+    host_x86_MOV32_REG_ABS(block, REG_R8, &vga_window.charge[size >> 1]);
+    host_x86_SUB32_ABS_REG(block, &cpu_state._cycles, REG_R8);
+    host_x86_MOV8_ABS_IMM(block, &high_page, 0);
+
+    /*The block's mark; R9 = data meanwhile, RDI = block*/
+    host_x86_MOV32_REG_REG(block, REG_R9, REG_ECX);
+    host_x86_MOV32_REG_ABS(block, REG_ECX, &vga_window.shift);
+    host_x86_MOV32_REG_REG(block, REG_EDI, REG_ESI);
+    host_x86_SHR32_CL(block, REG_EDI);
+    host_x86_MOV32_REG_REG(block, REG_ECX, REG_R9);
+    host_x86_MOV64_REG_ABS(block, REG_R11, &vga_window.marks);
+    host_x86_CMP64_REG_IMM(block, REG_R11, 0);
+    has_marks = host_x86_JNZ_long(block);
+    host_x86_MOV64_REG_ABS(block, REG_R11, &vga_window.changed);
+    host_x86_MOV32_REG_ABS(block, REG_R8, &vga_window.frames);
+    host_x86_MOV8_BASE_INDEX_REG(block, REG_R11, REG_RDI, REG_R8);
+    marked = host_x86_JMP_long(block);
+    jump_long_here(has_marks);
+    host_x86_SHL32_IMM(block, REG_EDI, 3);
+    host_x86_ADD64_REG_REG(block, REG_R11, REG_RDI);
+    host_x86_MOV64_REG_ABS(block, REG_R8, &vga_window.mark);
+    host_x86_MOV64_BASE_OFFSET_REG(block, REG_R11, 0, REG_R8);
+    jump_long_here(marked);
+
+    host_x86_MOV64_REG_ABS(block, REG_R9, &vga_window.vram);
+    if (size != 1) {
+        host_x86_TEST32_REG_IMM(block, REG_R10, 1);
+        apart = host_x86_JNZ_long(block);
+    }
+    if (size == 1)
+        host_x86_MOV8_BASE_INDEX_REG(block, REG_R9, REG_RSI, REG_ECX);
+    else if (size == 2)
+        host_x86_MOV16_BASE_INDEX_REG(block, REG_R9, REG_RSI, REG_ECX);
+    else
+        host_x86_MOV32_BASE_INDEX_REG(block, REG_R9, REG_RSI, REG_ECX);
+    host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
+    host_x86_RET(block);
+
+    if (apart) {
+        jump_long_here(apart);
+        for (int c = 0; c < size; c++) {
+            host_x86_MOV8_BASE_INDEX_REG(block, REG_R9, REG_RSI, REG_ECX);
+            host_x86_SHR32_IMM(block, REG_ECX, 8);
+            host_x86_ADD32_REG_IMM(block, REG_ESI, 4);
+        }
+        host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
+        host_x86_RET(block);
+    }
+
+    return to_c;
+}
+#    endif
+
 /*An aligned byte, word or dword store to a RAM page whose writes are tracked
   (page_lookup): what writemem*l() and mem_write_ram*_page() do, without the
   two calls. The store never reaches the next 64-byte chunk, so only one dirty
@@ -539,6 +627,9 @@ build_store_routine(codeblock_t *block, int size, int is_float)
         uint32_t *to_c[6];
         int       nr_to_c = build_store_tracked(block, size, to_c);
 
+        /*No page_lookup entry*/
+        jump_long_here(to_c[2]);
+        to_c[2] = build_store_vga(block, size);
         for (int c = 0; c < nr_to_c; c++)
             jump_long_here(to_c[c]);
         if (size != 1)

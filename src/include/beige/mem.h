@@ -710,4 +710,16 @@ get_phys_noabrt(uint32_t addr)
 }
 #endif
 
+/* The card's side of vga_window (cpu.h, vid_svga.c): fills it in if every
+   write to A0000-AFFFF by the handlers of map is of the kind it is for. */
+extern void (*mem_vga_window_set)(const mem_mapping_t *map);
+
+/* Anything that can change what a write to the window does comes here first.
+   A macro, as cpu.h has the window. */
+#define vga_window_drop()        \
+    do {                         \
+        vga_window.len  = 0;     \
+        vga_window.seen = 0;     \
+    } while (0)
+
 #endif /*EMU_MEM_H*/

@@ -824,6 +824,86 @@ run_empty_mask(void)
     return 0;
 }
 
+/* What compiled code does with an aligned write to A0000-AFFFF while
+   vga_window holds it (cpu.h); returns 0 if it does not. */
+static int
+window_write(uint32_t addr, uint32_t val, int size)
+{
+    uint32_t off = addr - 0xa0000;
+    uint32_t at  = vga_window.base + off + (3 * (off & vga_window.spread)) + ((off >> 12) & vga_window.turn);
+
+    if (off >= vga_window.len)
+        return 0;
+    if (vga_window.marks)
+        vga_window.marks[at >> vga_window.shift] = vga_window.mark;
+    else
+        vga_window.changed[at >> vga_window.shift] = (uint8_t) vga_window.frames;
+    for (int i = 0; i < size; i++, val >>= 8, at += (vga_window.spread & 1) ? 4 : 1)
+        vga_window.vram[at] = (uint8_t) val;
+    cycles -= vga_window.charge[size >> 1];
+    return 1;
+}
+
+/* The states svga_window_set() takes, against the reference's writes. */
+static int
+run_window(void)
+{
+    mem_mapping_t map = { .write_b = svga_write, .write_w = svga_writew, .write_l = svga_writel, .priv = &card[CUR] };
+    int           opened[4] = { 0 }; /* packed or planar, fast or not */
+
+    fill_vram();
+    for (int n = 0; n < cases; n++) {
+        const svga_t *s = &card[REF];
+
+        for (int c = 0; c < 2; c++) {
+            rng = case_seed(n);
+            random_memory_state(&card[c]);
+            /* More of the states it is for */
+            if (n & 1) {
+                card[c].writemode         = 0;
+                card[c].adv_flags         = 0;
+                card[c].translate_address = NULL;
+                card[c].chain2_write      = 0;
+                if (n & 2)
+                    card[c].writemask = (n & 4) ? 0x0f : (1 << ((n >> 3) & 3));
+                xga_active = 0;
+            }
+            memset(changed[c], 0, (s->vram_max >> 12) + 1);
+        }
+        vga_window_drop();
+        mem_vga_window_set(&map);
+        if (!vga_window.len)
+            continue;
+        opened[(vga_window.spread ? 1 : 0) | (s->fast ? 2 : 0)]++;
+        for (int i = 0; i < 16; i++) {
+            const int      op   = RND(3);
+            const uint32_t val  = RND32();
+            const uint32_t addr = 0xa0000 + (RND(0x10000) & ~((1 << op) - 1));
+            int            cost[2];
+
+            cycles = 1000;
+            access_ref(op, addr, val, &card[REF]);
+            cost[REF] = 1000 - cycles;
+            cycles    = 1000;
+            window_write(addr, val, 1 << op);
+            cost[CUR] = 1000 - cycles;
+            if ((cost[REF] != cost[CUR]) || memcmp(changed[REF], changed[CUR], (s->vram_max >> 12) + 1) ||
+                memcmp(vram[REF], vram[CUR], s->vram_max + SPARE_VRAM) || (card_diff() != SAME)) {
+                printf("FAIL vga_window: write of %d bytes at %05x, case %d of seed %" PRIu64 " (cost %d, %d)\n", 1 << op, addr, n, seed, cost[REF], cost[CUR]);
+                report_card_diff();
+                return 1;
+            }
+        }
+    }
+    vga_window_drop();
+    printf("ok   vga_window: packed %d, planar or chain 4 %d, fast %d states\n", opened[0], opened[1], opened[2]);
+    if (!opened[0] || !opened[1] || !opened[2]) {
+        printf("FAIL a kind of vga_window never came up\n");
+        return 1;
+    }
+    return 0;
+}
+
 static int
 run_memory(void)
 {
@@ -1129,6 +1209,7 @@ main(int argc, char **argv)
         /* First, as it leaves the two cards in different states. */
         failed += run_empty_mask();
         failed += run_memory();
+        failed += run_window();
     }
 
     printf("%s\n", failed ? "FAILED" : "All SVGA core checks passed.");

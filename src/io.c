@@ -600,6 +600,7 @@ uint8_t
 inb(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h); inb_slow() runs under it too */
+    vga_window_drop();
 #ifndef ENABLE_IO_LOG
     uint8_t ret;
     io_t   *p;
@@ -680,6 +681,7 @@ static void
 outb_body(uint16_t port, uint8_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;
@@ -746,6 +748,7 @@ uint16_t
 inw(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t    *p;
     io_t    *q;
     uint16_t ret    = 0xffff;
@@ -861,6 +864,7 @@ static void
 outw_body(uint16_t port, uint16_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;
@@ -944,6 +948,7 @@ uint32_t
 inl(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t    *p;
     io_t    *q;
     uint32_t ret = 0xffffffff;
@@ -1086,6 +1091,7 @@ static void
 outl_body(uint16_t port, uint32_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;

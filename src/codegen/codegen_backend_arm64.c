@@ -438,6 +438,89 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule, int 
 }
 
 #    if !defined(USE_GDBSTUB)
+/*An aligned byte, word or dword store to the VGA window while the
+  processor's vga_window holds it: what the card's handler does, without a
+  call. Anything else returns through the branch returned, to the C path.
+  In - W0 = address, W1 = data*/
+static uint32_t *
+build_store_vga(codeblock_t *block, int size)
+{
+    uint32_t *to_c;
+    uint32_t *has_marks;
+    uint32_t *marked;
+    uint32_t *apart = NULL;
+
+    /*len alone: a drop may have just stored it. X9 = place in vram, W6 = spread*/
+    host_arm64_SUB_IMM(block, REG_W4, REG_W0, 0xa0000);
+    host_arm64_LDR_IMM_W(block, REG_W5, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.len));
+    host_arm64_CMP_REG(block, REG_W4, REG_W5);
+    to_c = host_arm64_BCS_(block);
+    host_arm64_LDR_IMM_W(block, REG_W6, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.spread));
+    host_arm64_LDR_IMM_W(block, REG_W7, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.turn));
+    host_arm64_LDR_IMM_W(block, REG_W5, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.base));
+    host_arm64_AND_REG(block, REG_W8, REG_W4, REG_W6, 0);
+    host_arm64_ADD_REG(block, REG_W9, REG_W4, REG_W8, 0);
+    host_arm64_ADD_REG(block, REG_W9, REG_W9, REG_W8, 1);
+    host_arm64_MOV_REG_LSR(block, REG_W4, REG_W4, 12);
+    host_arm64_AND_REG(block, REG_W4, REG_W4, REG_W7, 0);
+    host_arm64_ADD_REG(block, REG_W9, REG_W9, REG_W4, 0);
+    host_arm64_ADD_REG(block, REG_W9, REG_W9, REG_W5, 0);
+
+    /*The block's mark, W13 = block*/
+    host_arm64_LDR_IMM_W(block, REG_W5, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.shift));
+    host_arm64_LSR(block, REG_W13, REG_W9, REG_W5);
+    host_arm64_LDR_IMM_X(block, REG_X11, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.marks));
+    host_arm64_CMPX_IMM(block, REG_X11, 0);
+    has_marks = host_arm64_BNE_(block);
+    host_arm64_LDR_IMM_X(block, REG_X11, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.changed));
+    host_arm64_LDR_IMM_W(block, REG_W12, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.frames));
+    host_arm64_STRB_REG(block, REG_W12, REG_X11, REG_X13);
+    marked = host_arm64_B_(block);
+    host_arm64_branch_set_offset(has_marks, &block_write_data[block_pos]);
+    host_arm64_LDR_IMM_X(block, REG_X12, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.mark));
+    host_arm64_MOV_REG(block, REG_W13, REG_W13, 3);
+    host_arm64_ADDX_REG_UXTW(block, REG_X11, REG_X11, REG_W13);
+    host_arm64_STR_IMM_Q(block, REG_X12, REG_X11, 0);
+    host_arm64_branch_set_offset(marked, &block_write_data[block_pos]);
+
+    host_arm64_LDR_IMM_W(block, REG_W5, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.charge) + ((size >> 1) * sizeof(int32_t)));
+    host_arm64_LDR_IMM_W(block, REG_W4, REG_CPUSTATE, offsetof(cpu_state_t, _cycles));
+    host_arm64_SUB_REG(block, REG_W4, REG_W4, REG_W5, 0);
+    host_arm64_STR_IMM_W(block, REG_W4, REG_CPUSTATE, offsetof(cpu_state_t, _cycles));
+    host_arm64_addr(block, REG_X7, &high_page);
+    host_arm64_STRB_IMM(block, REG_WZR, REG_X7, 0);
+
+    host_arm64_LDR_IMM_X(block, REG_X10, REG_CPUSTATE, offsetof(cpu_state_t, pc_vga_window.vram));
+    if (size != 1) {
+        host_arm64_TST_IMM(block, REG_W6, 1);
+        apart = host_arm64_BNE_(block);
+    }
+    if (size == 1)
+        host_arm64_STRB_REG(block, REG_W1, REG_X10, REG_X9);
+    else if (size == 2)
+        host_arm64_STRH_REG(block, REG_W1, REG_X10, REG_X9);
+    else
+        host_arm64_STR_REG(block, REG_W1, REG_X10, REG_X9);
+    host_arm64_MOVZ_IMM(block, REG_X1, 0);
+    host_arm64_RET(block, REG_X30);
+
+    if (apart) {
+        host_arm64_branch_set_offset(apart, &block_write_data[block_pos]);
+        for (int c = 0; c < size; c++) {
+            host_arm64_STRB_REG(block, REG_W1, REG_X10, REG_X9);
+            host_arm64_MOV_REG_LSR(block, REG_W1, REG_W1, 8);
+            host_arm64_ADD_IMM(block, REG_W9, REG_W9, 4);
+        }
+        host_arm64_MOVZ_IMM(block, REG_X1, 0);
+        host_arm64_RET(block, REG_X30);
+    }
+
+    return to_c;
+}
+
+_Static_assert(!(offsetof(cpu_state_t, pc_vga_window) & 7) && ((offsetof(cpu_state_t, pc_vga_window) + sizeof(vga_window_t)) < 16384),
+               "vga_window is loaded with LDR W and X, [cpu_state, #imm]");
+
 /*An aligned byte, word or dword store to a RAM page whose writes are tracked
   (page_lookup): what writemem*l() and mem_write_ram*_page() do, without the
   two calls. The store never reaches the next 64-byte chunk, so only one dirty
@@ -640,6 +723,12 @@ build_store_routine(codeblock_t *block, int size, int is_float, int ordered)
         uint32_t *to_c[6];
         int       nr_to_c = build_store_tracked(block, size, to_c, ordered);
 
+        /*No page_lookup entry. The ordered routines are for processors running
+          at the same time, which have no vga_window*/
+        if (!ordered) {
+            host_arm64_branch_set_offset(to_c[2], &block_write_data[block_pos]);
+            to_c[2] = build_store_vga(block, size);
+        }
         for (int c = 0; c < nr_to_c; c++)
             host_arm64_branch_set_offset(to_c[c], &block_write_data[block_pos]);
     }

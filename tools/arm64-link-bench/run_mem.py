@@ -259,6 +259,57 @@ for rcpc in (1, 0):
                         ab, _ = run_inl(a, reg, fp)
                         check('%s store misaligned %x' % (tag, a), not ab and slow() == (a, size | 0x100, data))
 
+# The VGA window (plain routines only: with processors at the same time there is
+# none), and what it does not take
+for kind in range(3):
+    for wide in (0, 1):
+        for n, (size, val) in enumerate(((1, 0xab), (2, 0xbeef), (4, 0xdeadbeef))):
+            for off in (0, 0x104, 0x3f8):
+                base = 0x100 + (2 if kind == 2 else 0)
+                call('h_mem_setup')
+                call('h_vga_setup', kind, wide, base)
+                mu.mem_write(byname['h_slow_size'], bytes(4))
+                _, r1, _ = run(routs[0][8 + n], 0xa0000 + off, val)
+                exp = bytearray(8192)
+                for i in range(size):
+                    o = off + i
+                    at = base + (o if kind == 0 else ((o & ~3) << 2) + ((o >> 12) & 12) + (o & 3) if kind == 1 else o << 2)
+                    exp[at] = (val >> (8 * i)) & 0xff
+                first = base + (off if kind == 0 else (off & ~3) * 4 + (off & 3) if kind == 1 else off * 4)
+                marks = bytes(mu.mem_read(byname['h_marks'], 512))
+                want = bytearray(512)
+                if wide:
+                    want[(first >> 8) * 8:(first >> 8) * 8 + 8] = (0x1122334455667788).to_bytes(8, 'little')
+                else:
+                    want[first >> 12] = 0x5a
+                check('vga window kind %d wide %d size %d at %x' % (kind, wide, size, off),
+                      ram(0) + ram(1) == bytes(exp) and marks == bytes(want) and (r1 & 0xff) == 0
+                      and rd32(byname['h_slow_size']) == 0 and call('h_cycles') == 1000 - (3, 5, 9)[n])
+            for o, addr in ((0, 0x9fffc), (0, 0xb0000), (1, 0xa0000)):
+                call('h_mem_setup')
+                call('h_vga_setup', kind, wide, 0)
+                run(routs[o][8 + n], addr, val)
+                check('vga window not taken %d %x' % (o, addr), rd32(byname['h_slow_size']) == size | 0x100
+                      and rd32(byname['h_slow_addr']) == addr and ram(0) == bytes(4096) and call('h_cycles') == 1000)
+
+# The limit tests left to the slow path, before each routine
+for o in range(2):
+    for c in range(12):
+        size = (1, 2, 4, 8, 4, 8)[c % 6]
+        for k in range(3):
+            rout = struct.unpack('<Q', mu.mem_read(byname['h_late'] + ((o * 12 + c) * 3 + k) * 8, 8))[0]
+            low = 0x8000 if k else 0x7008
+            for addr in (0, low - 8, low, 0xf000):
+                call('h_mem_setup')
+                call('h_limits', 0x7008, 0x8000)
+                mu.mem_write(byname['h_slow_size'], bytes(4))
+                _, r1, _ = run(rout, addr, 0x5a)
+                bad = addr < low
+                f = struct.unpack('<ii', mu.mem_read(byname['h_faults'], 8))
+                check('late %d routine %d kind %d at %x: faults %s' % (o, c, k, addr, f),
+                      f == ((int(bad and k == 0)), int(bad and k != 0)) and bool(r1 & 0xff) == bad
+                      and rd32(byname['h_slow_size']) & 0xff == (0 if bad else size))
+
 # Compiled softfloat x87's uops, built with processor 0 running and run on each
 # processor: they reach that one's fpu_state, and a global wherever it runs
 REGS = bytes((i * 7 + 3) & 0xff for i in range(128))
