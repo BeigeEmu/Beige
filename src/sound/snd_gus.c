@@ -2385,6 +2385,13 @@ iw_process_mulaw(uint8_t byte)
     return (int16_t) temp;
 }
 
+/* A 16-bit sample: the low byte comes first. */
+static int16_t
+gus_sample16(const uint8_t *mem, const uint32_t addr, const uint32_t mask)
+{
+    return (int16_t) (mem[addr & mask] | (mem[(addr + 1) & mask] << 8));
+}
+
 void
 gus_poll_wave(void *priv)
 {
@@ -2566,35 +2573,31 @@ gus_poll_wave(void *priv)
                     if (gus->type == GUS_INTERWAVE && gus->iw_enhanced && (gus->synth_mode[d] & 0x80)) {
                         /* Interpolate */
                         if (((addr + 1) & gus_addr_mask) < gus->gus_end_rom)
-                            vl = (int16_t) (int8_t) ((gus->rom[(addr + 1) & gus_addr_mask] ^ 0x80) - 0x80) *
-                                 (511 - (gus->cur[d] & 511));
+                            vl = gus_sample16(gus->rom, addr, gus_addr_mask) * (511 - (gus->cur[d] & 511));
                         else
                             vl = 0;
 
                         if (((addr + 3) & gus_addr_mask) < gus->gus_end_rom)
-                            vl += (int16_t) (int8_t) ((gus->rom[(addr + 3) & gus_addr_mask] ^ 0x80) - 0x80) *
-                                  (gus->cur[d] & 511);
+                            vl += gus_sample16(gus->rom, addr + 2, gus_addr_mask) * (gus->cur[d] & 511);
 
                         v = vl >> 9;
                     } else {
                         /* Interpolate */
                         if (((addr + 1) & gus_addr_mask) < gus->gus_end_ram)
-                            vl = (int16_t) (int8_t) ((gus->ram[(addr + 1) & gus_addr_mask] ^ 0x80) - 0x80) *
-                                 (511 - (gus->cur[d] & 511));
+                            vl = gus_sample16(gus->ram, addr, gus_addr_mask) * (511 - (gus->cur[d] & 511));
                         else
                             vl = 0;
 
                         if (((addr + 3) & gus_addr_mask) < gus->gus_end_ram)
-                            vl += (int16_t) (int8_t) ((gus->ram[(addr + 3) & gus_addr_mask] ^ 0x80) - 0x80) *
-                                  (gus->cur[d] & 511);
+                            vl += gus_sample16(gus->ram, addr + 2, gus_addr_mask) * (gus->cur[d] & 511);
 
                         v = vl >> 9;
                     }
                 } else if (((addr + 1) & gus_addr_mask) < ((gus->synth_mode[d] & 0x80) ? gus->gus_end_rom : gus->gus_end_ram)) {
                     if (gus->type == GUS_INTERWAVE && gus->iw_enhanced && (gus->synth_mode[d] & 0x80))
-                        v = (int16_t) (int8_t) ((gus->rom[(addr + 1) & gus_addr_mask] ^ 0x80) - 0x80);
+                        v = gus_sample16(gus->rom, addr, gus_addr_mask);
                     else
-                        v = (int16_t) (int8_t) ((gus->ram[(addr + 1) & gus_addr_mask] ^ 0x80) - 0x80);
+                        v = gus_sample16(gus->ram, addr, gus_addr_mask);
                 } else
                     v = 0x0000;
             } else {
@@ -2662,10 +2665,13 @@ gus_poll_wave(void *priv)
                     temp_rcur += ((gus->lfo_vol[d] & 0x7f) << 12);
             }
 
+            /* a 16-bit sample is 256 times an 8-bit one */
+            const double gain = (gus->ctrl[d] & 4) ? (24.0 / 256.0) : 24.0;
+
             if ((temp_rcur >> 14) > 4095)
-                v = (int16_t) (float) (v) *24.0 * vol16bit[4095];
+                v = (int16_t) (v * gain * vol16bit[4095]);
             else
-                v = (int16_t) (float) (v) *24.0 * vol16bit[(temp_rcur >> 10) & 4095];
+                v = (int16_t) (v * gain * vol16bit[(temp_rcur >> 10) & 4095]);
 
             if (iw_effects) {
                 /* An effects processor voice (SMSI bit 0) writes its linked accumulator (the voice
@@ -2689,7 +2695,7 @@ gus_poll_wave(void *priv)
                 /* The effects path: EVOL-scaled into the accumulators SEASI selects, taken after
                    the looping and LFO volume, or before them with the alternate path (SMSI bit 4). */
                 if (gus->effects_accum[d]) {
-                    const double  ev_in = (gus->synth_mode[d] & 0x10) ? (v_raw * 24.0 * vol16bit[4095]) : v;
+                    const double  ev_in = (gus->synth_mode[d] & 0x10) ? (v_raw * gain * vol16bit[4095]) : v;
                     const int32_t ev    = (int32_t) (ev_in * vol16bit[(gus->effects_vol[d] >> 4) & 4095]);
 
                     for (uint8_t a = 0; a < 8; a++) {
