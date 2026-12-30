@@ -1730,8 +1730,6 @@ machine_xt_philips_common_init(const machine_t *model)
 
     device_add(&kbc_pc_device);
 
-    device_add(&philips_device);
-
     device_add(&xta_hd20_device);
 }
 
@@ -1747,6 +1745,8 @@ machine_xt_p3105_init(const machine_t *model)
         return ret;
 
     machine_xt_philips_common_init(model);
+
+    device_add(&philips_device);
 
     /* On-board FDC cannot be disabled */
     device_add(&fdc_xt_device);
@@ -2238,6 +2238,8 @@ machine_xt_p3120_init(const machine_t *model)
         return ret;
 
     machine_xt_philips_common_init(model);
+
+    device_add(&philips_p3120_device);
 
     device_add(&gc100a_device);
 

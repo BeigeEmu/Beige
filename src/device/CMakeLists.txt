@@ -138,6 +138,7 @@ add_library(dev OBJECT
     pc98_rtc.c
     pc98_sdip.c
     pc98_timer.c
+    pcf8573.c
     pci_bridge.c
     phoenix_486_jumper.c
     postcard.c
