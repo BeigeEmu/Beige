@@ -1000,7 +1000,7 @@ SettingsMachine::updateCustomBiosNote()
         bool        choice = false;
         if ((dev != nullptr) && (dev->config != nullptr))
             for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
-                choice |= (c->type == CONFIG_BIOS);
+                choice |= (c->type == CONFIG_BIOS) && (c->bios_fits == nullptr);
         if (!choice && boardBiosSize.contains(machineId))
             board = boardBiosSize.value(machineId);
         else {

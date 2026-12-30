@@ -1472,8 +1472,10 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                     if (fdc->power_down || (val & 0x80))
                         fdc_soft_reset(fdc);
                 }
-                if (fdc->flags & FDC_FLAG_DSR_RATE)
+                if (fdc->flags & FDC_FLAG_DSR_RATE) {
                     fdc->rate = val & 0x03;
+                    fdc_rate(fdc, fdc->drive);
+                }
                 fdc->dsr = val & 0x7f;
                 return;
             case 5: /*Command register*/
@@ -2133,6 +2135,8 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                     fdc->noprec = !!(val & 0x04);
                 } else
                     fdc->rate = val & 0x03;
+                /* Steps already follow the new rate, not only the next transfer. */
+                fdc_rate(fdc, fdc->drive);
                 return;
 
             default:
@@ -2353,9 +2357,10 @@ fdc_read(uint16_t addr, void *priv)
                     break;
                 }
                 if (fdc->paramstogo) {
-                    /* The result phase takes INT down. The PIC only sees the
-                       edge, but a host that latches the line sees the level. */
-                    if (fdc->flags & FDC_FLAG_HOSTED)
+                    /* The result phase takes INT down. A host that latches
+                       the line sees the level, and an 8259 drops a request
+                       it has not acknowledged. */
+                    if (fdc->flags & (FDC_FLAG_HOSTED | FDC_FLAG_RESULT_CLEARS_INT))
                         fdc_irq(fdc, 0);
                     fdc->stat &= ~0x80;
                     fdc_log("%i parameters to go\n", fdc->paramstogo);

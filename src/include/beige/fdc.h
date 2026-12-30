@@ -75,6 +75,7 @@
 #define FDC_FLAG_PC98           0x100000000ULL /* PC-98 selects drives in command bytes (upstream: 0x20000000) */
 #define FDC_FLAG_W83977         0x200000000ULL /* Winbond W83977 (upstream: 0x100000000, Beige's PC-98 bit) */
 #define FDC_FLAG_DSR_RATE       0x400000000ULL /* Data rate is selected through the DSR (upstream: 0x200000000, Beige's W83977 bit) */
+#define FDC_FLAG_RESULT_CLEARS_INT 0x800000000ULL /* Reading a result takes INT down (upstream: 0x400000000, Beige's DSR_RATE bit) */
 
 typedef struct sector_id_fields_t {
     uint8_t c;

@@ -438,3 +438,16 @@ variant selectors, the None ROM address, and board operation without a mapping.
 These check the documented functional subset; they are not a conformance claim
 for every WD33C93B target-mode command, queued concurrent I/O, or nanosecond
 bus timing.
+
+# Tape drives
+
+`fdd_tape_tests` (`ctest -R '^fdd_tape$'`) checks that a floppy tape drive is
+timed with the data rate of its controller. `scsi_tape_tests` (`-R
+'^scsi_tape$'`, not on Windows) writes to a SCSI tape kept in a file and to one
+that is a block device.
+
+# DiskOnChip
+
+Build `nand_tests`, `diskonchip_tests`, `diskonchip_format_tests`, `isarom_tests` and `ts3x00_diskonchip_tests` with `BUILD_TESTING=ON`, then run `ctest --test-dir build --output-on-failure -R '^(nand|diskonchip|diskonchip_format|isarom|ts3x00_diskonchip)$'`.
+
+They cover the NAND flash and its image file, the controller, what is in a new chip, and the sockets of the ISA ROM cards and of the TS-3x00 boards. They need no firmware files: the tests make their own.

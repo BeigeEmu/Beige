@@ -478,6 +478,22 @@ add_edc_ecc(cdrom_t *dev)
     }
 }
 
+/* The emulation reads the disc while the audio thread does, when a guest asks
+   for the sub-channel of the sector being played: one read at a time, as an
+   image has one file position. */
+static int
+cdrom_read_disc(cdrom_t *dev, uint8_t *buffer, const uint32_t lba)
+{
+    while (__atomic_test_and_set(&dev->disc_lock, __ATOMIC_ACQUIRE))
+        ;
+
+    const int ret = dev->ops->read_sector(dev->local, buffer, lba);
+
+    __atomic_clear(&dev->disc_lock, __ATOMIC_RELEASE);
+
+    return ret;
+}
+
 static int
 read_data(cdrom_t *dev, const uint32_t lba, int check)
 {
@@ -495,8 +511,7 @@ read_data(cdrom_t *dev, const uint32_t lba, int check)
         dev->formed_mode2  = 0;
 
         if ((dev->ops != NULL) && (dev->ops->read_sector != NULL))
-            ret = dev->ops->read_sector(dev->local,
-                                        dev->raw_buffer[dev->cur_buf ^ 1], lba);
+            ret = cdrom_read_disc(dev, dev->raw_buffer[dev->cur_buf ^ 1], lba);
         else
             ret = 0;
 
@@ -1152,13 +1167,15 @@ track_type_is_valid(UNUSED(const cdrom_t *dev), const int type, const int flags,
 }
 
 static int
-read_audio(cdrom_t *dev, const uint32_t lba, uint8_t *b)
+read_audio(cdrom_t *dev, const uint32_t lba, const int cdrom_sector_flags, uint8_t *b)
 {
     const int ret = read_data(dev, lba, 0);
 
-    memcpy(b, dev->raw_buffer[dev->cur_buf], 2352);
-
-    dev->cdrom_sector_size = 2352;
+    if ((cdrom_sector_flags & 0xf8) != 0) {
+        memcpy(b, dev->raw_buffer[dev->cur_buf], 2352);
+        dev->cdrom_sector_size = 2352;
+    } else
+        dev->cdrom_sector_size = 0;
 
     return ret;
 }
@@ -2340,7 +2357,7 @@ cdrom_audio_render(cdrom_t *dev, const int32_t lba, const uint32_t gen, int16_t 
         return 0;
     }
 
-    const int ret = dev->ops->read_sector(dev->local, raw, (uint32_t) lba);
+    const int ret = cdrom_read_disc(dev, raw, (uint32_t) lba);
 
     if (ret <= 0) {
         cdrom_log(dev->log, "Read LBA %08X failed\n", lba);
@@ -2787,25 +2804,41 @@ cdrom_get_current_status(const cdrom_t *dev)
     return ret;
 }
 
-/* Policenauts waits for the relative Q time to decrease after the logo jingle.
-   In MAME's CDR-52 emulation the firmware repeatedly jumps the pickup back
-   one turn (about 18 frames at this position). The early NEC 260 behavior
-   is inferred from the game and this trace. Real hardware may differ. */
+/* Policenauts waits for relative Q time to decrease after the logo jingle.
+   Model the repeated one-turn jumps seen in the CDR-260 M16A firmware
+   and MAME's CDR-52 emulation. Actual pickup timing may differ. */
 static void
-cdrom_audio_hold_position(subchannel_t *q, const uint8_t frames)
+cdrom_audio_hold_position(subchannel_t *q)
 {
-    if (!frames || (q->attr & 0x04) || (q->index != 1))
+    /* M16A (1.01) estimates the length of a turn in quarter frames by
+       absolute minute (34E3h), returning 89 from minute 80 onwards.
+       Assume the same geometry for 1.00. */
+    static const uint8_t quarter_frames[] = {
+        37, 38, 40, 41, 42, 43, 44, 45, 45, 46,
+        47, 48, 49, 50, 51, 52, 52, 53, 54, 55,
+        56, 56, 57, 58, 58, 59, 60, 61, 61, 62,
+        63, 63, 64, 65, 65, 66, 67, 67, 68, 68,
+        69, 70, 70, 71, 71, 72, 73, 73, 74, 74,
+        75, 75, 76, 77, 77, 78, 78, 79, 79, 80,
+        80, 81, 81, 82, 82, 83, 83, 84, 84, 85,
+        85, 86, 86, 87, 87, 88, 88, 89, 89, 90
+    };
+
+    if ((q->attr & 0x04) || (q->index != 1))
         return;
 
+    const uint32_t turn     = (q->abs_m < sizeof(quarter_frames)) ? quarter_frames[q->abs_m] : 89;
+    const uint32_t max_back = (turn - 1) / 4;
     const uint32_t absolute = MSF_TO_FRAMES(q->abs_m, q->abs_s, q->abs_f);
     const uint32_t relative = MSF_TO_FRAMES(q->rel_m, q->rel_s, q->rel_f);
 
     /* Keep the whole turn within the current track and the program area. */
-    if ((relative + 1 < frames) || (absolute + 1 < 150u + frames))
+    if ((relative < max_back) || (absolute < 150u + max_back))
         return;
 
+    /* Keep fractional frames across turns, then report a whole Q frame. */
     const uint64_t ticks = (uint64_t) (cdrom_now_us() * CD_FPS / 1000000.0);
-    const uint32_t back  = frames - 1 - (ticks % frames);
+    const uint32_t back  = (turn - 1 - ((ticks * 4) % turn)) / 4;
 
     FRAMES_TO_MSF(absolute - back, &q->abs_m, &q->abs_s, &q->abs_f);
     FRAMES_TO_MSF(relative - back, &q->rel_m, &q->rel_s, &q->rel_f);
@@ -2823,9 +2856,10 @@ cdrom_get_current_subchannel(cdrom_t *dev, uint8_t *b, const int msf)
     cdrom_get_subchannel(dev, cdrom_q_sector(dev), 1);
 
     if ((format == 0x01) && (dev->bus_type == CDROM_BUS_ATAPI) &&
-        (dev->cd_status == CD_STATUS_PLAYING_COMPLETED) && dev->audio_read && (dev->seek_pos == dev->cd_end)) {
+        (dev->cd_status == CD_STATUS_PLAYING_COMPLETED) && dev->audio_read &&
+        (dev->seek_pos == dev->cd_end) && cdrom_drive_types[dev->type].audio_hold) {
         position = *subc;
-        cdrom_audio_hold_position(&position, cdrom_drive_types[dev->type].audio_hold_frames);
+        cdrom_audio_hold_position(&position);
         subc = &position;
     }
 
@@ -3640,7 +3674,7 @@ cdrom_readsector_raw(cdrom_t *dev, uint8_t *buffer, const int sector, const int 
                                          cdrom_sector_flags, 1, 0x00))
                     ret = 0;
                 else
-                    ret = read_audio(dev, lba, temp_b);
+                    ret = read_audio(dev, lba, cdrom_sector_flags, temp_b);
             } else {
                 ret = read_data(dev, lba, 1);
 

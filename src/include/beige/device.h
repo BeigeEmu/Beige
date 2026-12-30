@@ -78,6 +78,14 @@
 
 #define CONFIG_DEP          (16 << CONFIG_SHIFT)
 #define CONFIG_TYPE_MASK    (CONFIG_DEP - 1)
+#define CONFIG_GROUP_SWITCH (64 << CONFIG_SHIFT)        /* For a selection or a checkbox on a page: while it is 0,
+                                                           the options after it there are greyed out. */
+#define CONFIG_GROUP_OTHER  (128 << CONFIG_SHIFT)       /* For an option after such a switch: it is for the value 0,
+                                                           and the ones without this are for the others. With both
+                                                           kinds, the unused ones are left out, not greyed out.
+                                                           Neither works in the type of a CONFIG_BIOS option, which
+                                                           has to be just that. */
+#define CONFIG_UI_MASK      (CONFIG_GROUP_SWITCH | CONFIG_GROUP_OTHER)
 
 // #define CONFIG_ONBOARD    256      /* only avaialble on the on-board variant */
 // #define CONFIG_STANDALONE 257      /* not available on the on-board variant */
@@ -172,6 +180,15 @@ typedef struct _device_config_ {
     const device_config_spinner_t    spinner;
     const device_config_selection_t  selection[64];
     const device_config_bios_t       bios[32];
+    int                            (*bios_fits)(int value, const char *bios); /* For a CONFIG_BIOS option after a selection with
+                                                                                 CONFIG_GROUP_SWITCH: whether the ROM with this
+                                                                                 internal name goes with this value of that. The
+                                                                                 list only has those that do. All if NULL. */
+    int                            (*value_of_file)(const char *path);        /* For a CONFIG_FNAME option after such a selection:
+                                                                                 the value of that which goes with this file, or
+                                                                                 -1. Choosing a file selects it. */
+    int                            (*file_fits)(int value, const char *path); /* For the same: whether the file can be used with
+                                                                                 this value. If not, there is a warning. */
 } device_config_t;
 
 typedef struct _device_ {

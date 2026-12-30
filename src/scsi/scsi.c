@@ -30,6 +30,7 @@
 #include <beige/plat.h>
 #include <beige/scsi.h>
 #include <beige/sound.h>
+#include <beige/scsi_cei3plus.h>
 #include <beige/scsi_device.h>
 #include <beige/cdrom.h>
 #include <beige/rdisk.h>
@@ -45,6 +46,8 @@
 #include <beige/scsi_pcscsi.h>
 #include <beige/scsi_qlogic.h>
 #include <beige/scsi_spock.h>
+#include <beige/scsi_tmc950.h>
+#include <beige/scsi_wdatxt.h>
 #include <beige/scsi_pc98.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
@@ -68,11 +71,16 @@ static SCSI_CARD scsi_cards[] = {
     { &device_internal,          },
     /* ISA */
     { &scsi_asc88_device,        },
+    { &scsi_tmc840_device,       },
+    { &scsi_tmc850m_device,      },
+    { &scsi_st01_device,         },
     { &scsi_lcs6821n_device,     },
     { &scsi_rt1000b_device,      },
     { &scsi_t128_device,         },
     { &scsi_t130_device,         },
     { &scsi_t130b_device,        },
+    { &scsi_wdatxt_device,       },
+    { &scsi_cei3plus_device,     },
     /* ISA/Sidecar */
     { &scsi_ls2000_device,       },
     /* ISA16 */

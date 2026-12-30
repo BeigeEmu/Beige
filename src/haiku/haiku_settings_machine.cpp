@@ -996,7 +996,7 @@ private:
             bool            choice = false; /* of BIOS, in Configure: its size can change */
             if ((dev != nullptr) && (dev->config != nullptr)) {
                 for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
-                    choice |= (c->type == CONFIG_BIOS);
+                    choice |= (c->type == CONFIG_BIOS) && (c->bios_fits == nullptr);
             }
             if (choice || !bios_sizes.count(m))
                 bios_sizes[m] = machine_get_bios_size(m);
