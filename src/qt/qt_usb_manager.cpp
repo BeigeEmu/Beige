@@ -99,7 +99,7 @@ UsbManager::toolTip() const
         if (!usbn_port_exists(p))
             continue;   /* a hub's ports, without the hub */
         usbn_port_name(p, name, sizeof(name));
-        tip += "\n" + tr("%1: %2").arg(portLabel(p), name[0] ? QString::fromUtf8(name) : tr("empty"));
+        tip += "\n" + tr("%1: %2").arg(portLabel(p), name[0] ? tr(name) : tr("empty"));
     }
     return tip;
 }
