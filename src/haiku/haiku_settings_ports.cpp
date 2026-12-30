@@ -20,8 +20,12 @@
 #include <TabView.h>
 #include <TextView.h>
 #include <StringView.h>
+#include <ScrollBar.h>
+#include <ScrollView.h>
+#include <SpaceLayoutItem.h>
 #include <Window.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -139,6 +143,35 @@ static PortsPage *ports_page = nullptr;
 
 /* --- Ports (qt_settingsports.cpp) ------------------------------------- */
 
+/* The USB tab's controllers and ports in a scroll view: with two hubs or with
+   USB cards they are more than the window is high. */
+class UsbColumn : public BGroupView {
+public:
+    explicit UsbColumn(BView *tree)
+        : BGroupView("usb_column", B_VERTICAL, 0)
+    {
+        GroupLayout()->SetInsets(0, 0, B_USE_SMALL_SPACING, 0);
+        SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+        GroupLayout()->AddView(tree);
+        GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue());
+    }
+
+    BSize MinSize() override { return BSize(BGroupView::MinSize().width, 80); }
+
+    void DoLayout() override
+    {
+        BGroupView::DoLayout();
+        BScrollBar *bar = ScrollBar(B_VERTICAL);
+        if (bar == nullptr)
+            return;
+        const float view   = Bounds().Height();
+        const float height = std::max(GroupLayout()->MinSize().height, view);
+        bar->SetRange(0, height - view);
+        bar->SetProportion((height > 0) ? (view / height) : 1.0f);
+        bar->SetSteps(28, std::max(28.0f, view - 28));
+    }
+};
+
 class PortsPage : public SettingsPage {
 public:
     PortsPage()
@@ -224,8 +257,7 @@ public:
         BLayoutBuilder::Group<>(usb, B_VERTICAL, B_USE_SMALL_SPACING)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .Add(intro)
-            .Add(usb_tree)
-            .AddGlue();
+            .Add(new BScrollView("usb_scroll", new UsbColumn(usb_tree), 0, false, true, B_NO_BORDER), 1);
         AddTab(tabs, usb, "USB", "usb");
         for (int p = 0; p < USBN_PORTS; p++)
             usb_cfg[p] = usbn_port_cfg[p];
@@ -241,6 +273,8 @@ public:
     ~PortsPage() override
     {
         ports_page = nullptr;
+        for (BView *row : usb_old_rows)
+            delete row;
         for (Choice *c : usb_choices)
             delete c;
     }
@@ -634,9 +668,16 @@ private:
 
         if (machine_id < 0)
             return;
+        /* The pop-up that was just used is one of these rows, and its thread may
+           still wait for this window: deleting the row here would wait for that
+           thread, and hang. Out of the window it ends by itself, so the rows
+           go at the next refresh. */
+        for (BView *row : usb_old_rows)
+            delete row;
+        usb_old_rows.clear();
         while (BView *child = usb_tree->ChildAt(0)) {
             child->RemoveSelf();
-            delete child;
+            usb_old_rows.push_back(child);
         }
         for (Choice *c : usb_choices)
             delete c;
@@ -770,6 +811,7 @@ private:
     BTextView            *com_note[SERIAL_MAX_UI];
     BGroupView           *usb_tree;
     std::vector<Choice *> usb_choices;
+    std::vector<BView *>  usb_old_rows; /* taken out, not deleted yet */
     std::string           usb_cfg[USBN_PORTS];
     int                   usb_hub_type[USBN_HUBS];
 };

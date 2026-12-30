@@ -138,12 +138,11 @@ hdd_bus_shown(int bus)
         case HDD_BUS_MFM:
             return (machine_has_flags(machine, MACHINE_MFM) > 0) || !strncmp(name, "st506", 5);
         case HDD_BUS_SASI:
-            /* The PC-9801-27 of a PC-98. */
-            for (int i = 0; IS_ARCH(machine, MACHINE_PC98) && (i < HDC_MAX); i++) {
-                if (!strcmp(hdc_get_internal_name(hdc_current[i]), "pc9801_27"))
-                    return true;
+            {
+                /* The PC-9801-27 of a PC-98, or the Mindset's own. */
+                bus_owner_t owner;
+                return hdc_plan(&owner, bus, machine, hdc_current) > 0;
             }
-            return false;
         case HDD_BUS_ESDI:
             return (machine_has_flags(machine, MACHINE_ESDI) > 0) || !strncmp(name, "esdi", 4);
         case HDD_BUS_XTA:
@@ -266,7 +265,7 @@ MachineStatusView::Refresh()
     drop_item = -1;
 
     auto add = [this](Kind kind, int id, const char *icon, const char *icon_off = nullptr) {
-        items.push_back({ kind, id, haiku_icon(icon), icon_off ? haiku_icon(icon_off) : nullptr, -1, 0 });
+        items.push_back({ kind, id, icon ? haiku_icon(icon) : nullptr, icon_off ? haiku_icon(icon_off) : nullptr, -1, 0 });
     };
 
     /* The drives the media menu has, by Qt's iterate*() rules. */

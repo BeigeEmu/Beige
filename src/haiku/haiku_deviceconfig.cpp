@@ -373,6 +373,8 @@ DeviceConfigWindow::Build()
     label->SetFont(be_bold_font);
     label->SetAlignment(B_ALIGN_CENTER);
     label->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    /* Wide enough for the title bar's text, its button and borders. */
+    label->SetExplicitMinSize(BSize(be_bold_font->StringWidth(Title()) + 40, B_SIZE_UNSET));
 
     BButton *ok     = new BButton("ok", "OK", new BMessage(MSG_DC_OK));
     BButton *cancel = new BButton("cancel", "Cancel", new BMessage(MSG_DC_CANCEL));
