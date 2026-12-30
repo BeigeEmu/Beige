@@ -1226,6 +1226,18 @@ if(BUILD_TESTING)
     )
     add_test(NAME TvChan.Plans COMMAND tvchan_tests)
 
+    # The Bt848 family's field timing (vid_bt848.c).
+    add_executable(bt848_tests vid_bt848_test.c)
+    target_include_directories(bt848_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(bt848_tests PRIVATE m)
+    endif()
+    add_test(NAME Bt848.FieldTiming COMMAND bt848_tests)
+
     # The VPX 3225D's output lines (vid_vpx3225.c).
     add_executable(vpx3225_tests vid_vpx3225_test.c)
     target_include_directories(vpx3225_tests PRIVATE
