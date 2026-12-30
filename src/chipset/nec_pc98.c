@@ -27,12 +27,10 @@
 #include <beige/machine.h>
 #include <beige/mem.h>
 #include <beige/nec_pc98.h>
-#include <beige/pc98_bios_patch.h>
 #include <beige/pc98_log.h>
 #include <beige/pc98_rom.h>
 #include <beige/rom.h>
 #include <beige/sound.h>
-#include <beige/ui.h>
 #include <beige/vid_pc98.h>
 
 #define PC98_SIMM_ROWS       10u
@@ -1377,15 +1375,6 @@ nec_pc98_init(const device_t *info)
         if (!machine_get_config_int("h98s_display"))
             pc98_h98s_patch_normal_text(d->ipl);
         pc98_h98s_patch_checksum(d->ipl);
-    }
-    if ((d->model == PC98_MODEL_DA) && machine_get_config_int("skip_timer_checks") &&
-        (pc98_bios_patch_da_timer(d->ipl + 0x10000u, 0x8000u) == PC98_BIOS_PATCH_UNSUPPORTED)) {
-        ui_msgbox_header(MBX_ERROR, "PC-9801DA BIOS timer patch",
-                         "The loaded DA BIOS revision is not supported by the timer patch. "
-                         "Disable Skip BIOS timer checks to start with the original firmware.");
-        free(d->ipl);
-        free(d);
-        return NULL;
     }
 
     /* Hardware reset enters the ITF bank.  The PC-H98S enters its banked window
