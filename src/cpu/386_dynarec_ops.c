@@ -314,6 +314,20 @@ dynarec_popa_32(void)
     return !!opPOPA_l(0);
 }
 
+/*Compiled PUSHA/PUSHAD with a 16-bit stack, where the limit test may have to
+  take the eight items one by one. Returns 1 on abort.*/
+int
+dynarec_pusha_16(void)
+{
+    return !!opPUSHA_w(0);
+}
+
+int
+dynarec_pusha_32(void)
+{
+    return !!opPUSHA_l(0);
+}
+
 /*The compiled CALL far, direct and indirect: the interpreter's CALL_FAR
   macro, so the pushes in the call gate's size and the CS put back after a
   faulting push are the op's. The target offset comes in cpu_state.pc;
