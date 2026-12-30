@@ -2282,6 +2282,31 @@ gpu_boot_worker(void *arg)
    used more memory. This cap, not memory, usually bounds the default. */
 #    define GPU_BOOT_THREADS_AUTO_MAX 6
 
+/* Memory this process can still commit. Windows refuses an allocation
+   once the commit limit (memory plus page file) is reached, even with
+   physical memory left, and NVIDIA's compiler does not survive a refused
+   one: it crashes, ends the process or loops for good. The other hosts
+   have no such figure to ask for. */
+static uint64_t
+gpu_commit_avail(void)
+{
+#    ifdef _WIN32
+    MEMORYSTATUSEX msx = { .dwLength = sizeof(msx) };
+
+    if (GlobalMemoryStatusEx(&msx))
+        return (uint64_t) msx.ullAvailPageFile;
+#    endif
+    return UINT64_MAX;
+}
+
+/* Is there room for one more compile? It is a check, not a reservation:
+   another process can take the memory while the compile runs. */
+static int
+gpu_commit_ok(void)
+{
+    return gpu_commit_avail() >= GPU_BOOT_MEM_PER_COMPILE;
+}
+
 static int
 gpu_mem_thread_cap(void)
 {
@@ -2302,6 +2327,8 @@ gpu_mem_thread_cap(void)
 #    endif
     if (!avail)
         return GPU_BOOT_THREADS_MAX;
+    if (avail > gpu_commit_avail())
+        avail = gpu_commit_avail();
 
     n = (int) ((avail * 3 / 4) / GPU_BOOT_MEM_PER_COMPILE);
     return n < 1 ? 1 : n;
@@ -2333,7 +2360,9 @@ gpu_boot_threads(void)
 }
 
 /* Create one seg-module pipeline for the spec constants named by
-   sme/sd: the live uber module + VkSpecializationInfo. */
+   sme/sd: the live uber module + VkSpecializationInfo. Short of memory
+   it fails without calling the driver, as if the driver had said so;
+   every caller has a fallback that draws the same bytes. */
 static VkResult
 gpu_seg_create(r128_gpu_t *g, const VkSpecializationMapEntry *sme,
                const int32_t *sd, uint32_t n, VkPipeline *out)
@@ -2342,6 +2371,9 @@ gpu_seg_create(r128_gpu_t *g, const VkSpecializationMapEntry *sme,
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO
     };
     VkSpecializationInfo si;
+
+    if (!gpu_commit_ok())
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
 
     cpi.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -12774,6 +12806,12 @@ rage128_gpu_init_real(rage128_t *dev)
             gpu_log("RAGE128 GPU: disabled (R128_JIT=verify owns the jfn hook)\n");
             return;
         }
+    }
+
+    if (!gpu_commit_ok()) {
+        gpu_err("RAGE128 GPU: disabled: the host is short of memory "
+                "(CPU renderer unaffected)\n");
+        return;
     }
 
     if (!gpu_vk_open())
