@@ -1320,7 +1320,6 @@ extern void cpu_bus_switch(double bus);
 extern void   cpu_reset_clock(void);
 extern double cpu_get_normal_clock(void);
 extern void   cpu_set_input_clock(double clock);
-extern void   cpu_set_input_and_isa_clock(double clock);
 
 extern int  cpu_turbo_button_available(void);
 extern int  cpu_turbo_button_get(void);
