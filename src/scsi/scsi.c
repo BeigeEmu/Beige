@@ -30,6 +30,7 @@
 #include <beige/plat.h>
 #include <beige/scsi.h>
 #include <beige/sound.h>
+#include <beige/scsi_cei3plus.h>
 #include <beige/scsi_device.h>
 #include <beige/cdrom.h>
 #include <beige/rdisk.h>
@@ -79,6 +80,7 @@ static SCSI_CARD scsi_cards[] = {
     { &scsi_t130_device,         },
     { &scsi_t130b_device,        },
     { &scsi_wdatxt_device,       },
+    { &scsi_cei3plus_device,     },
     /* ISA/Sidecar */
     { &scsi_ls2000_device,       },
     /* ISA16 */
