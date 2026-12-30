@@ -3351,6 +3351,107 @@ test_savage2000_3d(void)
 }
 
 /* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
+/* The render threads: each triangle drawn in bands by three workers, the last one first, gives the picture
+   of one thread; and what must not be queued with what is there waits. The threads themselves do not run
+   here, so the queue is walked by hand. */
+static void
+test_savage2000_threads(void)
+{
+    static savage4_rt_t rt;
+    static uint8_t      one[0x80000];
+    uint32_t            seed = 1;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    rt.dev    = v;
+    rt.jobs2k = (savage2000_job_t *) calloc(S4RT_RING, sizeof(savage2000_job_t));
+    for (uint32_t a = 0; a < 0x40000; a++)
+        sv->vram[S3D_TX + a] = (uint8_t) ((a * 2654435761u) >> 23);
+
+    for (int b32 = 0; b32 < 2; b32++) {
+        for (int pass = 0; pass < 2; pass++) {
+            s3d_init(b32);
+            s3d_clear(0x1234, b32 ? 0x00ffffffu : 0xffffu);
+            s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+            s3d_reg(0x416d, 0x00000fa3u);
+            s3d_reg(0x4180, 0x0380ff54u); /* source alpha, 1 less it */
+            s3d_reg(0x41b3, 0x00a00020u); /* texture x diffuse */
+            s3d_tex(0, 0x5, 6, 6, 0, S3D_TX);
+            if (pass) {
+                atomic_store(&rt.tail, 0);
+                rt.tris = rt.inline_tris = 0;
+                rt.nsurf = 0;
+                v->rt    = &rt;
+            }
+            seed = 7;
+            for (int i = 0; i < 40; i++) {
+                s3d_vtx_t p[3];
+
+                for (int k = 0; k < 3; k++) {
+                    float f[6];
+
+                    for (int j = 0; j < 6; j++) {
+                        seed = seed * 1103515245u + 12345u;
+                        f[j] = (float) ((seed >> 8) & 0xffff) / 65536.0f;
+                    }
+                    p[k] = (s3d_vtx_t) { f[0] * 150 - 10, f[1] * 150 - 10, f[2], f[3] + 0.1f, seed * 77u, 0, f[4] * 3, f[5] * 3, 0, 0 };
+                }
+                s3d_draw(0, p, 3);
+            }
+            v->rt = NULL;
+            if (!pass) {
+                memcpy(one, &sv->vram[S3D_FB], sizeof(one));
+                continue;
+            }
+            CHECK((rt.tris > 30) && !rt.inline_tris, "%d triangles queued, %d drawn in order", (int) rt.tris, (int) rt.inline_tris);
+            for (int w = 2; w >= 0; w--) {
+                for (unsigned j = 0; j < rt.tris; j++)
+                    savage2000_raster(v, &rt.jobs2k[j].t, &rt.jobs2k[j].p, w, 3);
+            }
+            CHECK(!memcmp(one, &sv->vram[S3D_FB], sizeof(one)), "three workers draw what one draws, %d bpp", b32 ? 32 : 16);
+        }
+    }
+
+    /* What waits: nsurf starts again at a wait. */
+    s3d_init(0);
+    s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12));
+    s3d_reg(0x416d, 0x00000fa3u);
+    memset(&rt.tris, 0, sizeof(rt.tris));
+    rt.inline_tris = 0;
+    rt.nsurf       = 0;
+    v->rt          = &rt;
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(rt.nsurf == 2 && rt.tris == 2, "the target and the depth buffer: %d", rt.nsurf);
+    s3d_reg(0x4166, ((S3D_ZB >> 4) & 0x7fffffc0u) | 8); /* the depth buffer, cleared as a target of another width */
+    s3d_reg(0x416c, 0x04010000u | (0x300000 >> 12));
+    s3d_reg(0x416d, 0x00000fa7u);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(rt.nsurf == 1 && rt.surf[0].base == S3D_ZB && rt.surf[0].tiles == 8, "memory drawn as another surface: %d", rt.nsurf);
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 4);
+    s3d_tex(0, 0, 6, 6, 6, S3D_ZB);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(rt.nsurf == 1 && rt.surf[0].base == S3D_FB, "a texture that queued triangles draw: %d", rt.nsurf);
+    CHECK(!rt.inline_tris, "so far all queued");
+    s3d_tex(0, 0, 6, 6, 6, S3D_FB);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(rt.why[2] == 2, "its own target as the texture");
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(rt.why[0] == 2, "a texture in system memory");
+    s3d_init(0);
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 1);
+    s3d_reg(0x416b, 0x08000000u | (127u << 11) | 255u);
+    {
+        const s3d_vtx_t p[3] = { { 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, { 100, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, { 0, 50, 0, 1, 0, 0, 0, 0, 0, 0 } };
+
+        s3d_draw(0, p, 3);
+    }
+    CHECK(rt.why[1] == 1, "a target narrower than the triangle");
+    v->rt = NULL;
+    free(rt.jobs2k);
+    s3d_init(0);
+}
+
 /* The Savage2000's page flip: MeTaL's (bits 22:21) shows the new start at once, the plain one leaves
    it to the retrace; the command behind it is taken either way. */
 static void
@@ -3559,6 +3660,7 @@ main(int argc, char **argv)
         test_line_clip();
         test_savage2000_bci();
         test_savage2000_3d();
+        test_savage2000_threads();
         test_savage2000_flip();
     test_savage2000_scale();
         if (!legacy) {
