@@ -1475,6 +1475,10 @@ MainWindow::applyResizeContents(int w, int h)
             ui->stackedWidget->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         resizableonce = true;
     }
+    /* A resize queued before the switch to full screen; leaving full screen
+       sets the size anew. */
+    if (video_fullscreen)
+        return;
     if (!hide_status_bar) {
         statusBar()->hide();
         statusBar()->show();
