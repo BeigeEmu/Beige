@@ -33,6 +33,7 @@ static unsigned failures;
     } while (0)
 
 uint64_t tsc;
+cpu_state_t cpu_states[1]; /* for timer.c */
 int      other_ide_present;
 int      sound_pos_global;
 double   low_fir_ad1848_coef[SB16_NCoef];
