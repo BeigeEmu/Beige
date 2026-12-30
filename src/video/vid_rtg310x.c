@@ -29,6 +29,7 @@
 #include <beige/vid_vga_core.h>
 
 #define RTG_3105_BIOS_ROM_PATH "roms/video/rtg/RTG3105I.VBI"
+#define RTG_3105_3C10_BIOS_ROM_PATH "roms/video/rtg/RTG3105_3C10.VBI"
 #define RTG_3106_BIOS_ROM_PATH "roms/video/rtg/realtekrtg3106.BIN"
 
 typedef struct {
@@ -506,12 +507,16 @@ rtg_init(const device_t *info)
 
     switch (dev->type) {
         case 1: /* ISA RTG3105 */
-            fn        = RTG_3105_BIOS_ROM_PATH;
+            fn        = device_get_bios_file(info, device_get_config_bios("bios"), 0);
             dev->vram_size = device_get_config_int("memory");
             video_inform_card(&dev->svga.timing, &timing_rtg_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size << 10,
                       core ? NULL : rtg_recalctimings, core ? rtg_core_in : rtg_in, core ? rtg_core_out : rtg_out,
                       NULL, NULL);
+            /* The 3.C10 BIOS uses CRTC[1Dh] bits 0-1 to select the display
+               type (0 = MDA, 1 = CGA, 2 = EGA, 3 = VGA). Reset to VGA so
+               that the card comes up in its full VGA mode. */
+            dev->svga.crtc[0x1d] = 0x03;
             io_sethandler(0x03a0, 64,
                           core ? rtg_core_in : rtg_in, NULL, NULL, core ? rtg_core_out : rtg_out, NULL, NULL, dev);
             break;
@@ -576,12 +581,6 @@ rtg_force_redraw(void *priv)
 }
 
 static int
-rtg3105_available(void)
-{
-    return rom_present(RTG_3105_BIOS_ROM_PATH);
-}
-
-static int
 rtg3106_available(void)
 {
     return rom_present(RTG_3106_BIOS_ROM_PATH);
@@ -589,6 +588,38 @@ rtg3106_available(void)
 
 static const device_config_t rtg3105_config[] = {
   // clang-format off
+    {
+        .name           = "bios",
+        .description    = "Variant",
+        .type           = CONFIG_BIOS,
+        .default_string = "rtg3105_3e01",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "RTG3105 BIOS 3.E01",
+                .internal_name = "rtg3105_3e01",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 1,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { RTG_3105_BIOS_ROM_PATH, "" }
+            },
+            {
+                .name          = "RTG3105 BIOS 3.C10",
+                .internal_name = "rtg3105_3c10",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 1,
+                .size          = 32768,
+                .flags         = 0,
+                .files         = { RTG_3105_3C10_BIOS_ROM_PATH, "" }
+            },
+            { .files_no = 0 }
+        },
+    },
     {
         .name           = "memory",
         .description    = "Memory size",
@@ -653,7 +684,7 @@ const device_t realtek_rtg3105_device = {
     .init          = rtg_init,
     .close         = rtg_close,
     .reset         = NULL,
-    .available     = rtg3105_available,
+    .available     = NULL,
     .speed_changed = rtg_speed_changed,
     .force_redraw  = rtg_force_redraw,
     .config        = rtg3105_config
