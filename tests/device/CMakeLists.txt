@@ -179,3 +179,25 @@ if(BUILD_TESTING)
     set_property(TARGET device_context_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     add_test(NAME Device.Context COMMAND device_context_tests)
 endif()
+
+if(BUILD_TESTING)
+    # The PIT without the timer event of a rising edge no counter looks at (pit.c).
+    # Relies on the linker leaving out the parts of pit.c it does not call.
+    add_executable(pit_edge_tests pit_test.c ../../src/timer.c)
+    beige_test_cpu_shim(pit_edge_tests)
+    set_target_properties(pit_edge_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+    target_include_directories(pit_edge_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(pit_edge_tests PRIVATE -O2 -ffunction-sections -fdata-sections)
+    target_link_options(pit_edge_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
+    )
+    if(UNIX)
+        target_link_libraries(pit_edge_tests PRIVATE m)
+    endif()
+    add_test(NAME Pit.RisingEdge COMMAND pit_edge_tests)
+endif()
