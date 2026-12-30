@@ -11,8 +11,7 @@
  *            41B3h-41B6h  two combiners, a colour and an alpha word each
  *
  *          What the registers do was worked out from what S3's drivers write for each Direct3D and
- *          OpenGL state. Vertices that the chip itself would transform and light (4164h bit 0) are
- *          not drawn yet.
+ *          OpenGL state. The transform and lighting (4000h-4130h) is in vid_s3_savage2000_tl.c.
  */
 
 #define S2K3D(r) (dev->s2k_regs[r])
@@ -1786,6 +1785,8 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
         savage2000_raster(dev, t, &p, 0, 1);
 }
 
+#include "vid_s3_savage2000_tl.c"
+
 /* A complete vertex: X, Y, then what the command does not leave out. */
 static void
 savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
@@ -1793,20 +1794,27 @@ savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
     int               type = (cmd >> 25) & 3; /* 0 list, 1 strip, 2 fan */
     savage2000_vtx_t *vt   = dev->s2k_vtx;
     savage2000_vtx_t  v    = { 0 };
+    savage2000_tl_t  *tl   = &dev->s2k_tl;
     int               n    = 2;
+    float             normal[3] = { 0.0f, 0.0f, 0.0f };
+
+    if (dev->s2k_tl_dirty) {
+        savage2000_tl_state(dev, tl);
+        dev->s2k_tl_dirty = 0;
+    }
 
     v.x = savage_float(p[0]);
     v.y = savage_float(p[1]);
     /* 4164h bit 14: pixels have their centres at whole coordinates, as Direct3D has them; OpenGL's
        driver leaves it clear and sends OpenGL's own coordinates, with the centres at the halves. */
-    if (!(S2K3D(0x4164) & 0x4000)) {
+    if (!tl->stages && !(S2K3D(0x4164) & 0x4000)) {
         v.x -= 0.5f;
         v.y -= 0.5f;
     }
     v.z = (cmd & 0x001) ? 0.0f : savage_float(p[n++]);
     v.w = (cmd & 0x002) ? 1.0f : savage_float(p[n++]);
-    if (!(cmd & 0x004))
-        n += 3; /* the normal, for lighting */
+    for (int i = 0; !(cmd & 0x004) && (i < 3); i++)
+        normal[i] = savage_float(p[n++]); /* for lighting */
     v.diff = (cmd & 0x008) ? 0xffffffff : p[n++];
     v.spec = (cmd & 0x010) ? 0x00000000 : p[n++];
     n += !(cmd & 0x020) + !(cmd & 0x040);
@@ -1816,6 +1824,8 @@ savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         v.tc[k][0] = savage_float(p[n++]);
         v.tc[k][1] = savage_float(p[n++]);
     }
+    if (tl->stages)
+        savage2000_tl_vertex(tl, &v, normal);
 
     if (dev->nvtx < 3)
         vt[dev->nvtx++] = v;
@@ -1833,12 +1843,14 @@ savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
     /* Flat shading takes the last vertex's colours, as OpenGL does; S3's Windows 2000 Direct3D driver
        turns each triangle round to match. (The Windows 9x one does not, so its flat triangles have
        the wrong corner's colour.) */
-    if (!(S2K3D(0x4164) & 1)) { /* else the chip is to transform the vertices */
+    {
         /* A strip's odd triangles go round the other way. */
-        if ((type == 1) && dev->strip_odd)
-            savage2000_triangle(dev, &vt[1], &vt[0], &vt[2], &vt[2]);
+        int odd = (type == 1) && dev->strip_odd;
+
+        if (tl->stages)
+            savage2000_tl_triangle(dev, tl, &vt[odd], &vt[!odd], &vt[2], &vt[2]);
         else
-            savage2000_triangle(dev, &vt[0], &vt[1], &vt[2], &vt[2]);
+            savage2000_triangle(dev, &vt[odd], &vt[!odd], &vt[2], &vt[2]);
         dev->prim_count++;
     }
     dev->strip_odd ^= 1;
@@ -1862,7 +1874,7 @@ savage2000_vertex_dword(savage_t *dev, uint32_t val)
 static void
 savage2000_draw(savage_t *dev, uint32_t cmd)
 {
-    static int told_index, told_tl;
+    static int told_index;
     int        count = (cmd >> 16) & 0xff;
 
     if ((cmd >> 27) == 0x11) {
@@ -1873,15 +1885,16 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
         dev->bci.state      = dev->bci.skip_count ? BCI_SKIPN : BCI_IDLE;
         return;
     }
-    if ((S2K3D(0x4164) & 1) && !told_tl++)
-        pclog("Savage2000: transform and lighting is not emulated yet, its triangles are left out\n");
 
     dev->bci.prim_cmd         = cmd;
     dev->bci.prim_vert_dwords = savage2000_draw_dwords((cmd & ~0x00ff0000) | 0x00010000);
     dev->bci.prim_dword       = 0;
     dev->bci.skip_count       = count;
-    if (!(cmd & 0x01000000))
+    /* Bit 24: more of the primitive follows in the next command (the drivers cut a long strip or fan
+       into pieces of 60 or 96 vertices, and set it on all but the last). */
+    if (!dev->s2k_more)
         dev->nvtx = 0;
+    dev->s2k_more = !!(cmd & 0x01000000);
     if (dev->s2k_sets != ((~cmd >> 7) & 0xf)) {
         dev->s2k_sets     = (~cmd >> 7) & 0xf;
         dev->s2k_3d_dirty = 1;
