@@ -183,6 +183,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   with processors on threads (a block evicted between the lookup and the mark): `exec386_dynarec_dyn()` looks `hash` and
   `block` up again after marking. Creative SB16/AWE mixers reset to -14 dB, line and CD to -62 dB until set (10234); the
   CS423x plays its FM through the codec, so it is silent after a reset until software sets the mixer (10213). The "Regression tests" workflow is manual only.
+  2026-12-30: from upstream after 86Box@9de118367 up to 8f7c30f8e (`Reports\Upstream sync 2026-12-30.md`), the owner picked 287
+  items (merged and open PRs, direct commits, 13 of `version/next`). Video picks went into the old core and, where it had the
+  fault, the new one. Beige's own form: the compiled stores to the VGA window (10518) serve both cores, with one processor only
+  (`vga_window_drop()` from `timer_process()`); 10440 without its `debugger.c` part; hubs and pads are `usb_hub_2`, `hub2_N`,
+  `gamepad3`/`gamepad4`; `--headless` without upstream's Docker files; 3dfx GPU lane, both recompilers and interpreter checked
+  against each other by `Voodoo.Draw`. The GUS memory size changed meaning: `gus_ram_format = 1` in `[General]` marks a converted
+  file, so a `beige.cfg` with a GUS taken from 86Box needs its size checked. The IMFC runs its own firmware when
+  `sound/ibm_mfc` is there, else the former emulation. 10559 replaced two of Beige's Revolution 3D rules (ELINE ties; fog
+  changes alpha at every depth unless AMSK is set). CPU clocks come from the board (T1200, FE2010A, GRiD 1520, Laser XT3, Juko ST,
+  T3100e differ from before). The YMF71x resets with CD and line muted, FM 4.5 dB louder. Upstream's `doc/` files are not
+  taken into the repository.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
