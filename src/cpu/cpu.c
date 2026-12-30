@@ -47,6 +47,7 @@
 #include <beige/chipset.h>
 #include <beige/smram.h>
 #include <beige/timer.h>
+#include <beige/sound.h>
 #include <beige/gdbstub.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
@@ -4414,6 +4415,7 @@ cpu_tsc_write(uint64_t v)
     {
         const uint64_t old = tsc;
 
+        sound_source_tsc_write();
         timer_set_new_tsc(v);
         for (int n = 1; n < cpu_smp_count; n++)
             cpu_smp_state_of(n)->pc_tsc_offset -= v - old;

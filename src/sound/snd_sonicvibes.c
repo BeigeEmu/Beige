@@ -380,7 +380,9 @@ sv_wt_apply(void *priv, uint32_t addr, uint8_t val)
 static int
 sv_wt_pos(const sonicvibes_t *dev)
 {
-    return MIN(*dev->wt_clock, SOUNDBUFLEN + SOUND_BLOCK_SLACK);
+    const int clk = sound_clock_pos(dev->wt_clock);
+
+    return MIN(clk, SOUNDBUFLEN + SOUND_BLOCK_SLACK);
 }
 
 static void
@@ -1070,10 +1072,10 @@ sv_dac_out(sonicvibes_t *dev, const double *wt, int ch)
 
     if (fm > 0.0) {
         const int32_t *buf = dev->sb->opl.update(dev->sb->opl.priv);
-        const int     *clk = sound_source_get_pos_ptr(dev->sb->src_music);
+        const int      clk = SOUND_CLOCK(sound_source_get_pos_ptr(dev->sb->src_music), 0);
 
-        if ((buf != NULL) && (clk != NULL) && (*clk > 0))
-            out += buf[(*clk - 1) * 2 + ch] * 0.7171630859375 * fm;
+        if ((buf != NULL) && (clk > 0))
+            out += buf[(clk - 1) * 2 + ch] * 0.7171630859375 * fm;
     }
 
     return out;

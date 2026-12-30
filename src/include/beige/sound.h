@@ -83,7 +83,9 @@ extern void                  sound_backend_input_get_data(int16_t *buf, size_t *
 
 /* Sources owned by sound cards: each has its own clock and timer. get_buffer
    is called at the end of every block period (1/50 s, the same instants for
-   all sources), for the samples the clock has counted in it. */
+   all sources), for the samples the clock has counted in it. The clock is
+   worked out when it is read: always through sound_clock_pos(), never through
+   the pointer, which only names it. */
 extern void *          sound_source_add(int sample_rate, int frames,
                                         void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
                                         void *priv);
@@ -91,12 +93,14 @@ extern void *          sound_source_add_stream(uint8_t stream,
                                                void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
                                                void *priv);
 extern const int *     sound_source_get_pos_ptr(void *src);
+extern int             sound_clock_pos(const int *clock);
 extern double          sound_source_get_phase(void *src);
 extern void            sound_source_set_rate(void *src, double rate);
 extern void            sound_source_set_rate_by_clock(const int *clock, double rate);
 extern void            sound_source_tick(void *src);
 extern void            sound_source_tick_by_clock(const int *clock);
 extern void            sound_source_speed_changed(void);
+extern void            sound_source_tsc_write(void);
 extern int             sound_source_get_rate(void *src);
 extern int             sound_source_class_pending(uint8_t stream);
 extern uint64_t        sound_source_offset_delay(pc_timer_t *timer, uint64_t latch);
@@ -104,7 +108,7 @@ extern uint64_t        sound_source_phase_delay(void *src, pc_timer_t *timer, ui
 
 /* The position of a card-owned source's clock, or fallback (a shared clock)
    for a card that has none. */
-#define SOUND_CLOCK(clk, fallback) (((clk) != NULL) ? *(clk) : (fallback))
+#define SOUND_CLOCK(clk, fallback) (((clk) != NULL) ? sound_clock_pos(clk) : (fallback))
 extern void            sound_source_remove(void *src);
 extern int             sound_source_exists(void *src); /* Beige */
 extern int             sound_source_get_count(void);

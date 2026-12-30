@@ -13,6 +13,7 @@
  *          Copyright 2026 Miran Grca.
  */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,8 +72,13 @@ typedef struct sound_source_t {
     }                      tap_run[4];
     int                    tap_runs;
 
+    /* A timer event for every sample would cost far more than the samples:
+       the timer is armed for the next sample that does more than move the
+       position on, and those before it are counted when somebody looks at the
+       source (sound_source_sync()). */
     pc_timer_t             timer;
     uint64_t               latch;
+    uint64_t               ahead;      /* Samples before the one the timer is armed for. */
 
     void                   (*get_buffer)(int32_t *buffer, uint16_t len, void *priv);
     void *                 priv;
@@ -266,6 +272,81 @@ sound_source_class_taps(void)
     }
 }
 
+/* The most a block holds: one frame past the block period's share, which a
+   slight drift of the timers can bring once in a long while, or a card clock
+   running faster than its rate, is no longer part of it. */
+static int
+sound_source_limit(const sound_source_t *src)
+{
+    return src->ticked ? src->capacity : src->buffer_size;
+}
+
+/* When the source's next sample is due. */
+static uint128_t
+sound_source_next(const sound_source_t *src)
+{
+    return (((uint128_t) src->timer.ts_integer << 32) | src->timer.ts_frac) - ((uint128_t) src->latch * src->ahead);
+}
+
+/* The next sample is due at next: the timer goes to the one that finds the
+   block full, which the end of the block period normally forestalls. A card
+   on its own clock may be a little ahead of the source's: see
+   sound_source_tick(). */
+static void
+sound_source_arm(sound_source_t *src, const uint128_t next)
+{
+    const int left = sound_source_limit(src) - src->pos - (src->ticked ? (SOUND_BLOCK_SLACK / 2) : 0);
+
+    src->ahead = (left > 0) ? (uint64_t) left : 0;
+    timer_set_steps(&src->timer, next, src->latch, src->ahead);
+}
+
+/* The next sample is a delay (32:32 format) from now. */
+static void
+sound_source_arm_in(sound_source_t *src, const uint128_t delay)
+{
+    sound_source_arm(src, ((uint128_t) tsc << 32) + delay);
+}
+
+static void sound_source_advance(sound_source_t *src);
+
+/* Brings the position up to date. */
+static void
+sound_source_sync(sound_source_t *src)
+{
+    uint64_t n;
+
+    /* While a block is handed out, the position is its length. */
+    if (!src->ahead || src->in_block)
+        return;
+
+    n = timer_steps_due(&src->timer, src->latch, src->ahead);
+    if (n == 0)
+        return;
+
+    /* While the card produces its samples, it moves the position itself. The
+       source's own samples take over once the card has gone one and a half of
+       its periods without one, so that they neither repeat nor drop a sample of
+       the card's when both are due at the same instant. */
+    if (src->ticked) {
+        const int128_t wait = (int128_t) (src->last_tick + ((((uint128_t) src->latch) * 3) / 2) - sound_source_next(src));
+        uint64_t       skip = 0;
+
+        if (wait > 0)
+            skip = (wait > (int128_t) ((uint128_t) src->latch * n)) ? n : ((((uint64_t) wait - 1) / src->latch) + 1);
+
+        src->ahead -= skip;
+        n -= skip;
+    }
+
+    src->ahead -= n;
+
+    if ((src->pos + (int) n) <= sound_source_limit(src))
+        src->pos += (int) n;
+    else while (n-- > 0)
+        sound_source_advance(src);
+}
+
 static uint64_t
 sound_source_block_latch(void)
 {
@@ -302,17 +383,18 @@ sound_source_offset_delay(pc_timer_t *timer, uint64_t latch)
 uint64_t
 sound_source_phase_delay(void *priv, pc_timer_t *timer, uint64_t latch)
 {
-    const sound_source_t *ref = (sound_source_t *) priv;
-    int64_t               period;
-    int64_t               diff;
+    sound_source_t *ref = (sound_source_t *) priv;
+    int64_t         period;
+    int64_t         diff;
 
     if ((ref == NULL) || !ref->latch || !timer_is_enabled((pc_timer_t *) &ref->timer))
         return latch;
 
     period = (int64_t) ref->latch;
 
-    diff = (int64_t) ((ref->timer.ts_integer - timer->ts_integer) << 32) +
-           (int64_t) ref->timer.ts_frac - (int64_t) timer->ts_frac;
+    sound_source_sync(ref);
+
+    diff = (int64_t) (uint64_t) (sound_source_next(ref) - (((uint128_t) timer->ts_integer << 32) | timer->ts_frac));
     diff = (diff + (period / 2)) % period;
     if (diff < 0)
         diff += period;
@@ -325,7 +407,9 @@ sound_source_phase_delay(void *priv, pc_timer_t *timer, uint64_t latch)
 int
 sound_source_get_pos(void *priv)
 {
-    const sound_source_t *src = (sound_source_t *) priv;
+    sound_source_t *src = (sound_source_t *) priv;
+
+    sound_source_sync(src);
 
     return src->pos;
 }
@@ -401,7 +485,7 @@ sound_source_set_sample_rate(void *priv)
     sound_source_alloc_buffers(src);
     sound_source_do_init(src);
 
-    timer_set_delay_u64(&src->timer, src->latch);
+    sound_source_arm_in(src, src->latch);
 }
 
 static void sound_source_switch_rate(sound_source_t *src);
@@ -469,6 +553,23 @@ sound_source_get_rate(void *priv)
     return (src != NULL) ? src->sample_rate : sound_sample_rate;
 }
 
+/* A new period, from the sample after the next one on. */
+static void
+sound_source_set_latch(sound_source_t *src, const uint64_t latch)
+{
+    uint128_t next;
+
+    if (latch == src->latch)
+        return;
+
+    sound_source_sync(src);
+    next = sound_source_next(src);
+
+    src->latch = latch;
+    if (timer_is_enabled(&src->timer))
+        sound_source_arm(src, next);
+}
+
 /* At a block boundary. */
 static void
 sound_source_apply_rate(sound_source_t *src)
@@ -480,7 +581,7 @@ sound_source_apply_rate(sound_source_t *src)
 
     if (rate == src->sample_rate) {
         /* Same host rate: only follow the exact period, to stay in step with the card. */
-        src->latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / src->req_rate));
+        sound_source_set_latch(src, (uint64_t) ((double) TIMER_USEC * (1000000.0 / src->req_rate)));
         return;
     }
 
@@ -534,6 +635,8 @@ sound_source_switch_rate(sound_source_t *src)
 {
     void *old;
 
+    sound_source_sync(src);
+
     if (src->pos > 0)
         sound_source_block(src, src->pos);
 
@@ -553,18 +656,15 @@ sound_source_switch_rate(sound_source_t *src)
 
     /* The next sample at the new rate is one new period away. */
     if (timer_is_enabled(&src->timer))
-        timer_set_delay_u64(&src->timer, src->latch);
+        sound_source_arm_in(src, src->latch);
 }
 
 /* One more sample. */
 static void
 sound_source_advance(sound_source_t *src)
 {
-    /* Never more than the card's buffer holds: one frame past the block
-       period's share, which a slight drift of the timers can bring once in a
-       long while, or a card clock running faster than its rate. The rest
-       goes into another block. */
-    if (src->pos == (src->ticked ? src->capacity : src->buffer_size)) {
+    /* Never more than the card's buffer holds. The rest goes into another block. */
+    if (src->pos == sound_source_limit(src)) {
         sound_source_block(src, src->pos);
         src->pos = 0;
     }
@@ -576,16 +676,28 @@ void
 sound_source_poll(void *priv)
 {
     sound_source_t *src = (sound_source_t *) priv;
+    uint128_t       next;
+    int             pos;
+    int             own;
 
-    timer_advance_u64(&src->timer, src->latch);
+    /* The samples before this one. */
+    sound_source_sync(src);
 
-    /* While the card produces its samples, it moves the position itself. This
-       timer takes over once the card has gone one and a half of its periods
-       without one, so that it neither repeats nor drops a sample of the card's
-       when both are due at the same instant, whichever runs first. Timers due
-       within the same cycle may run in either order, so the card's last
-       sample may even lie a little after this one. */
-    if (src->ticked && (((int128_t) (timer_get_now_u64() - src->last_tick)) < (int128_t) ((((uint128_t) src->latch) * 3) / 2)))
+    /* Whether this one is the source's: see sound_source_sync(). Timers due
+       within the same cycle may run in either order, so the card's last sample
+       may even lie a little after this one. */
+    own = !src->ticked || (((int128_t) (timer_get_now_u64() - src->last_tick)) >= (int128_t) ((((uint128_t) src->latch) * 3) / 2));
+
+    /* The timer goes on before a block is handed out: the card may ask for the
+       phase or set another rate then. */
+    next = sound_source_next(src) + src->latch;
+    pos  = src->pos;
+    if (own)
+        src->pos = (pos == sound_source_limit(src)) ? 1 : (pos + 1);
+    sound_source_arm(src, next);
+    src->pos = pos;
+
+    if (!own)
         return;
 
     sound_source_advance(src);
@@ -602,9 +714,14 @@ sound_source_tick(void *priv)
     if (src == NULL)
         return;
 
+    sound_source_sync(src);
+
     /* The source's rate is not the card's: leave it to the source's timer. */
     if (src->clamped) {
-        src->ticked = 0;
+        if (src->ticked) {
+            src->ticked = 0;
+            sound_source_arm(src, sound_source_next(src));
+        }
         return;
     }
 
@@ -612,6 +729,10 @@ sound_source_tick(void *priv)
     src->last_tick = timer_get_now_u64();
 
     sound_source_advance(src);
+
+    /* The card runs faster than the source: the block is full sooner. */
+    if ((src->pos + (int) src->ahead) > sound_source_limit(src))
+        sound_source_arm(src, sound_source_next(src));
 }
 
 /* For cards that only know their clock. */
@@ -631,9 +752,9 @@ sound_source_block_poll(UNUSED(void *priv))
     block_start = now;
 
     for (sound_source_t *src = first_sound_source; src != NULL; src = src->next) {
-        /* A sample due at this very instant goes into this block or the
-           next, as the timers come: running the source's timer here would
-           change its order against a card timer due at the same moment. */
+        /* A sample due at this very instant goes into the next block. */
+        sound_source_sync(src);
+
         if (src->pos > 0)
             sound_source_block(src, src->pos);
 
@@ -641,6 +762,10 @@ sound_source_block_poll(UNUSED(void *priv))
 
         if (src->req_rate != 0.0)
             sound_source_apply_rate(src);
+
+        /* A whole block fits again. */
+        if (timer_is_enabled(&src->timer))
+            sound_source_arm(src, sound_source_next(src));
     }
 
     sound_source_class_taps();
@@ -662,6 +787,14 @@ sound_source_block_start(void)
         class_mix[stream].periods = 0;
 }
 
+/* The TSC is about to be set: count the samples due by the old one. */
+void
+sound_source_tsc_write(void)
+{
+    for (sound_source_t *src = first_sound_source; src != NULL; src = src->next)
+        sound_source_sync(src);
+}
+
 /* The CPU clock the timers count in has changed. */
 void
 sound_source_speed_changed(void)
@@ -669,7 +802,7 @@ sound_source_speed_changed(void)
     for (sound_source_t *src = first_sound_source; src != NULL; src = src->next) {
         const double rate = (src->req_rate != 0.0) ? src->req_rate : (double) src->sample_rate;
 
-        src->latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / rate));
+        sound_source_set_latch(src, (uint64_t) ((double) TIMER_USEC * (1000000.0 / rate)));
     }
 }
 
@@ -896,11 +1029,34 @@ sound_source_add_stream(const uint8_t stream,
         src->tap_cls = stream + 1;
 
         /* Take the samples of the class at the same instants. */
-        if ((peer != NULL) && (peer != src) && timer_is_enabled(&peer->timer))
-            timer_set_delay_u64(&src->timer, timer_get_remaining_u64(&peer->timer));
+        if ((peer != NULL) && (peer != src) && timer_is_enabled(&peer->timer)) {
+            const uint128_t now = (uint128_t) tsc << 32;
+            uint128_t       next;
+
+            sound_source_sync(peer);
+            next = sound_source_next(peer);
+            sound_source_arm(src, ((int128_t) (next - now) > 0) ? next : now);
+        }
     }
 
     return src;
+}
+
+/* Where a source's clock (sound_source_get_pos_ptr()) is, or a shared one,
+   which no source moves. */
+int
+sound_clock_pos(const int *clock)
+{
+    sound_source_t *src;
+
+    if ((clock == &sound_pos_global) || (clock == &music_pos_global) ||
+        (clock == &ym2151_pos_global) || (clock == &wavetable_pos_global))
+        return *clock;
+
+    src = (sound_source_t *) ((uintptr_t) clock - offsetof(sound_source_t, pos));
+    sound_source_sync(src);
+
+    return src->pos;
 }
 
 const int *
@@ -923,11 +1079,12 @@ sound_source_get_phase(void *priv)
     if ((src == NULL) || !src->latch || !timer_is_enabled(&src->timer))
         return 0.0;
 
+    sound_source_sync(src);
+
     /* In a timer callback, take the time the event was due: the CPU may
        have run on past it before timers were processed. */
     {
-        const int128_t rem = (int128_t) ((((uint128_t) src->timer.ts_integer << 32) | src->timer.ts_frac) -
-                                         timer_get_now_u64());
+        const int128_t rem = (int128_t) (sound_source_next(src) - timer_get_now_u64());
 
         phase = 1.0 - ((double) ((rem > 0) ? rem : 0) / (double) src->latch);
     }
