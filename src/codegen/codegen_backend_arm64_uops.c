@@ -2949,6 +2949,17 @@ codegen_PCMPGTD(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Truncate the singles of src to signed doublewords, saturated. FCVTZS makes
+  a NaN 0: with only its top byte kept it is +/-2^127, which saturates by
+  sign as on an Athlon*/
+static void
+pf_to_int(codeblock_t *block, int dest_reg, int src_reg)
+{
+    host_arm64_FCMEQ_V2S(block, REG_V_TEMP, src_reg, src_reg);
+    host_arm64_ORR_IMM_V2S(block, REG_V_TEMP, 0xff, 24);
+    host_arm64_AND_REG_V(block, REG_V_TEMP, src_reg, REG_V_TEMP);
+    host_arm64_FCVTZS_V2S(block, dest_reg, REG_V_TEMP);
+}
 static int
 codegen_PF2ID(codeblock_t *block, uop_t *uop)
 {
@@ -2958,16 +2969,15 @@ codegen_PF2ID(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
-        host_arm64_FCVTZS_V2S(block, dest_reg, src_reg_a);
+        pf_to_int(block, dest_reg, src_reg_a);
     } else
         fatal("PF2ID %02x\n", uop->dest_reg_a_real);
 
     return 0;
 }
-/*PF2IW as AMD defines it (the interpreter's pf2iw_convert()): FCVTZS
-  saturates to 32 bits (NaN 0), SQXTN to 16, ZIP1 + SSHR sign-extend each
-  word back into its doubleword; a NaN lane (FCMEQ of the source with itself
-  clear) then takes FFFF8000h. Beige: not built or run here (no arm64 host)*/
+/*PF2IW as AMD defines it (the interpreter's pf_to_int()): PF2ID's
+  conversion, then SQXTN saturates to 16 bits and ZIP1 + SSHR sign-extend each
+  word back into its doubleword*/
 static int
 codegen_PF2IW(codeblock_t *block, uop_t *uop)
 {
@@ -2977,17 +2987,10 @@ codegen_PF2IW(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
-        host_arm64_FCVTZS_V2S(block, REG_V_TEMP, src_reg_a);
+        pf_to_int(block, REG_V_TEMP, src_reg_a);
         host_arm64_SQXTN_V4H_4S(block, REG_V_TEMP, REG_V_TEMP);
         host_arm64_ZIP1_V4H(block, REG_V_TEMP, REG_V_TEMP, REG_V_TEMP);
-        host_arm64_SSHR_V2S(block, REG_V_TEMP, REG_V_TEMP, 16);
-        host_arm64_FCMEQ_V2S(block, REG_V1, src_reg_a, src_reg_a);
-        host_arm64_MOVZ_IMM(block, REG_TEMP, 0x8000);
-        host_arm64_MOVK_IMM(block, REG_TEMP, 0xffff0000);
-        host_arm64_FMOV_S_W(block, REG_V2, REG_TEMP);
-        host_arm64_DUP_V2S(block, REG_V2, REG_V2, 0);
-        host_arm64_BIT_V(block, REG_V2, REG_V_TEMP, REG_V1); /*the conversion where not a NaN*/
-        host_arm64_FMOV_D_D(block, dest_reg, REG_V2);
+        host_arm64_SSHR_V2S(block, dest_reg, REG_V_TEMP, 16);
     } else
         fatal("PF2IW %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 

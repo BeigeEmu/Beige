@@ -3608,9 +3608,9 @@ codegen_PF2ID(codeblock_t *block, uop_t *uop)
         host_x86_LDMXCSR(block, &cpu_state.trunc_fp_control);
         host_x86_CVTPS2DQ_XREG_XREG(block, dest_reg, src_reg_a);
         host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
-        /*2^31 and above saturate to 7FFFFFFFh. CVTPS2DQ gives 80000000h for
-          them: where the source is not negative and the result is, every bit
-          is flipped*/
+        /*2^31 and above, and a NaN with its sign clear, saturate to 7FFFFFFFh.
+          CVTPS2DQ gives 80000000h for them: where the source's sign is clear
+          and the result's is not, every bit is flipped*/
         host_x86_PANDN_XREG_XREG(block, REG_XMM_TEMP, dest_reg);
         host_x86_PSRAD_XREG_IMM(block, REG_XMM_TEMP, 31);
         host_x86_PXOR_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
@@ -3869,24 +3869,18 @@ codegen_PFNACC(codeblock_t *block, uop_t *uop)
     pf_pair_op(block, uop, 0x5c);
     return 0;
 }
-/*PF2IW as AMD defines it (the interpreter's pf2iw_convert()): each single
-  truncated to a signed word, saturated, sign-extended into its doubleword.
-  MAXPS returns its second operand when either is a NaN, so a NaN becomes
-  -32768.0 (8000h) as in the interpreter; then MINPS clamps the top, and
-  CVTTPS2DQ of a value in [-32768, 32767] is the truncated, sign-extended
-  word*/
-static const uint32_t pf2iw_lo[4] __attribute__((aligned(16))) = { 0xc7000000, 0xc7000000, 0xc7000000, 0xc7000000 }; /*-32768.0*/
-static const uint32_t pf2iw_hi[4] __attribute__((aligned(16))) = { 0x46fffe00, 0x46fffe00, 0x46fffe00, 0x46fffe00 }; /*32767.0*/
+/*PF2IW as AMD defines it (the interpreter's pf_to_int()): PF2ID's conversion,
+  then PACKSSDW saturates each doubleword to a signed word, which PUNPCKLWD
+  and PSRAD sign-extend again*/
 static int
 codegen_PF2IW(codeblock_t *block, uop_t *uop)
 {
-    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
-    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int dest_reg = HOST_REG_GET(uop->dest_reg_a_real);
 
-    host_x86_MOVAPS_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
-    host_x86_SSE_PS_XREG_ABS(block, 0x5f, REG_XMM_TEMP, pf2iw_lo);      /*MAXPS: NaN -> -32768*/
-    host_x86_SSE_PS_XREG_ABS(block, 0x5d, REG_XMM_TEMP, pf2iw_hi);      /*MINPS*/
-    emit_rr(block, 0xf3, 0, 0, 2, 0x0f5b, dest_reg, REG_XMM_TEMP);     /*CVTTPS2DQ*/
+    codegen_PF2ID(block, uop);
+    host_x86_PACKSSDW_XREG_XREG(block, dest_reg, dest_reg);
+    host_x86_PUNPCKLWD_XREG_XREG(block, dest_reg, dest_reg);
+    host_x86_PSRAD_XREG_IMM(block, dest_reg, 16);
     return 0;
 }
 /*dest.f[i] = (float) the low signed word of src's doubleword i (words 0

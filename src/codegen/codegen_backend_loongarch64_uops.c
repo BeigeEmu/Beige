@@ -98,8 +98,8 @@ codegen_ANDN(codeblock_t *block, uop_t *uop)
     if (REG_IS_Q(IREG_GET_SIZE(uop->dest_reg_a_real)) &&
         REG_IS_Q(IREG_GET_SIZE(uop->src_reg_a_real)) &&
         REG_IS_Q(IREG_GET_SIZE(uop->src_reg_b_real))) {
-        /* x86 PANDN is (~a) & b; LSX vandn.v is a & ~b. */
-        host_loong64_LSX_3R(block, 0x71280000, dest_reg, src_b, src_a);
+        /* LSX vandn.v, like x86 PANDN, complements the first source. */
+        host_loong64_LSX_3R(block, 0x71280000, dest_reg, src_a, src_b);
     } else
         fatal("ANDN %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
     return 0;
@@ -2495,6 +2495,17 @@ codegen_PFPNACC(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Truncate the singles of src to signed doublewords, saturated. VFTINTRZ.W.S
+  makes a NaN 0: without its 23 fraction bits it is an infinity, which
+  saturates by sign as on an Athlon*/
+static void
+pf_to_int(codeblock_t *block, int dest_reg, int src_reg)
+{
+    host_loong64_LSX_3R(block, 0x0c540000, REG_V_TEMP, src_reg, src_reg);    /* vfcmp.cun.s */
+    host_loong64_LSX_2RI(block, 0x73308000, REG_V_TEMP, REG_V_TEMP, 9);      /* vsrli.w */
+    host_loong64_LSX_3R(block, 0x71280000, REG_V_TEMP, REG_V_TEMP, src_reg); /* vandn.v */
+    host_loong64_LSX_2R(block, 0x729e4800, dest_reg, REG_V_TEMP);            /* vftintrz.w.s */
+}
 static int
 codegen_PF2ID(codeblock_t *block, uop_t *uop)
 {
@@ -2504,10 +2515,9 @@ codegen_PF2ID(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
-        /*The interpreter's (int32_t) cast: round toward zero, per lane.
-          The dead upper lanes convert garbage but only words 0-1 are
-          ever read back.*/
-        host_loong64_LSX_2R(block, 0x729e4800, dest_reg, src_reg_a); /* vftintrz.w.s */
+        /*The dead upper lanes convert garbage but only words 0-1 are ever
+          read back.*/
+        pf_to_int(block, dest_reg, src_reg_a);
     } else
         fatal("PF2ID %02x\n", uop->dest_reg_a_real);
 
@@ -2524,7 +2534,7 @@ codegen_PF2IW(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
-        host_loong64_LSX_2R(block, 0x729e4800, dest_reg, src_reg_a);     /* vftintrz.w.s */
+        pf_to_int(block, dest_reg, src_reg_a);
         host_loong64_LSX_2RI(block, 0x73248000, dest_reg, dest_reg, 15); /* vsat.w */
     } else
         fatal("PF2IW %02x\n", uop->dest_reg_a_real);

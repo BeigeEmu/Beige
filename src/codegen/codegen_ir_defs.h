@@ -394,7 +394,7 @@
 #define UOP_PFCMPGT (UOP_TYPE_PARAMS_REGS | 0xc1)
 /*UOP_PF2ID - (packed long)dest_reg = (packed float)src_reg_a*/
 #define UOP_PF2ID (UOP_TYPE_PARAMS_REGS | 0xc2)
-/*UOP_PF2IW - (packed long)dest_reg = (packed float)src_reg_a truncated to signed words, saturated (NaN 8000h), sign-extended*/
+/*UOP_PF2IW - (packed long)dest_reg = (packed float)src_reg_a truncated to signed words, saturated (a NaN by its sign), sign-extended*/
 #define UOP_PF2IW (UOP_TYPE_PARAMS_REGS | 0xc9)
 /*UOP_PI2FD - (packed float)dest_reg = (packed long)src_reg_a*/
 #define UOP_PI2FD (UOP_TYPE_PARAMS_REGS | 0xc3)
