@@ -416,7 +416,7 @@ new_video_core(void)
     if (!d)
         abort();
     d->monitor = &test_monitor;
-    pc98_video_init(&d->core);
+    pc98_video_init(&d->core, PC98_MODEL_VX);
     return d;
 }
 

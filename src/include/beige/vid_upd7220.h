@@ -1,9 +1,12 @@
 /*
- * Clean uPD7220/82720 core for the Beige upd7220-code branch.
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * This file intentionally contains no Beige-specific device glue.  The core is
- * callback-driven so a PC-98 front-end can give the text and graphics GDCs
- * independent VRAM spaces while still using the same command processor.
+ *          This file is part of the Beige distribution.
+ *
+ *          NEC uPD7220, uPD7220A and uPD72020 graphics display controllers.
  */
 #ifndef EMU_86BOX_VID_UPD7220_H
 #define EMU_86BOX_VID_UPD7220_H
@@ -16,6 +19,12 @@
 extern "C" {
 #endif
 
+typedef enum upd7220_model_t {
+    upd7220,
+    upd7220a,
+    upd72020
+} upd7220_model_t;
+
 enum {
     UPD7220_SR_DRDY   = 0x01,
     UPD7220_SR_FULL   = 0x02,
@@ -25,6 +34,13 @@ enum {
     UPD7220_SR_VSYNC  = 0x20,
     UPD7220_SR_HBLANK = 0x40,
     UPD7220_SR_LPEN   = 0x80
+};
+
+/* Per-instance options for boards that differ from the manual's timing. */
+enum {
+    /* DMA requests are not held off in the vertical front porch and VSYNC, so
+     * flashless DMA runs in every vertical blank line. */
+    UPD7220_OPT_DMA_ALL_VBLANK = 0x01
 };
 
 typedef uint16_t (*upd7220_vram_read_cb)(void *opaque, uint32_t word_addr);
@@ -39,6 +55,16 @@ typedef struct upd7220_partition_t {
     uint8_t  wd;
 } upd7220_partition_t;
 
+/* What the GDC puts out on one raster line of the active picture. */
+typedef struct upd7220_display_line_t {
+    uint32_t addr;      /* first display address */
+    uint16_t words;     /* words fetched on this line, at consecutive addresses */
+    uint8_t  step;      /* words in one display cycle: 1, or 2 for wide display */
+    uint8_t  area;      /* display area number */
+    uint8_t  row_line;  /* line in the row (0 to LR-1), for a character generator */
+    uint8_t  character; /* coded character area: the cursor is put out here */
+} upd7220_display_line_t;
+
 typedef struct upd7220_figs_t {
     uint8_t  dir;
     uint8_t  type;
@@ -51,11 +77,13 @@ typedef struct upd7220_figs_t {
 } upd7220_figs_t;
 
 typedef struct upd7220_t {
+    upd7220_model_t           model;
     void                     *opaque;
     upd7220_vram_read_cb      vram_read;
     upd7220_vram_write_cb     vram_write;
     upd7220_timing_changed_cb timing_changed;
     upd7220_signal_cb         drq_changed;
+    uint32_t                  options;
 
     /* command/status path */
     uint8_t sr;
@@ -77,9 +105,12 @@ typedef struct upd7220_t {
 
     /* parameter RAM and execution registers */
     uint8_t        ra[16];
+    uint8_t        ra_display[16]; /* display areas as last latched */
     uint8_t        ra_addr;
     uint16_t       pattern;
     uint16_t       mask;
+    uint16_t       wmask;         /* uPD72020 static write mask */
+    uint8_t        wmask_control; /* WMASK P3 */
     uint16_t       pitch;
     uint32_t       ead;
     uint32_t       lad;
@@ -90,6 +121,10 @@ typedef struct upd7220_t {
     uint8_t  de;
     uint8_t  master;
     uint8_t  vh;
+    uint8_t  vl;
+    uint8_t  field;
+    uint8_t  ce;          /* accept external sync after START */
+    uint8_t  resync;      /* RESET1 or BLANK1 in slave mode */
     uint8_t  draw_wait_enabled;
     uint8_t  vblank;
     uint16_t aw;
@@ -167,9 +202,11 @@ typedef struct upd7220_t {
     int32_t  work_arc_d;
 } upd7220_t;
 
-void upd7220_init(upd7220_t *gdc, void *opaque,
+void upd7220_init(upd7220_t *gdc, upd7220_model_t model, void *opaque,
                   upd7220_vram_read_cb rd, upd7220_vram_write_cb wr);
 void upd7220_reset(upd7220_t *gdc);
+/* UPD7220_OPT_* bits. They survive upd7220_reset(). */
+void upd7220_set_options(upd7220_t *gdc, unsigned options);
 
 /* offset 0 = parameter/status; offset 1 = command/FIFO data */
 void    upd7220_write(upd7220_t *gdc, unsigned offset, uint8_t data);
@@ -181,6 +218,8 @@ uint8_t upd7220_dack_read(upd7220_t *gdc);
 
 void upd7220_lpen(upd7220_t *gdc, int level, uint32_t current_word_addr);
 void upd7220_set_retrace(upd7220_t *gdc, int hblank, int vsync, int vblank);
+/* BLANK output pin, independent of the status register's HBLANK bit. */
+int  upd7220_blank_active(const upd7220_t *gdc);
 void upd7220_advance(upd7220_t *gdc, uint32_t two_x_wclk_periods);
 /* Zero when idle, waiting for the host to drain read data, or suspended by
  * LPEN/DW. Includes data-register refills and active DMA gating edges. */
@@ -199,6 +238,26 @@ void upd7220_get_graphics_partition(const upd7220_t *gdc, unsigned index,
                                     upd7220_partition_t *out);
 void upd7220_get_text_partition(const upd7220_t *gdc, unsigned index,
                                 upd7220_partition_t *out);
+
+/* The chip reads a display area's parameters from PRAM once, shortly before it
+ * needs them: area 0 before the vertical back porch, a later area when the one
+ * above it ends (Design Manual 4.24.16). A front end that wants this calls
+ * upd7220_latch_partitions() with the areas (bit n = area n) at those times,
+ * after advancing the GDC, and then uses the functions below. */
+void upd7220_latch_partitions(upd7220_t *gdc, unsigned areas);
+void upd7220_get_latched_graphics_partition(const upd7220_t *gdc, unsigned index,
+                                            upd7220_partition_t *out);
+void upd7220_get_latched_text_partition(const upd7220_t *gdc, unsigned index,
+                                        upd7220_partition_t *out);
+/* Resolve a non-interlaced raster line, counted from the first active line,
+ * with the latched areas. Returns 0 when no area covers it. addr keeps bit 0
+ * of SAD in wide display; whether it is decoded is up to the board. */
+int upd7220_get_display_line(const upd7220_t *gdc, unsigned line,
+                             upd7220_display_line_t *out);
+/* Cursor signal for the word at addr on that line; frame counts vertical
+ * syncs. In wide display ask for both words of a display cycle. */
+int upd7220_cursor_visible(const upd7220_t *gdc, const upd7220_display_line_t *line,
+                           uint32_t addr, uint32_t frame);
 
 #ifdef __cplusplus
 }
