@@ -38,6 +38,7 @@ extern "C" {
 #include <beige/device.h>
 #include <beige/video.h>
 #include <beige/vid_pc98_wab.h>
+#include <beige/vid_capture.h>
 // #include <beige/vid_xga_device.h>
 #include <beige/machine.h>
 #include <beige/plat.h>
@@ -52,6 +53,7 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/fdd.h>
 #include <beige/fdc_ext.h>
 #include <beige/hdc.h>
@@ -59,6 +61,7 @@ extern "C" {
 #include <beige/isartc.h>
 #include <beige/isamem.h>
 #include <beige/isarom.h>
+#include <beige/pcmcia.h>
 #include <beige/lpt.h>
 #include <beige/midi.h>
 #include <beige/network.h>
@@ -656,10 +659,11 @@ VMManagerSystem::setupVars()
     auto network_config      = getCategory("Network");
     auto input_config        = getCategory("Input devices");
     auto floppy_cdrom_config = getCategory("Floppy and CD-ROM drives");
-    auto removable_config     = getCategory("Other removable devices");
+    auto removable_config    = getCategory("Other removable devices");
     auto storage_config      = getCategory("Storage controllers");
     auto ports_config        = getCategory("Ports (COM & LPT)");
     auto other_config        = getCategory("Other peripherals");
+    auto pcmcia_config       = getCategory("PCMCIA");
     // auto general_config = getCategory("General");
     // auto config_uuid = QString("Not set");
     // if(!general_config["uuid"].isEmpty()) {
@@ -772,6 +776,17 @@ VMManagerSystem::setupVars()
         const auto wab_config = getCategory(QString(temp));
         const auto *model = pc98_wab_get_model(wab_config["model"].toUtf8().constData());
         display_table[VMManager::Display::Name::Video].append(tr(model->description).prepend(VMManagerDetailSection::sectionSeparator));
+    }
+
+    // Video capture
+    display_table[VMManager::Display::Name::VideoCapture] = QString();
+    if (other_config.contains("capture_card") && (!other_config["capture_card"].isEmpty())) {
+        int             capture_card_int           = capture_card_get_from_internal_name(other_config["capture_card"].toUtf8().data());
+        const device_t *capture_card_dev           = capture_card_get_device(capture_card_int);
+        const char     *capture_card_internal_name = capture_card_get_internal_name(capture_card_int);
+
+        display_table[VMManager::Display::Name::VideoCapture] = DeviceConfig::DeviceName(capture_card_dev, capture_card_internal_name, 1);
+        addHwCard(tr("Video capture"), capture_card_dev, capture_card_internal_name, nullptr);
     }
 
     // Voodoo
@@ -915,10 +930,12 @@ VMManagerSystem::setupVars()
     QStringList rdiskDevices;
     QStringList moDevices;
     QStringList tapeDevices;
+    QStringList mdDevices;
     static auto rdisk_match = QRegularExpression("rdisk_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto zip_match   = QRegularExpression("zip_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption); // Legacy ZIP drive entries
     static auto mo_match    = QRegularExpression("mo_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto tape_match  = QRegularExpression("tape_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
+    static auto md_match    = QRegularExpression("md_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     for (const auto &key : removable_config.keys()) {
         if (key.contains(rdisk_match) || key.contains(zip_match)) {
             auto device_number    = key.split("_").at(1);
@@ -960,11 +977,23 @@ VMManagerSystem::setupVars()
                 tapeDevices.append(QString("%1 %2%3").arg(tape_drive_types[tape_type].vendor, tape_drive_types[tape_type].model, tape_bus));
             }
         }
+        if (key.contains(md_match)) {
+            auto md_parameters = QString(removable_config[key]).split(",");
+            auto md_type       = md_parameters.at(0).toInt();
+            auto md_bus        = md_parameters.value(1).trimmed().toUpper();
+
+            if ((md_type >= 0) && (md_type < KNOWN_MD_DRIVE_TYPES)) {
+                if (!md_bus.isEmpty())
+                    md_bus = QString(" (%1)").arg(md_bus);
+                mdDevices.append(QString("%1 %2%3").arg(md_drive_types[md_type].vendor, md_drive_types[md_type].model, md_bus));
+            }
+        }
     }
 
     display_table[VMManager::Display::Name::RDisk] = rdiskDevices.join(VMManagerDetailSection::sectionSeparator);
     display_table[VMManager::Display::Name::MO]    = moDevices.join(VMManagerDetailSection::sectionSeparator);
     display_table[VMManager::Display::Name::Tape]  = tapeDevices.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::MD]    = mdDevices.join(VMManagerDetailSection::sectionSeparator);
 
     // SCSI controllers
     QStringList scsiControllers;
@@ -1296,6 +1325,50 @@ VMManagerSystem::setupVars()
         }
     }
     display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(VMManagerDetailSection::sectionSeparator);
+
+    display_table[VMManager::Display::Name::PCMCIA] = QString();
+    // PC Cards. The controller key says whether one is fitted, controller_type which;
+    // a machine with its own has that one unless the key says otherwise (config.c).
+    const device_t *pcmcia_own    = (ci != -1) ? machine_get_pcmcia_device(ci) : nullptr;
+    const int       pcmcia_fitted = pcmcia_config.value("controller", "-1").toInt();
+    int             pcmcia_type   = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_fitted > 0)
+        pcmcia_type = pcmcia_controller_get_from_internal_name(pcmcia_config.value("controller_type", "pcic_pd6722").toUtf8().data());
+    else if ((pcmcia_fitted < 0) && (pcmcia_own != nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_INTERNAL;
+    if ((pcmcia_type == PCMCIA_CONTROLLER_INTERNAL) && (pcmcia_own == nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_type != PCMCIA_CONTROLLER_NONE) {
+        QStringList pcmciaDevices;
+
+        if (pcmcia_type == PCMCIA_CONTROLLER_INTERNAL) {
+            pcmciaDevices.append(QString("%1 (%2)").arg(tr("Internal device"), DeviceConfig::DeviceName(pcmcia_own, pcmcia_own->internal_name, 0)));
+            addHwCard(tr("PC Card"), nullptr, "internal", pcmcia_own);
+        } else {
+            // Not every controller has a device to ask for its name
+            const QString name = tr(pcmcia_controller_get_name(pcmcia_type));
+            pcmciaDevices.append(name);
+            hwCards.append({ tr("PC Card"), name, (uint32_t) (pcmcia_controller_is_pci(pcmcia_type) ? DEVICE_PCI : DEVICE_ISA16), false });
+        }
+
+        for (int s = 0; s < pcmcia_controller_sockets(pcmcia_type); s++) {
+            const QString key  = QString("socket_%1").arg(QChar('a' + s));
+            const int     card = pcmcia_card_get_from_internal_name(pcmcia_config.value(key, "none").toUtf8().data());
+            if (card <= 0)
+                continue;
+
+            const QString name = DeviceConfig::DeviceName(pcmcia_card_get_device(card), pcmcia_card_get_internal_name(card), 0);
+            hwCards.append({ tr("PC Card"), name, (uint32_t) DEVICE_PCMCIA, false });
+
+            QString link;
+            if (pcmcia_card_is_network(card)) {
+                const QString net = pcmcia_config.value(key + "_net_type", "slirp");
+                link              = QString(" (%1)").arg((net == "pcap") ? QStringLiteral("PCap") : ((net == "none") ? tr("None") : QStringLiteral("SLiRP")));
+            }
+            pcmciaDevices.append(name + link);
+        }
+        display_table[VMManager::Display::Name::PCMCIA] = pcmciaDevices.join(VMManagerDetailSection::sectionSeparator);
+    }
 
     setupWorkbenchVars(ci);
 }
