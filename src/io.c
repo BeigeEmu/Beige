@@ -516,6 +516,14 @@ io_debug_check_addr(uint16_t port)
         cpu_trap |= 4;
 }
 
+int
+io_board_delays_reads(int m)
+{
+    return (machines[m].init == machine_xt_ibm5550_init) ||
+           (machines[m].init == machine_xt_ibm5550m_init) ||
+           (machines[m].init == machine_xt_ibm5535_init);
+}
+
 /* Not inlined, so that inb() saves no register on its short path. */
 static __attribute__((noinline)) uint8_t
 inb_slow(uint16_t port)
@@ -574,9 +582,7 @@ inb_slow(uint16_t port)
     }
 
     m     = machine;
-    delay = (machines[m].init == machine_xt_ibm5550_init) ||
-            (machines[m].init == machine_xt_ibm5550m_init) ||
-            (machines[m].init == machine_xt_ibm5535_init);
+    delay = io_board_delays_reads(m);
     io_fast_machine = delay ? -2 : m;
     if (!cpu_pc98_vx_bus_active() && (!found || delay))
         cycles -= io_delay;
