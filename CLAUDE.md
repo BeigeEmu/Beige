@@ -974,7 +974,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   MeTaL but the one after it from Direct3D (told apart by 4167h, a guess). `B0000000h` flips the page at the retrace,
   `B0600000h` at once; `9Axxxxxxh` is a third event tag (MM48C6C, shadow word 3) that shows once the flip before it is taken; with
   buffers numbered in 5071h bits 29:28 (Direct3D's triple buffering) a new start waits, with all commands behind it, until the last
-  one is shown (`savage2000_flip_held()`). `C8000000h` is the scaled copy. Not emulated: draws with indices (88h; no driver sends them), the copy's
+  one is shown (`savage2000_flip_held()`). A texture on both units of a pair takes the first unit's coordinates
+  only when the vertices lack the second's set (trilinear filtering); with both sets it is embossing. `C8000000h` is the scaled copy. Not emulated: draws with indices (88h; no driver sends them), the copy's
   mirror and key styles. Checked on XEON3DPC with VIDTEX's Direct3D and OpenGL cases on Windows 98 SE and 2000, Unreal
   Tournament (MeTaL), Quake II and III (OpenGL) and 3DMark 2000 (Direct3D).
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
