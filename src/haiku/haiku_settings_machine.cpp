@@ -791,9 +791,9 @@ private:
         for (int i = 0; family->cpus[i].cpu_type != 0; i++) {
             if (!cpu_is_eligible(family, i, m))
                 continue;
-            if (machines[m].init == machine_pc9801da_init) {
+            if (cpu_follows_board(m)) {
                 char mhz[16];
-                snprintf(mhz, sizeof(mhz), "%u", (unsigned) (cpu_board_speed(m, family, &family->cpus[i]) / 1000000));
+                snprintf(mhz, sizeof(mhz), "%u", (unsigned) (cpu_board_speed(m, &family->cpus[i]) / 1000000));
                 cpu_speed->Add(mhz, i);
             } else
                 cpu_speed->Add(family->cpus[i].name, i);
@@ -905,7 +905,7 @@ private:
         if (!haiku_device_configure(Window(), device, 0))
             return;
         original_config.emplace(device, original); /* the first time's stay */
-        if (machines[SelectedMachine()].init == machine_pc9801da_init) /* its CPU mode sets the speeds */
+        if (cpu_follows_board(SelectedMachine())) /* its CPU mode sets the speeds */
             FillSpeeds(0);
         UpdateBiosNote();
 

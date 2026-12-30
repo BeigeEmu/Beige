@@ -1057,7 +1057,7 @@ scat_out(uint16_t port, uint8_t val, void *priv)
                        1-0 sleep PROCCLK divisors, the rest reserved (82C235 data book, p. 68).
                        The run divisor (off, 2, 4, 8) slows the CPU; sleep mode isn't modelled. */
                     val &= (dev->regs[SCAT_VERSION] & 0xf0) == 0 ? 0xcf : 0x6c;
-                    cpu_set_clock_divider(1 << ((val & 0x0c) >> 2));
+                    cpu_set_input_and_isa_clock(cpu_get_normal_clock() / (1 << ((val & 0x0c) >> 2)));
                     reg_valid = 1;
                     break;
 
