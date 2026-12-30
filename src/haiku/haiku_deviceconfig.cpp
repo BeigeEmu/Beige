@@ -60,6 +60,7 @@ extern "C" {
 #include <beige/network.h>
 #include <beige/scsi.h>
 #include <beige/version.h>
+#include <beige/vid_pc98_wab.h>
 #ifdef USE_RTMIDI
 #    include <beige/midi_rtmidi.h>
 #endif
@@ -507,6 +508,26 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
             }
 
         case CONFIG_STRING:
+            if ((state->device == &pc98_wab_device) && !strcmp(config->name, "model")) {
+                /* The board models by name; the A2 is for the A-MATE machines only. */
+                const pc98_wab_model_t *selected = pc98_wab_get_model(e.selected.c_str());
+                const bool              has_a2   = pc98_wab_supports_a2(SettingsPage::CurrentMachine());
+                int                     current  = 0;
+
+                e.choice.reset(new Choice(config->name, label.c_str(), MSG_DC_IGNORE));
+                for (const pc98_wab_model_t *model = pc98_wab_models; model->device != nullptr; model++) {
+                    if ((model->device == &pc9821a_e11_device) && !has_a2)
+                        continue;
+                    const int32 value = (int32) e.paths.size();
+                    e.paths.push_back(model->device->internal_name);
+                    e.choice->Add(model->description, value);
+                    if ((model == selected) || ((model->device == &pc98_wab_b3_device) && (selected->device == &pc9821a_e11_device) && !has_a2))
+                        current = value;
+                }
+                e.choice->Select(current);
+                grid.AddMenuField(e.choice->field, 0, row);
+                break;
+            }
             e.text = new BTextControl(config->name, label.c_str(), e.selected.c_str(), nullptr);
             e.text->TextView()->SetExplicitMinSize(BSize(be_plain_font->StringWidth("M") * 12, B_SIZE_UNSET));
             grid.AddTextControl(e.text, 0, row);
@@ -704,7 +725,7 @@ DeviceConfigWindow::Accept()
             e.result_int = (e.check->Value() == B_CONTROL_ON) ? 1 : 0;
         else if (e.choice) {
             e.result_int = e.choice->Value((e.config->type == CONFIG_BIOS) ? -1 : e.value);
-            if (e.config->type == CONFIG_SERPORT)
+            if ((e.config->type == CONFIG_SERPORT) || (e.config->type == CONFIG_STRING))
                 e.result_str = ((e.result_int >= 0) && (e.result_int < (int32) e.paths.size()))
                     ? e.paths[e.result_int] : e.selected;
         } else if (e.text != nullptr) {
