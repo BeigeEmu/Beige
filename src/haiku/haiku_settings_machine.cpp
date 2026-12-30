@@ -775,14 +775,19 @@ private:
         const int speed  = cpu_speed->Value(cpu);
 
         cpu_family->Clear();
+        int base = -1;
         for (int i = 0; cpu_families[i].package != 0; i++) {
             if (cpu_family_is_eligible(&cpu_families[i], m)) {
                 char label[256];
+                if ((base < 0) && cpu_family_is_base(&cpu_families[i], m))
+                    base = i;
                 snprintf(label, sizeof(label), "%s %s", cpu_families[i].manufacturer, cpu_families[i].name);
                 cpu_family->Add(label, i);
             }
         }
-        cpu_family->Select(before);
+        /* The machine's basic series, not just the first that fits (a V30 on
+           a 286 machine), when the one before does not go on it. */
+        cpu_family->Select((cpu_family->Has(before) || (base < 0)) ? before : base);
         FillSpeeds((cpu_family->Value(0) == before) ? speed : 0);
     }
 

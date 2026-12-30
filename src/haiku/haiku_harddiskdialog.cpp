@@ -47,6 +47,7 @@
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
+#include <beige/machine.h>
 #include <beige/hdd.h>
 #include <beige/plat.h>
 #include <beige/qcow2.h>
@@ -278,6 +279,8 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
     heads_text     = number_field("heads", "Heads:", MSG_HD_HEADS);
     sectors_text   = number_field("sectors", "Sectors:", MSG_HD_SECTORS);
     size_text      = number_field("size", "Size (MB):", MSG_HD_SIZE);
+    sector_size_text = number_field("sector_size", "Sector size:", MSG_SETTINGS_IGNORE);
+    sector_size_text->SetEnabled(false);
 
     type       = new Choice("type", "Type:", MSG_HD_TYPE);
     bus        = new Choice("bus", "Bus:", MSG_HD_BUS);
@@ -300,6 +303,7 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
             .AddTextControl(cylinders_text, 0, 1)
             .AddTextControl(heads_text, 2, 1)
             .AddTextControl(sectors_text, 4, 1)
+            .AddTextControl(sector_size_text, 4, 6)
             .AddTextControl(size_text, 0, 2)
             .AddMenuField(type->field, 2, 2, B_ALIGN_HORIZONTAL_UNSET, 1, 4)
             .AddMenuField(bus->field, 0, 3, B_ALIGN_HORIZONTAL_UNSET, 1, 3)
@@ -403,13 +407,21 @@ HarddiskDialog::SetFormat(int fmt)
     FormatChanged();
 }
 
-/* A new HDI for the SASI bus has 256-byte sectors. */
+/* A new HDI for the SASI bus of a PC-98 (the PC-9801-27) has 256-byte
+   sectors; everything else has 512-byte ones. */
 uint32
 HarddiskDialog::SectorSize() const
 {
     if (existing)
         return existing_sector_size;
-    return ((Bus() == HDD_BUS_SASI) && (Format() == IMG_FMT_HDI)) ? 256 : 512;
+    return (IS_ARCH(SettingsPage::CurrentMachine(), MACHINE_PC98) && (Bus() == HDD_BUS_SASI) && (Format() == IMG_FMT_HDI)) ? 256
+                                                                                                                             : 512;
+}
+
+void
+HarddiskDialog::ShowSectorSize()
+{
+    sector_size_text->SetText(std::to_string(SectorSize()).c_str());
 }
 
 /* The block sizes of a VHD, or the cluster sizes of a QCOW2 image. */
@@ -546,6 +558,18 @@ HarddiskDialog::BusChanged()
                 max_sectors   = 255;
                 max_heads     = 255;
                 max_cylinders = 266305;
+            } else if (!IS_ARCH(SettingsPage::CurrentMachine(), MACHINE_PC98)) {
+                /* The Mindset: 512-byte sectors, 17 to the track. Start with
+                   the 10 MB drive, the smallest its cartridge knows. */
+                max_sectors   = 17;
+                max_heads     = 8;
+                max_cylinders = 1024;
+                cylinders     = 306;
+                heads         = 4;
+                sectors       = 17;
+                if (!is_differencing(Format()))
+                    SetGeometryText();
+                RecalcSelection();
             } else {
                 max_sectors   = 33;
                 max_heads     = 8;
@@ -595,6 +619,8 @@ HarddiskDialog::BusChanged()
 
     Harddrives::PopulateBusChannels(channel, b, tracking);
 
+    ShowSectorSize();
+
     const uint8 next = tracking.NextFree(b);
     channel->Select((next == CHANNEL_NONE) ? 0 : next);
     RefreshSpeeds();
@@ -634,6 +660,7 @@ HarddiskDialog::FormatChanged()
     if (blocks)
         FillBlockSizes(qcow2);
     settings_set_visible(block_size->field, blocks);
+    ShowSectorSize();
 }
 
 void
@@ -777,6 +804,7 @@ HarddiskDialog::ExistingFileSelected(const std::string &name, bool precheck)
     heads                = info.heads;
     sectors              = info.spt;
     existing_sector_size = info.sector_size ? info.sector_size : 512;
+    ShowSectorSize();
     SetGeometryText();
     RecalcSelection();
     EnableGeometry(true);
