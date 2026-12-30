@@ -4390,6 +4390,31 @@ test_serial_port(void)
     }
 }
 
+/* The strapping registers CR36, CR37 and CR68 take writes only with CR39 = A5h, and CR36 bits 1-0 are read only:
+   Vision864 and Trio32/64 pp. 15-7 to 15-9, Trio64V+ pp. 17-8 to 17-10 and 19-13. The Trio64V+ also has CR6F
+   (p. 19-16). */
+static void
+test_strapping_locks(void)
+{
+    static const uint8_t regs[] = { 0x36, 0x37, 0x68, 0x6f };
+    svga_t              *svga   = &s3.svga;
+
+    for (int i = 0; i < 4; i++) {
+        const uint8_t ro = (regs[i] == 0x36) ? 0x03 : 0x00;
+
+        if ((regs[i] == 0x6f) && (s3.chip < S3_TRIO64V))
+            continue;
+        svga->crtc[regs[i]] = 0x12;
+        crtc_w(0x39, 0xa0);
+        crtc_w(regs[i], 0x65);
+        check(svga->crtc[regs[i]] == 0x12, "CR%02X written with CR39 = A0h", regs[i]);
+        crtc_w(0x39, 0xa5);
+        crtc_w(regs[i], 0x65);
+        check(svga->crtc[regs[i]] == ((0x65 & ~ro) | (0x12 & ro)), "CR%02X is %02X after a write with CR39 = A5h",
+              regs[i], svga->crtc[regs[i]]);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -4415,6 +4440,7 @@ main(int argc, char **argv)
     run("decode_reset", test_decode_reset, C_DECODE);
     run("timing_locks", test_timing_locks, C_CR33_CR35_LOCKS);
     run("cr7_dis_vde", test_cr7_dis_vde, C_CR33_CR35_LOCKS);
+    run("strapping_locks", test_strapping_locks, C_BUS32);
     run("cr5c_readback", test_cr5c_readback, C_964 | C_864 | C_TRIO32 | C_TRIO64 | C_TRIO64V | C_TRIO64V2);
     run("serial_port", test_serial_port, C_TRIO64V | C_TRIO64V2);
     run("palette_lock", test_palette_lock, C_CR33_CR35_LOCKS);
