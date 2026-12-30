@@ -1235,6 +1235,9 @@ pixel(uint si, int x)
         src_b = CLAMP(src_b);
 
         src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
+        /* AONE + AONE can pass 255; the alpha plane saturates */
+        if (src_a > 0xff)
+            src_a = 0xff;
     }
 
     if (FBZ(8)) { /* dither */
