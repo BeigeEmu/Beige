@@ -42,6 +42,7 @@
 #include <beige/random.h>
 
 #define PS2_REFRESH_TIME (16 * TIMER_USEC)
+#define PS2_REFRESH_AHEAD 1249 /* one timer event every 20 ms */
 
 #define PORT_6X_TURBO    1
 #define PORT_6X_EXT_REF  2
@@ -90,7 +91,10 @@ port_6x_write(uint16_t port, uint8_t val, void *priv)
 static uint8_t
 port_61_read_simple(UNUSED(uint16_t port), UNUSED(void *priv))
 {
-    uint8_t ret = ppi.pb & 0x1f;
+    uint8_t ret;
+
+    pitf_refresh_sync();
+    ret = ppi.pb & 0x1f;
 
     cycles -= cycles_sub;
 
@@ -100,21 +104,36 @@ port_61_read_simple(UNUSED(uint16_t port), UNUSED(void *priv))
     return ret;
 }
 
+/* The refresh toggle has no other effect than bit 4 here: its timer is armed
+   many toggles ahead, and those in between are worked out when it is read. */
+static void
+port_6x_refresh_sync(port_6x_t *dev)
+{
+    const uint32_t n = (uint32_t) timer_steps_due(&dev->refresh_timer, dev->refresh_step, dev->refresh_ahead);
+
+    dev->refresh ^= (n & 1);
+    dev->refresh_ahead -= n;
+}
+
 static uint8_t
 port_61_read(UNUSED(uint16_t port), void *priv)
 {
-    const port_6x_t *dev = (port_6x_t *) priv;
-    uint8_t          ret = 0xff;
+    port_6x_t *dev = (port_6x_t *) priv;
+    uint8_t    ret = 0xff;
 
     cycles -= cycles_sub;
 
     if (dev->flags & PORT_6X_EXT_REF) {
         ret = ppi.pb & 0x0f;
 
+        port_6x_refresh_sync(dev);
+
         if (dev->refresh)
             ret |= 0x10;
-    } else
+    } else {
+        pitf_refresh_sync();
         ret = ppi.pb & 0x1f;
+    }
 
     if (dev->flags & PORT_6X_FAILSAFE)
         ret |= ppi.pb & 0x80;
@@ -180,8 +199,31 @@ port_6x_refresh(void *priv)
 {
     port_6x_t *dev = (port_6x_t *) priv;
 
-    dev->refresh = !dev->refresh;
-    timer_advance_u64(&dev->refresh_timer, PS2_REFRESH_TIME);
+    /* This toggle and those the timer was armed past. */
+    dev->refresh ^= (dev->refresh_ahead + 1) & 1;
+
+    dev->refresh_step  = PS2_REFRESH_TIME;
+    dev->refresh_ahead = PS2_REFRESH_AHEAD;
+    timer_advance_u64(&dev->refresh_timer, dev->refresh_step * (dev->refresh_ahead + 1ULL));
+}
+
+/* The CPU clock the timers count in has changed: the next toggle stays where
+   it is, those after it follow the new clock. */
+static void
+port_6x_speed_changed(void *priv)
+{
+    port_6x_t *dev = (port_6x_t *) priv;
+
+    if (!(dev->flags & PORT_6X_EXT_REF) || !dev->refresh_ahead)
+        return;
+
+    port_6x_refresh_sync(dev);
+
+    const uint128_t next = (((uint128_t) dev->refresh_timer.ts_integer << 32) | dev->refresh_timer.ts_frac) -
+                           ((uint128_t) dev->refresh_step * dev->refresh_ahead);
+
+    dev->refresh_step = PS2_REFRESH_TIME;
+    timer_set_steps(&dev->refresh_timer, next, dev->refresh_step, dev->refresh_ahead);
 }
 
 static void
@@ -256,7 +298,7 @@ const device_t port_6x_xi8088_device = {
     .close         = port_6x_close,
     .reset         = NULL,
     .available     = NULL,
-    .speed_changed = NULL,
+    .speed_changed = port_6x_speed_changed,
     .force_redraw  = NULL,
     .config        = NULL
 };
@@ -270,7 +312,7 @@ const device_t port_6x_ps2_device = {
     .close         = port_6x_close,
     .reset         = NULL,
     .available     = NULL,
-    .speed_changed = NULL,
+    .speed_changed = port_6x_speed_changed,
     .force_redraw  = NULL,
     .config        = NULL
 };

@@ -138,6 +138,12 @@ sound_source_add_stream(UNUSED(uint8_t stream), void (*get_buffer)(int32_t *buff
     return &test_clock;
 }
 
+int
+sound_clock_pos(const int *clock)
+{
+    return *clock;
+}
+
 const int *
 sound_source_get_pos_ptr(UNUSED(void *src))
 {

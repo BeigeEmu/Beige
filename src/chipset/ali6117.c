@@ -26,6 +26,7 @@
 #include "cpu.h"
 #include <beige/timer.h>
 #include <beige/pit.h>
+#include <beige/pit_fast.h>
 #include <beige/device.h>
 #include <beige/keyboard.h>
 #include <beige/hdc.h>
@@ -446,6 +447,7 @@ ali6117_reg_write(uint16_t addr, uint8_t val, void *priv)
                     return; /* read-only registers */
 
                 case 0x10:
+                    pitf_refresh_sync();
                     refresh_at_enable          = !(val & 0x02) || !!(dev->regs[0x20] & 0x80);
                     dev->regs[dev->reg_offset] = val;
 
@@ -505,6 +507,7 @@ ali6117_reg_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x20:
                     val &= 0xbf;
+                    pitf_refresh_sync();
                     refresh_at_enable = !(dev->regs[0x10] & 0x02) || !!(val & 0x80);
                     dev->regs[dev->reg_offset] = val;
                     ali6117_bank_recalc(dev);
@@ -657,6 +660,7 @@ ali6117_reset(void *priv)
 
     cpu_set_isa_speed(7159091);
 
+    pitf_refresh_sync();
     refresh_at_enable = 1;
 
     ali6117_bank_recalc(dev);

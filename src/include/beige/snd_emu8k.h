@@ -467,6 +467,7 @@ typedef struct emu8k_t {
     int32_t buffer[WTBUFLEN * 2];
 
     const int *clock; /* NULL: the shared wavetable clock */
+    const int *render_pos; /* the renderer's copy: how far it renders, in place of the clock */
 
     uint16_t addr;
 

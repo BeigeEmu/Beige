@@ -40,6 +40,9 @@
 #include <beige/nmi.h>
 #include <beige/pic.h>
 #include <beige/pci.h>
+#include <beige/timer.h>
+#include <beige/pit.h>
+#include <beige/pit_fast.h>
 #include <beige/ppi.h>
 #include <beige/timer.h>
 #include <beige/video.h>
@@ -676,6 +679,7 @@ reset_common(int hard, int src)
     if (hard) {
         if (is486)
             smbase = is_am486dxl ? 0x00060000 : 0x00030000;
+        pitf_refresh_sync();
         ppi_reset();
     }
     in_sys = 0;

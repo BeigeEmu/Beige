@@ -1941,6 +1941,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`exec386_dynarec_common()`): whatever needs the CPU loop must set an event flag or a timer, not wait for the turn's
   end. debug_cmd `profile write` writes the profile while the machine runs. Tried and dropped, no gain: FROUND_S's rare
   part in a shared routine, cold exits out of the hot path, one compare for JLE/JG after logic ops.
+  Fewer timer events (2026-12-30). A periodic timer whose events nobody sees until something is read is armed many
+  steps ahead (`timer_set_steps()`, `timer_steps_due()` in `timer.h`); what is due by now is counted at the read. The AT
+  refresh toggle: `pitf_refresh_sync()` before `ppi.pb` bit 4 is read or `refresh_at_enable` changes, and
+  `pitf_ctr_settle()` before counter 1 is read or changed; the PS/2's is in `port_6x.c`. Sound sources: a card reads its
+  clock only with `sound_clock_pos()` or `SOUND_CLOCK()`, never through the pointer, which is stale. Unit tests
+  `device_pit_refresh`, `sound_source_clock`.
   Phases 3c and 3e (2026-11-28, branch `dynarec-p3c-5`; reports in the coordinator's `Reports\Dynarec Phase 3c-3g`,
   `Phase 4c 4e`, `Phase 5` of 2026-11-28). 3c: R12 is the seventh integer host register (last in
   `codegen_host_reg_list`, NO_BYTE; `CODEGEN_HOST_REGS` 7); a NO_IMMEDIATES block keeps the RAM base there and

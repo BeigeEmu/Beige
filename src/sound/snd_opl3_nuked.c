@@ -1863,7 +1863,7 @@ static int
 nuked_opl3_drv_clock(const nuked_opl3_drv_t *dev)
 {
     if (dev->clock != NULL)
-        return *dev->clock;
+        return sound_clock_pos(dev->clock);
 
     return dev->is_48k ? sound_pos_global : music_pos_global;
 }

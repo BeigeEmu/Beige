@@ -26,6 +26,7 @@
 #include <beige/device.h>
 #include <beige/mem.h>
 #include <beige/pit.h>
+#include <beige/pit_fast.h>
 #include <beige/plat_unused.h>
 #include <beige/port_92.h>
 #include <beige/chipset.h>
@@ -76,6 +77,7 @@ et6000_write(uint16_t addr, uint8_t val, void *priv)
                 case 0: /* System Configuration Register */
                     dev->regs[INDEX] = val & 0xdf;
                     et6000_shadow_control(0xa0000, 0x20000, val & 1, val & 1);
+                    pitf_refresh_sync();
                     refresh_at_enable = !(val & 0x10);
                     break;
 

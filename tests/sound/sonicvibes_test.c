@@ -50,6 +50,7 @@ void    sound_in_stop_input(void) { inputs_open--; }
 void    sound_source_set_rate(void *s, double r) { (void) s; src_rate = r; }
 uint64_t sound_source_phase_delay(void *s, pc_timer_t *t, uint64_t l) { (void) s; (void) t; return l; }
 const int *sound_source_get_pos_ptr(void *s) { (void) s; return &music_pos; }
+int sound_clock_pos(const int *clock) { return *clock; }
 int     ddma_channel_is_mapped(uint8_t ch, uint16_t base) { return ddma_mapped && (ch == 1) && (base == 0x0f00); }
 uint8_t ddma_slave_read(uint8_t ch, uint16_t a) { (void) ch; (void) a; own_reads++; return 0x5a; }
 int     dma_channel_read(int ch) { dma_calls += ch; return 0x42; }
