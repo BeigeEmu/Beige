@@ -46,6 +46,7 @@
 #include <beige/scsi_qlogic.h>
 #include <beige/scsi_spock.h>
 #include <beige/scsi_tmc950.h>
+#include <beige/scsi_wdatxt.h>
 #include <beige/scsi_pc98.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
@@ -77,6 +78,7 @@ static SCSI_CARD scsi_cards[] = {
     { &scsi_t128_device,         },
     { &scsi_t130_device,         },
     { &scsi_t130b_device,        },
+    { &scsi_wdatxt_device,       },
     /* ISA/Sidecar */
     { &scsi_ls2000_device,       },
     /* ISA16 */
