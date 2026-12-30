@@ -74,8 +74,8 @@ savage2000_tl_state(savage_t *dev, savage2000_tl_t *t)
     /* A viewer infinitely far off looks along +Z in Direct3D's eye space and along -Z in OpenGL's. No
        register says which: the projection's W does. */
     t->view = (t->proj[3][2] < 0.0f) ? 1.0f : -1.0f;
-    /* The least W that is in front of the eye goes by the matrix: S3's OpenGL driver for Windows 98 scales
-       all of it by 2^-30 or so. */
+    /* The least W that is in front of the eye goes by the matrix: S3's OpenGL drivers scale all of it by
+       2^-30 or so. */
     t->zclip[0] = savage_float(S2K3D(0x416e));
     t->zclip[1] = savage_float(S2K3D(0x416f));
     t->wmin     = 0.0f;
