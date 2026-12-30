@@ -385,7 +385,8 @@ SettingsPorts::changed()
         else
             has_changed = 1;
     }
-    has_changed |= (usbHub() != usbn_hub_type);
+    for (int h = 0; h < USBN_HUBS; h++)
+        has_changed |= (usbHub(h) != usbn_hub_type[h]);
 
     return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) :
                          ((soft_changed ? SETTINGS_CHANGED : 0) | (live_changed ? SETTINGS_LIVE : 0));
@@ -415,10 +416,11 @@ SettingsPorts::save(int soft)
         com_ports[i].enabled = (requestedComPorts >> i) & 1;
     }
 
+    for (int h = 0; h < USBN_HUBS; h++)
+        usbn_hub_type[h] = usbHub(h);
     for (int p = 0; p < USBN_PORTS; p++)
         snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%s", usbCfg[p].toUtf8().constData());
-    usbn_layout   = 2;   /* assignments by port name from now on */
-    usbn_hub_type = usbHub();
+    usbn_layout = 2;   /* assignments by port name from now on */
 
     if (soft)
         return;
@@ -431,7 +433,7 @@ SettingsPorts::save(int soft)
 
 /* Beige: the USB tab -- the USB controllers the machine will have (the
    motherboard's, a second one on the VIA 686 boards, the card), each with its
-   ports, and under the port with the hub the hub's ports; on each, what is
+   ports, and under a port with a hub the hub's ports; on each, what is
    plugged in: the USB keyboard, the USB mouse, a USB 1.1 or 2.0 hub (on a
    controller's port), or a host device connected from the USB menu. */
 void
@@ -448,7 +450,8 @@ SettingsPorts::buildUsbTab()
     layout->addStretch(1);
     for (int p = 0; p < USBN_PORTS; p++)
         usbCfg[p] = QString(usbn_port_cfg[p]);
-    usbHubType = usbn_hub_type;
+    for (int h = 0; h < USBN_HUBS; h++)
+        usbHubType[h] = usbn_hub_type[h];
     ui->tabWidgetPorts->addTab(usbTab, QIcon(":/settings/qt/icons/usb.ico"), tr("USB"));
 }
 
@@ -458,19 +461,37 @@ SettingsPorts::usbAssignment(int slot) const
     return ((slot >= 0) && (slot < USBN_PORTS)) ? usbCfg[slot] : QString();
 }
 
-/* The hub, when it is on a port the machine has. */
+/* What a port with hub h on it is assigned. */
+static QString
+usbHubName(int h)
+{
+    return h ? QString("hub%1").arg(h + 1) : QString("hub");
+}
+
+/* The hub on a port, -1 for none. */
+static int
+usbHubOn(const QString &assigned)
+{
+    for (int h = 0; h < USBN_HUBS; h++) {
+        if (assigned == usbHubName(h))
+            return h;
+    }
+    return -1;
+}
+
+/* Hub h's type, when it is on a port the machine has. */
 int
-SettingsPorts::usbHub() const
+SettingsPorts::usbHub(int h) const
 {
     int cards[USBN_CARDS];
 
     for (int i = 0; i < USBN_CARDS; i++)
         cards[i] = Settings::settings ? Settings::settings->currentUsbCard(i) : usbn_card_get(i);
-    if (usbHubType <= 0)
+    if (usbHubType[h] <= 0)
         return 0;
     for (int p = 0; p < USBN_HUB_BASE; p++) {
-        if ((usbCfg[p] == "hub") && UsbManager::portExistsFor(machineId, cards, usbHubType, p))
-            return usbHubType;
+        if ((usbCfg[p] == usbHubName(h)) && UsbManager::portExistsFor(machineId, cards, usbHubType[h], p))
+            return usbHubType[h];
     }
     return 0;
 }
@@ -485,7 +506,7 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
     const int  pads     = s ? s->currentUsbGamepads() : 0;
     auto      *row      = new QHBoxLayout();
     auto      *label    = new QLabel(controllerPort ? tr("Port %1:").arg((slot % USBN_ROOT_PORTS) + 1)
-                                                    : tr("Hub port %1:").arg(slot - USBN_HUB_BASE + 1));
+                                                    : tr("Hub port %1:").arg(((slot - USBN_HUB_BASE) % USBN_HUB_PORTS) + 1));
     auto      *combo    = new QComboBox();
     QString    cur      = usbCfg[slot];
     unsigned   vid, pid;
@@ -498,10 +519,18 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
     for (int i = 0; i < pads; i++)
         combo->addItem(tr("USB game controller %1").arg(i + 1), QString("gamepad%1").arg(i + 1));
     if (controllerPort) {
-        combo->addItem(tr("USB 1.1 hub (4 ports)"), QString("hub1"));
-        combo->addItem(tr("USB 2.0 hub (4 ports)"), QString("hub2"));
-        if (cur == "hub")
-            cur = QString("hub%1").arg(usbHubType);
+        const int hub  = usbHubOn(cur);
+        bool      free = (hub >= 0);
+
+        /* A hub here, while there is one that is on no other port. */
+        for (int h = 0; h < USBN_HUBS; h++)
+            free |= (usbHub(h) == 0);
+        if (free) {
+            combo->addItem(tr("USB 1.1 hub (4 ports)"), QString("type1"));
+            combo->addItem(tr("USB 2.0 hub (4 ports)"), QString("type2"));
+        }
+        if (hub >= 0)
+            cur = QString("type%1").arg(usbHubType[hub]);
     }
     if (sscanf(usbCfg[slot].toUtf8().constData(), "%x:%x", &vid, &pid) == 2)
         combo->addItem(tr("Host device %1 (from the USB menu)").arg(usbCfg[slot]), usbCfg[slot]);
@@ -565,9 +594,10 @@ SettingsPorts::refreshUsb()
         for (int i = 0; i < n; i++) {
             const int slot = r * USBN_ROOT_PORTS + i;
             usbRow(tree, slot, 16, true);
-            if ((usbCfg[slot] == "hub") && (usbHubType > 0)) {
+            const int hub = usbHubOn(usbCfg[slot]);
+            if ((hub >= 0) && (usbHubType[hub] > 0)) {
                 for (int h = 0; h < USBN_HUB_PORTS; h++)
-                    usbRow(tree, USBN_HUB_BASE + h, 48, false);
+                    usbRow(tree, USBN_HUB_BASE + (hub * USBN_HUB_PORTS) + h, 48, false);
             }
         }
         tree->addSpacing(6);
@@ -581,22 +611,30 @@ SettingsPorts::refreshUsb()
     usbFilling = false;
 }
 
-/* One port's choice.  The keyboard, mouse, game controllers and hub are on one port each, so
+/* One port's choice.  The keyboard, mouse, game controllers and hubs are on one port each, so
    choosing one here takes it off any other; the tree is rebuilt once the
    dropdown is done with its signal. */
 void
 SettingsPorts::usbChoiceChanged(int slot, const QString &what)
 {
-    if (what.startsWith("hub")) {
-        usbHubType = what.mid(3).toInt();
-        usbCfg[slot] = "hub";
+    int hub = usbHubOn(usbCfg[slot]);
+    if (what.startsWith("type")) {
+        /* Another type of the hub that is here, or the first one that is on no port. */
+        for (int h = 0; (h < USBN_HUBS) && (hub < 0); h++) {
+            if (usbHub(h) == 0)
+                hub = h;
+        }
+        if (hub < 0)
+            return;
+        usbHubType[hub] = what.mid(4).toInt();
+        usbCfg[slot]    = usbHubName(hub);
     } else {
-        if (usbCfg[slot] == "hub")
-            usbHubType = 0;   /* the hub unplugged: its ports go with it */
+        if (hub >= 0)
+            usbHubType[hub] = 0;   /* the hub unplugged: its ports go with it */
         usbCfg[slot] = what;
     }
     const QString one = usbCfg[slot];
-    if ((one == "keyboard") || (one == "mouse") || (one == "hub") || one.startsWith("gamepad")) {
+    if ((one == "keyboard") || (one == "mouse") || (usbHubOn(one) >= 0) || one.startsWith("gamepad")) {
         for (int p = 0; p < USBN_PORTS; p++) {
             if ((p != slot) && (usbCfg[p] == one))
                 usbCfg[p].clear();

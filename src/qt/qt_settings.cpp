@@ -476,11 +476,11 @@ Settings::currentUsbCards(int *cards) const
 }
 
 int
-Settings::currentUsbHub() const
+Settings::currentUsbHub(int hub) const
 {
     if (ports != nullptr)
-        return ports->usbHub();
-    return usbn_hub_type;
+        return ports->usbHub(hub);
+    return usbn_hub_type[hub];
 }
 
 bool
@@ -510,10 +510,11 @@ Settings::currentUsbGamepads() const
 bool
 Settings::currentUsbPortExists(int slot) const
 {
-    int cards[USBN_CARDS];
+    const int hub = usbn_port_hub(slot);
+    int       cards[USBN_CARDS];
 
     currentUsbCards(cards);
-    return UsbManager::portExistsFor(currentMachine(), cards, currentUsbHub(), slot);
+    return UsbManager::portExistsFor(currentMachine(), cards, (hub >= 0) ? currentUsbHub(hub) : 0, slot);
 }
 
 QString

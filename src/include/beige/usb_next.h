@@ -20,18 +20,19 @@ extern "C" {
 
 /* The bus's slots: a block per controller -- the motherboard's, a second
    one of the motherboard's (the VIA 686), the card's -- each with up to
-   three ports, then the hub's four (while a hub is fitted).  What is on each
-   is the user's choice (Settings > Ports > USB), saved by the slot's name:
-   onboard_1, onboard2_2, card_1, hub_3 (usbn_port_key()). */
+   three ports, then the hubs' four each (while a hub is fitted).  What is on
+   each is the user's choice (Settings > Ports > USB), saved by the slot's
+   name: onboard_1, onboard2_2, card_1, hub_3, hub2_1 (usbn_port_key()). */
 #define USBN_ROLE_ONBOARD  0
 #define USBN_ROLE_ONBOARD2 1
 #define USBN_ROLE_CARD     2   /* the first card; the others follow */
 #define USBN_CARDS         4
 #define USBN_ROLES         (USBN_ROLE_CARD + USBN_CARDS)
 #define USBN_ROOT_PORTS    3
+#define USBN_HUBS          2
 #define USBN_HUB_PORTS     4
 #define USBN_HUB_BASE      (USBN_ROLES * USBN_ROOT_PORTS)
-#define USBN_PORTS         (USBN_HUB_BASE + USBN_HUB_PORTS)
+#define USBN_PORTS         (USBN_HUB_BASE + (USBN_HUBS * USBN_HUB_PORTS))
 
 #define USB_PID_SETUP   0x2d
 #define USB_PID_IN      0x69
@@ -79,7 +80,7 @@ typedef struct usbn_root_ops_t {
     int  (*idle)(void *priv, int port);     /* nothing reaches the port: its device is suspended (optional) */
 } usbn_root_ops_t;
 
-/* The hub's downstream ports (bus slots USBN_HUB_BASE on), through the
+/* A hub's downstream ports (bus slots USBN_HUB_BASE on), through the
    bridge to upstream's usb_hub.c (usb_devbridge.c). */
 typedef struct usbn_hub_ops_t {
     void (*connect)(void *priv, int hub_port, usbn_device_t *dev);
@@ -97,18 +98,20 @@ extern void           usbn_apply(void *priv);       /* once per frame, from each
 extern int            usbn_bus_high_speed(void);    /* a controller takes USB 2.0 devices */
 extern int            usbn_port_high_speed(int port);
 extern usbn_device_t *usbn_port_device(int port);
-extern int            usbn_port_role(int port);     /* USBN_ROLE_*, -1 the hub's, -2 none */
+extern int            usbn_port_role(int port);     /* USBN_ROLE_*, -1 a hub's, -2 none */
+extern int            usbn_port_hub(int port);      /* the hub whose port it is, 0 or 1; -1 not a hub's */
 extern const char    *usbn_port_key(int port, char *buf, int len);
 extern int            usbn_port_from_key(const char *key);
 /* What each port is assigned (usbn_port_cfg: "keyboard", "mouse", "hub",
-   "gamepad1", "gamepad2", or a host device "vvvv:pppp"), and the slot that has
+   "hub2", "gamepad1" to "gamepad4", or a host device "vvvv:pppp"), and the slot that has
    one of the named ones. */
 extern int            usbn_assigned(const char *what);
 extern int            usbn_layout;                  /* (C) 2: assignments by port name */
 extern char           usbn_legacy_cfg[6][16];       /* (C) an older config's port1-port6 */
 extern void           usbn_migrate(int hub_fitted, int keyboard, int mouse);
-/* A hub came (ops) or went (NULL): its downstream ports are bus slots. */
-extern void           usbn_set_hub(const usbn_hub_ops_t *ops, void *priv);
+/* Hub n (0 or 1), the device dev, came (ops) or went (NULL): its downstream
+   ports are bus slots. */
+extern void           usbn_set_hub(int n, const usbn_hub_ops_t *ops, void *priv, usbn_device_t *dev);
 extern int            usbn_port_exists(int port);
 /* The device on a root port is suspended (its port, or the whole bus). */
 extern int            usbn_root_idle(usbn_device_t *dev);
@@ -274,7 +277,7 @@ extern int  usbn_bridge_running_high_speed(const struct usb_dev_t *udev);     /*
 extern int  usbn_bridge_child_high_speed(const struct usb_dev_t *shim);       /* behind a hub: a high-speed device */
 extern void usbn_bridge_hub_speed(struct usb_dev_t *hub, int high_speed);    /* what the hub's children see */
 
-extern int         usbn_hub_type;   /* (C) Settings > Other peripherals: 0 none */
+extern int         usbn_hub_type[USBN_HUBS];   /* (C) Settings > Ports > USB: 0 none */
 extern int         usbn_hub_count(void);
 extern const char *usbn_hub_get_name(int hub);
 extern const char *usbn_hub_get_internal_name(int hub);

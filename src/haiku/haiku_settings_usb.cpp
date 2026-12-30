@@ -83,7 +83,7 @@ std::string
 haiku_usb_port_label(int slot)
 {
     const int role = usbn_port_role(slot);
-    const int n    = (role == -1) ? (slot - USBN_HUB_BASE + 1) : ((slot % USBN_ROOT_PORTS) + 1);
+    const int n    = (role == -1) ? (((slot - USBN_HUB_BASE) % USBN_HUB_PORTS) + 1) : ((slot % USBN_ROOT_PORTS) + 1);
     char      text[80];
 
     if (role > USBN_ROLE_CARD)
@@ -94,6 +94,8 @@ haiku_usb_port_label(int slot)
         snprintf(text, sizeof(text), "Motherboard port %i", n);
     else if (role == USBN_ROLE_ONBOARD2)
         snprintf(text, sizeof(text), "Motherboard (second controller) port %i", n);
+    else if ((role == -1) && (usbn_port_hub(slot) > 0))
+        snprintf(text, sizeof(text), "Hub %i port %i", usbn_port_hub(slot) + 1, n);
     else if (role == -1)
         snprintf(text, sizeof(text), "Hub port %i", n);
     else

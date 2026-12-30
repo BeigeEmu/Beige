@@ -35,7 +35,7 @@ public:
     int currentUsbCard(int i = 0) const;
     void currentUsbCards(int *cards) const;   /* USBN_CARDS of them */
     /* Beige: the USB state as the pages have it now (Ports > USB). */
-    int     currentUsbHub() const;
+    int     currentUsbHub(int hub) const;
     bool    currentUsbKeyboard() const;
     bool    currentUsbMouse() const;
     int     currentUsbGamepads() const;   /* how many the joystick type can have */

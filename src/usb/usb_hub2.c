@@ -111,17 +111,17 @@ typedef struct usb_hub_port_t {
     int        num;
     usb_dev_t *dev;
     pc_timer_t timer;
+
+    struct usb_hub_t *hub;
 } usb_hub_port_t;
 
 typedef struct usb_hub_t {
     usb_dev_t      usb;
     usb_hub_port_t port[HUB_PORTS];
+    int            high_speed;   /* it runs at high speed now */
 } usb_hub_t;
 
-int usbn_hub_type = 0;   /* (C) the hub Settings chose: 0 none */
-
-/* One USB 2.0 hub per machine: whether it runs at high speed now. */
-static int hub_high_speed;
+int usbn_hub_type[USBN_HUBS];   /* (C) the hubs Settings chose: 0 none */
 
 /* Device and configuration descriptors. The hub class fixes the class
    codes, the single Status Change endpoint (interrupt IN) and its bInterval
@@ -204,7 +204,7 @@ static void
 hub_port_connect(usb_hub_port_t *p)
 {
     p->status |= PS_CONNECTION | (p->dev->low_speed ? PS_LOW_SPEED : 0) |
-                 ((hub_high_speed && usbn_bridge_child_high_speed(p->dev)) ? PS_HIGH_SPEED : 0);
+                 ((p->hub->high_speed && usbn_bridge_child_high_speed(p->dev)) ? PS_HIGH_SPEED : 0);
     p->change |= PC_CONNECTION;
 }
 
@@ -521,11 +521,13 @@ hub_all_ports_off(usb_hub_t *hub)
 static void
 hub_reset(usb_dev_t *udev)
 {
-    hub_high_speed = usbn_bridge_running_high_speed(udev);
-    udev->dev_desc = hub_high_speed ? hub_dev_desc : hub_dev_desc_fs;
-    udev->cfg_desc = hub_high_speed ? hub_cfg_desc : hub_cfg_desc_fs;
-    usbn_bridge_hub_speed(udev, hub_high_speed);
-    hub_all_ports_off((usb_hub_t *) udev->priv);
+    usb_hub_t *hub = (usb_hub_t *) udev->priv;
+
+    hub->high_speed = usbn_bridge_running_high_speed(udev);
+    udev->dev_desc  = hub->high_speed ? hub_dev_desc : hub_dev_desc_fs;
+    udev->cfg_desc  = hub->high_speed ? hub_cfg_desc : hub_cfg_desc_fs;
+    usbn_bridge_hub_speed(udev, hub->high_speed);
+    hub_all_ports_off(hub);
 }
 
 static void
@@ -708,6 +710,7 @@ usb_hub_init(const device_t *info)
 
     for (int i = 0; i < HUB_PORTS; i++) {
         hub->port[i].num = i + 1;
+        hub->port[i].hub = hub;
         timer_add(&hub->port[i].timer, hub_port_timer, &hub->port[i], 0);
     }
 
@@ -788,10 +791,13 @@ usbn_hub_get_from_internal_name(const char *s)
     return 0;
 }
 
-/* At the hard reset, after the USB controller. */
+/* At the hard reset, after the USB controller: hub n is the device's instance
+   n + 1, by which the bridge tells them apart. */
 void
 usbn_hub_reset(void)
 {
-    if ((usbn_hub_type > 0) && (usbn_hub_type < usbn_hub_count()))
-        device_add(usbn_hubs[usbn_hub_type]);
+    for (int h = 0; h < USBN_HUBS; h++) {
+        if ((usbn_hub_type[h] > 0) && (usbn_hub_type[h] < usbn_hub_count()))
+            device_add_inst(usbn_hubs[usbn_hub_type[h]], h + 1);
+    }
 }

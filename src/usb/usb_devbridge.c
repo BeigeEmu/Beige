@@ -8,8 +8,8 @@
  *             usb_dev_packet() with the data toggle it expects (our
  *             controllers do not track toggles).
  *
- *             The hub's downstream ports are bus slots USBN_HUB_BASE and
- *             up: what is plugged there (the emulated keyboard and mouse,
+ *             A hub's downstream ports are bus slots, USBN_HUB_BASE and up:
+ *             what is plugged there (the emulated keyboard and mouse,
  *             passed-through host devices) reaches the hub as a stand-in
  *             usb_dev_t ("shim") whose bus reset resets our device, and the
  *             controllers find it through the hub's route().
@@ -47,12 +47,12 @@ typedef struct bridge_t {
     usbn_device_t dev;     /* what our bus sees */
     usb_dev_t    *udev;    /* upstream's device, NULL once it closed */
     int           port;    /* its bus slot, -1 for none */
+    int           hub;     /* a hub: which one (0, 1), -1 while not on the bus */
     shim_t        shim[USBN_HUB_PORTS];
 } bridge_t;
 
-#define BRIDGES_MAX 4
+#define BRIDGES_MAX 8   /* the hubs and the game controllers */
 static bridge_t *bridges[BRIDGES_MAX];
-static bridge_t *hub_bridge;
 
 static bridge_t *
 bridge_of(const usb_dev_t *udev)
@@ -154,9 +154,9 @@ bridge_forget(bridge_t *b)
         if (bridges[i] == b)
             bridges[i] = NULL;
     }
-    if (hub_bridge == b) {
-        hub_bridge = NULL;
-        usbn_set_hub(NULL, NULL);
+    if (b->hub >= 0) {
+        usbn_set_hub(b->hub, NULL, NULL, NULL);
+        b->hub = -1;
     }
 }
 
@@ -289,15 +289,19 @@ static const usbn_hub_ops_t bridge_hub_ops = { hub_connect, hub_disconnect, hub_
 
 /* What a device is called in usbn_port_cfg. */
 static const char *
-assigned_name(const device_t *info)
+assigned_name(const device_t *info, int hub)
 {
     if (info && info->internal_name) {
         if (!strcmp(info->internal_name, "usb_gamepad"))
             return "gamepad1";
         if (!strcmp(info->internal_name, "usb_gamepad_2"))
             return "gamepad2";
+        if (!strcmp(info->internal_name, "usb_gamepad_3"))
+            return "gamepad3";
+        if (!strcmp(info->internal_name, "usb_gamepad_4"))
+            return "gamepad4";
     }
-    return "hub";
+    return (hub > 0) ? "hub2" : "hub";
 }
 
 /* A device of upstream's at its init: onto the port it is assigned. */
@@ -316,6 +320,7 @@ usb_dev_add(usb_dev_t *udev, const device_t *info)
     bridges[slot] = b;
     b->udev       = udev;
     b->port       = -1;
+    b->hub        = -1;
     snprintf(b->dev.name, sizeof(b->dev.name), "%s", udev->name);
     b->dev.speed   = udev->low_speed ? USBN_SPEED_LOW : USBN_SPEED_FULL;
     b->dev.priv    = b;
@@ -325,11 +330,12 @@ usb_dev_add(usb_dev_t *udev, const device_t *info)
     if (udev->ops->route)
         b->dev.route = bridge_route;
 
-    /* The port it is assigned (Settings > Ports > USB): "hub", "gamepad1" or
-       "gamepad2" in usbn_port_cfg.  Not assigned, it is not plugged in.  A hub
+    /* The port it is assigned (Settings > Ports > USB): "hub", "hub2" or
+       "gamepad1" to "gamepad4" in usbn_port_cfg.  Not assigned, it is not plugged in.  A hub
        goes on a controller's port alone. */
+    const int hub = (device_get_instance() > 1) ? 1 : 0;   /* usbn_hub_reset() */
     {
-        const int p = usbn_assigned(assigned_name(info));
+        const int p = usbn_assigned(assigned_name(info, hub));
 
         if ((p >= 0) && ((usbn_port_role(p) >= 0) || !udev->ops->route) && usbn_attach(p, &b->dev))
             b->port = p;
@@ -341,9 +347,9 @@ usb_dev_add(usb_dev_t *udev, const device_t *info)
         return;
     }
     udev->port = b;
-    if (b->dev.route && (hub_bridge == NULL)) {
-        hub_bridge = b;
-        usbn_set_hub(&bridge_hub_ops, b);
+    if (b->dev.route) {
+        b->hub = hub;
+        usbn_set_hub(hub, &bridge_hub_ops, b, &b->dev);
         usbn_restore_ports();   /* host devices remembered on the hub's ports */
     }
 }

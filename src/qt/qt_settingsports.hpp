@@ -37,7 +37,7 @@ public:
     bool comEnabled(int i) const;
     void setComDevice(int i, int device);
     void comConfigured(int i);
-    int     usbHub() const;
+    int     usbHub(int hub) const;
     void    refreshUsb();
     /**
      * @brief Whether a parallel port is enabled in the dialog, saved or not.
@@ -100,7 +100,7 @@ private:
     QWidget     *usbTab  = nullptr;
     QWidget     *usbTree = nullptr;   /* rebuilt by refreshUsb() */
     QString      usbCfg[USBN_PORTS];  /* the choices, kept for ports not shown now */
-    int          usbHubType = 0;
+    int          usbHubType[USBN_HUBS] = { 0 };
     bool         usbFilling = false;
 
     int                serial_board_cfg_changed  = 0;

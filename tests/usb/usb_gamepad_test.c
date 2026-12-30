@@ -172,6 +172,7 @@ test_pad(const joystick_t *joy, int pad)
 {
     const device_t   *dev   = joy->usb_device[pad];
     joystick_state_t *state = &joystick_state[0][pad];
+    const int         port  = pad & 1; /* the card has two */
     const int         yellow = (joy == &joystick_logitech_wingman_formula_yellow_usb);
     uint8_t           b[256], rep[64], idle[8];
     int               n, mps, rlen;
@@ -183,9 +184,9 @@ test_pad(const joystick_t *joy, int pad)
 
     void *priv = dev->init(dev);
     fake_frames(1);
-    d = usbn_port_device(pad);
+    d = usbn_port_device(port);
     CHECK(d != NULL, "%s: pad %d on the port it is assigned", joy->name, pad + 1);
-    CHECK(usbn_port_device(pad ^ 1) == NULL, "%s: and on no other", joy->name);
+    CHECK(usbn_port_device(port ^ 1) == NULL, "%s: and on no other", joy->name);
     if (!d)
         return;
 
@@ -266,7 +267,7 @@ test_pad(const joystick_t *joy, int pad)
 
     dev->close(priv);
     fake_frames(1);
-    CHECK(usbn_port_device(pad) == NULL, "%s: off the bus at its close", joy->name);
+    CHECK(usbn_port_device(port) == NULL, "%s: off the bus at its close", joy->name);
 }
 
 int
@@ -287,6 +288,15 @@ main(void)
     for (unsigned j = 0; j < sizeof(joys) / sizeof(joys[0]); j++)
         for (int pad = 0; pad < 2; pad++)
             test_pad(joys[j], pad);
+    snprintf(usbn_port_cfg[0], sizeof(usbn_port_cfg[0]), "gamepad3");
+    snprintf(usbn_port_cfg[1], sizeof(usbn_port_cfg[1]), "gamepad4");
+    for (unsigned j = 0; j < sizeof(joys) / sizeof(joys[0]); j++) {
+        CHECK(joys[j]->max_joysticks == MAX_USB_JOYSTICKS, "%s: %d pads", joys[j]->name, joys[j]->max_joysticks);
+        for (int pad = 2; pad < MAX_USB_JOYSTICKS; pad++)
+            test_pad(joys[j], pad);
+    }
+    snprintf(usbn_port_cfg[0], sizeof(usbn_port_cfg[0]), "gamepad1");
+    snprintf(usbn_port_cfg[1], sizeof(usbn_port_cfg[1]), "gamepad2");
 
     /* Not assigned: not plugged in. */
     usbn_port_cfg[0][0] = '\0';

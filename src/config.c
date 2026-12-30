@@ -3585,8 +3585,14 @@ load_other_peripherals(void)
         sprintf(key, "usb_card_%d", u + 1);
         usbn_card_set(u, usb_card_get_from_internal_name(ini_section_get_string(cat, key, "none")));
     }
-    p             = ini_section_get_string(cat, "usb_hub", "none");
-    usbn_hub_type = usbn_hub_get_from_internal_name(p);
+    for (int u = 0; u < USBN_HUBS; u++) {
+        char key[16];
+        if (u)
+            snprintf(key, sizeof(key), "usb_hub_%d", u + 1);
+        else
+            strcpy(key, "usb_hub");
+        usbn_hub_type[u] = usbn_hub_get_from_internal_name(ini_section_get_string(cat, key, "none"));
+    }
     /* What is on each USB port, by the port's name (layout 2); an older
        config's port1-port6 are written down by usbn_migrate() at the hard
        reset, once the controllers are known. */
@@ -5569,10 +5575,17 @@ save_other_peripherals(void)
         else
             ini_section_set_string(cat, key, (char *) usb_card_get_internal_name(usbn_card_get(u)));
     }
-    if (usbn_hub_type == 0)
-        ini_section_delete_var(cat, "usb_hub");
-    else
-        ini_section_set_string(cat, "usb_hub", (char *) usbn_hub_get_internal_name(usbn_hub_type));
+    for (int u = 0; u < USBN_HUBS; u++) {
+        char key[16];
+        if (u)
+            snprintf(key, sizeof(key), "usb_hub_%d", u + 1);
+        else
+            strcpy(key, "usb_hub");
+        if (usbn_hub_type[u] == 0)
+            ini_section_delete_var(cat, key);
+        else
+            ini_section_set_string(cat, key, (char *) usbn_hub_get_internal_name(usbn_hub_type[u]));
+    }
     {
         ini_section_t usb = ini_find_or_create_section(config, "USB");
         for (int u = 0; u < USBN_PORTS; u++) {

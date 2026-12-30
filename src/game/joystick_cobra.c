@@ -331,9 +331,9 @@ const joystick_t joystick_creative_cobra2_usb = {
     .axis_count    = 3,
     .button_count  = 12,
     .pov_count     = 0,
-    .max_joysticks = 2,
+    .max_joysticks = MAX_USB_JOYSTICKS,
     .axis_names    = { "D-pad X", "D-pad Y", "Throttle" },
     .button_names  = { "A", "B", "C", "X", "Y", "Z", "L1", "R1", "Start", "Select", "L2", "R2" },
     .pov_names     = { NULL },
-    .usb_device    = { &gamepad_cobra2_usb_device, &gamepad_cobra2_usb_2_device }
+    .usb_device    = { &gamepad_cobra2_usb_device, &gamepad_cobra2_usb_2_device, &gamepad_cobra2_usb_3_device, &gamepad_cobra2_usb_4_device }
 };
