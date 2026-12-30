@@ -1685,7 +1685,7 @@ enter_smm(int in_hlt)
 
     cr4 = 0;
 
-    cpu_dr[7] = 0x400;
+    cpu_dr[7] = cpu_dr7_value(0);
     cpu_dr7_update();
 
     if (is_cxsmm) {

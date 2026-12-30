@@ -1093,6 +1093,18 @@ extern uint64_t star;
    are made only while cpu_dr_armed (cpu_events) is set. */
 extern void cpu_dr7_update(void);
 
+/* DR7 as the processor holds it. From the Pentium on bit 10 reads 1, and
+   bits 11, 12, 14 and 15 read 0. On the 386, the 486 and the first Am486
+   bit 10 is not fixed (0 after RESET); it is 1 on the Cyrix processors and
+   on the Enhanced Am486 and Am5x86 (400h after RESET or on entry to SMM). */
+static __inline uint32_t
+cpu_dr7_value(uint32_t val)
+{
+    if (is586)
+        return (val | 0x00000400) & ~0x0000d800;
+    return (cpu_iscyrix || is_am486) ? (val | 0x00000400) : val;
+}
+
 /* Beige: Pentium erratum 81, LOCK CMPXCHG8B with a register operand hangs the
    machine (386_common.c). cpu_pentium_f00f is the machine's option, off by
    default; cpu_bus_hung is set by the hang and cleared by a reset, and no
