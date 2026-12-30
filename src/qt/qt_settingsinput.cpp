@@ -423,13 +423,25 @@ SettingsInput::on_comboBoxKeyboard_currentIndexChanged(int index)
         Settings::settings->usbStateChanged();
 }
 
+static const device_t *
+mouse_config_device(int mouseId, int machineId)
+{
+    if ((mouseId == MOUSE_TYPE_INTERNAL) && (machineId >= 0)) {
+        const device_t *dev = machine_get_mouse_device(machineId);
+        if (dev != nullptr)
+            return dev;
+    }
+    return mouse_get_device(mouseId);
+}
+
 void
 SettingsInput::on_comboBoxMouse_currentIndexChanged(int index)
 {
     if (index < 0)
         return;
-    int mouseId = ui->comboBoxMouse->currentData().toInt();
-    ui->pushButtonConfigureMouse->setEnabled(mouse_has_config(mouseId) > 0);
+    int             mouseId = ui->comboBoxMouse->currentData().toInt();
+    const device_t *dev     = mouse_config_device(mouseId, machineId);
+    ui->pushButtonConfigureMouse->setEnabled((dev != nullptr) && (dev->config != nullptr));
     mouseType = mouseId;
     if (Settings::settings)
         Settings::settings->usbStateChanged();
@@ -510,7 +522,7 @@ void
 SettingsInput::on_pushButtonConfigureMouse_clicked()
 {
     int mouseId = ui->comboBoxMouse->currentData().toInt();
-    mouse_config_changed |= DeviceConfig::ConfigureDevice(mouse_get_device(mouseId));
+    mouse_config_changed |= DeviceConfig::ConfigureDevice(mouse_config_device(mouseId, machineId));
 }
 
 void

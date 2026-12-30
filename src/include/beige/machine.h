@@ -418,6 +418,7 @@ typedef struct _machine_ {
     const device_t        *kbd_device;
     const device_t        *fdc_device;
     const device_t        *vid_device;
+    const device_t        *mouse_device;
     const device_t        *tablet_device;
     const device_t        *snd_device;
     const device_t        *net_device;
@@ -429,6 +430,7 @@ typedef struct _machine_ {
     void                  *kbd_device;
     void                  *fdc_device;
     void                  *vid_device;
+    void                  *mouse_device;
     void                  *tablet_device;
     void                  *snd_device;
     void                  *net_device;
@@ -488,6 +490,7 @@ extern const device_t *machine_get_sio_device(int m);
 extern const device_t *machine_get_device(int m);
 extern const device_t *machine_get_fdc_device(int m);
 extern const device_t *machine_get_vid_device(int m);
+extern const device_t *machine_get_mouse_device(int m);
 extern const device_t *machine_get_tablet_device(int m);
 extern const device_t *machine_get_snd_device(int m);
 extern const device_t *machine_get_net_device(int m);
@@ -1904,6 +1907,7 @@ extern int             machine_europc_init(const machine_t *);
 /* m_xt_olivetti.c */
 #ifdef EMU_DEVICE_H
 extern const device_t  m19_vid_device;
+extern const device_t  m24_kbd_device;
 #endif
 extern int             machine_xt_m19_init(const machine_t *);
 extern int             machine_xt_m24_init(const machine_t *);
