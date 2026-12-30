@@ -206,6 +206,10 @@ void debug_cmd_set_device_hook(void (*hook)(const char *args)) { (void) hook; }
 /* The GPU lane: never opened ("gpu_raster" is 0). */
 savage_gpu_t *savage_gpu_open(uint32_t vram_size, int kind, const uint8_t *vram) { (void) vram_size; (void) kind; (void) vram; return NULL; }
 void savage_gpu_close(savage_gpu_t *g) { (void) g; }
+uint8_t *savage_gpu_pool(savage_gpu_t *g, uint32_t *size) { (void) g; (void) size; return NULL; }
+void savage_gpu_pool_reset(savage_gpu_t *g) { (void) g; }
+const uint8_t *agpgart_bus_ptr(uint32_t addr, uint32_t len) { (void) addr; (void) len; return NULL; }
+uint32_t savage_gpu_pool_at(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_pending(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi) { (void) g; (void) lo; (void) hi; return 0; }
 int savage_gpu_add(savage_gpu_t *g, const void *st, const void *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
@@ -3519,7 +3523,10 @@ test_savage2000_threads(void)
     CHECK(walk_rt.why[2] == 2, "its own target as the texture");
     s3d_tex(0, 0, 6, 6, 6, 0x100001);
     s3d_square(0xffffffffu, 0, 0.5f);
-    CHECK(walk_rt.why[0] == 2, "a texture in system memory");
+    CHECK(!walk_rt.why[0], "a texture in system memory is copied for the threads");
+    s3d_tex(0, 0, 15, 15, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(walk_rt.why[0] == 2, "one too big for that is drawn in order");
     s3d_init(0);
     s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 1);
     s3d_reg(0x416b, 0x08000000u | (127u << 11) | 255u);
@@ -3531,6 +3538,52 @@ test_savage2000_threads(void)
     CHECK(walk_rt.why[1] == 1, "a target narrower than the triangle");
 #undef WAITS
     walk_close();
+    s3d_init(0);
+}
+
+/* Textures in system memory, which the guest rewrites between two draws, with and without a word to
+   the chip: the threads draw what one core draws. */
+static void
+s3d_system_frames(void)
+{
+    for (int i = 0; i < 4096; i++)
+        pc_ram[i] = (uint32_t) i * 0x01234567u;
+    s3d_init(0);
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    s3d_rect(S3D_FR, S3D_FB, 0, 0, 0, 0, 0, 128, 128);
+    for (int i = 0; i < 2048; i++)
+        pc_ram[i] ^= 0xffffffffu;
+    s3d_square(0xffffffffu, 0, 0.5f);
+    s3d_rect(S3D_TX, S3D_FB, 0, 0, 0, 0, 0, 128, 128);
+    pc_ram[77] ^= 0x7fff7fffu;
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+}
+
+static void
+test_savage2000_system(void)
+{
+    static uint8_t one[3][0x10000];
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    fill_vram();
+    s3d_system_frames();
+    memcpy(one[0], &sv->vram[S3D_FR], 0x10000);
+    memcpy(one[1], &sv->vram[S3D_TX], 0x10000);
+    memcpy(one[2], &sv->vram[S3D_FB], 0x10000);
+    CHECK(memcmp(one[0], one[1], 0x8000), "the texture shows");
+    CHECK(memcmp(one[1], one[2], 0x8000), "one word of it too");
+    fill_vram();
+    walk_open();
+    s3d_system_frames();
+    CHECK(!walk_rt.inline_tris, "%d in order", (int) walk_rt.inline_tris);
+    CHECK(v->s2k_npool == 3, "%d copies", v->s2k_npool);
+    walk_close();
+    CHECK(!memcmp(one[0], &sv->vram[S3D_FR], 0x10000), "first picture");
+    CHECK(!memcmp(one[1], &sv->vram[S3D_TX], 0x10000), "after the guest rewrote the texture");
+    CHECK(!memcmp(one[2], &sv->vram[S3D_FB], 0x10000), "after it changed a word");
     s3d_init(0);
 }
 
@@ -3743,6 +3796,7 @@ main(int argc, char **argv)
         test_savage2000_bci();
         test_savage2000_3d();
         test_savage2000_threads();
+    test_savage2000_system();
         test_savage2000_flip();
     test_savage2000_scale();
         if (!legacy) {

@@ -147,6 +147,7 @@ typedef struct savage_gpu_use_t {
     uint32_t *sys_out[4];
     const void *sys_src[4];
     int       nsys;
+    uint32_t  pool; /* bytes of savage_gpu_pool() in use */
     int       lod;  /* needs the log2f table */
     int       same; /* the state is the last one queued, and so is what it reads */
 } savage_gpu_use_t;
@@ -167,7 +168,6 @@ enum {
     SAVAGE_GPU_FB_ARENA,
     SAVAGE_GPU_FB_FULL,
     SAVAGE_GPU_FB_SUBMIT,
-    SAVAGE_GPU_FB_SYSTEM,
     SAVAGE_GPU_FB_ROWS,
     SAVAGE_GPU_FB_COUNT
 };
@@ -183,6 +183,13 @@ typedef struct savage_gpu_t savage_gpu_t;
    NULL (logged) when the host has no usable Vulkan device */
 extern savage_gpu_t *savage_gpu_open(uint32_t vram_size, int kind, const uint8_t *vram);
 extern void          savage_gpu_close(savage_gpu_t *g);
+/* The Savage2000's: memory for the caller's copies of textures, which the
+   batches read at savage_gpu_pool_at() in the arena. What a queued triangle
+   uses stays as it is until the flush, then the caller may begin again
+   (savage_gpu_pool_reset()). */
+extern uint8_t      *savage_gpu_pool(savage_gpu_t *g, uint32_t *size);
+extern void          savage_gpu_pool_reset(savage_gpu_t *g);
+extern uint32_t      savage_gpu_pool_at(const savage_gpu_t *g);
 extern int           savage_gpu_pending(const savage_gpu_t *g);
 /* whether the queued batch writes any of [lo, hi) */
 extern int  savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi);

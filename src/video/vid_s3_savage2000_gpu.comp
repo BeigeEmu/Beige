@@ -120,6 +120,27 @@ vrd32(uint a)
     return vram[(a & vmask) >> 2];
 }
 
+/* A texture's memory: VRAM, or with bit 31 the arena. */
+uint
+trd32(uint a)
+{
+    if ((a & 0x80000000u) != 0u)
+        return arena[(a & 0x7fffffffu) >> 2];
+    return vrd32(a);
+}
+
+uint
+trd16(uint a)
+{
+    return (trd32(a) >> ((a & 2u) << 3)) & 0xffffu;
+}
+
+uint
+trd8(uint a)
+{
+    return (trd32(a) >> ((a & 3u) << 3)) & 0xffu;
+}
+
 void
 vwr8(uint a, uint v)
 {
@@ -259,10 +280,10 @@ s3tc_alpha(uint a, int fmt, int u, int v)
     int i = ((v & 3) << 2) + (u & 3);
 
     if (fmt == 8)
-        return ((vrd8(a + uint(i >> 1)) >> ((i & 1) << 2)) & 0x0fu) * 0x11u;
-    uint     a0  = vrd8(a);
-    uint     a1  = vrd8(a + 1u);
-    uint64_t idx = uint64_t(vrd16(a + 2u)) | (uint64_t(vrd32(a + 4u)) << 16);
+        return ((trd8(a + uint(i >> 1)) >> ((i & 1) << 2)) & 0x0fu) * 0x11u;
+    uint     a0  = trd8(a);
+    uint     a1  = trd8(a + 1u);
+    uint64_t idx = uint64_t(trd16(a + 2u)) | (uint64_t(trd32(a + 4u)) << 16);
     uint     k   = uint((idx >> (i * 3)) & uint64_t(7u));
 
     if (k == 0u)
@@ -294,39 +315,39 @@ texel(int n, int level, int u, int v, out uint raw)
         case 1:
         case 2:
         case 7:
-            c   = vrd8(a);
+            c   = trd8(a);
             c   = vrd16((S[st].tex[n].pal & ~0xfu) + (c << 1));
             raw = c;
             return (fmt == 1) ? c565(c) : ((fmt == 2) ? c1555(c) : c4444(c));
         case 4:
         case 5:
         case 6:
-            c   = vrd16(a);
+            c   = trd16(a);
             raw = c;
             return (fmt == 4) ? c1555(c) : ((fmt == 5) ? c4444(c) : c565(c));
         case 3:
-            c = vrd32(a);
+            c = trd32(a);
             break;
         case 8:
         case 9:
-            c = dxt1_texel(vrd32(a + 8u), vrd32(a + 12u), u, v, true);
+            c = dxt1_texel(trd32(a + 8u), trd32(a + 12u), u, v, true);
             c = (c & 0xffffffu) | (s3tc_alpha(a, fmt, u, v) << 24);
             break;
         case 0:
         case 10:
-            c = dxt1_texel(vrd32(a), vrd32(a + 4u), u, v, false);
+            c = dxt1_texel(trd32(a), trd32(a + 4u), u, v, false);
             break;
         case 12:
-            c = 0xff000000u | (vrd8(a) * 0x010101u);
+            c = 0xff000000u | (trd8(a) * 0x010101u);
             break;
         case 14:
-            c = vrd8(a) * 0x01010101u;
+            c = trd8(a) * 0x01010101u;
             break;
         case 15:
-            c = (vrd8(a) << 24) | 0xffffffu;
+            c = (trd8(a) << 24) | 0xffffffu;
             break;
         default:
-            c = vrd8(a);
+            c = trd8(a);
             c = (((c >> 4) * 0x11u) << 24) | (((c & 0x0fu) * 0x11u) * 0x010101u);
             break;
     }

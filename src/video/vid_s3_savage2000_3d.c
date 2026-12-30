@@ -104,7 +104,7 @@ savage2000_tex_setup(savage_t *dev, int n, savage2000_tex_t *t)
     t->keyval = r[1] >> 16;
     t->tile   = &savage2000_tiles[savage2000_fmt_tile[t->fmt]];
     for (int i = 0; i < 10; i++)
-        t->addr[i] = r[2 + i];
+        t->addr[i] = r[2 + i] & ~0xe; /* bit 0: system memory; with bit 1 (Beige's), its copy */
     t->pal = S2K3D(0x4182);
     if (t->on) {
         for (int i = 0; i < (t->mip ? t->levels : 1); i++)
@@ -119,7 +119,7 @@ savage2000_texel(savage_t *dev, const savage2000_tex_t *t, int level, int u, int
     /* The levels below 4x4 are in the 4x4 one's block: their own registers are not looked at (S3's
        Direct3D drivers leave them 0, its OpenGL driver points them at the next texture). */
     int      lv   = MIN(level, MAX(MAX(t->wlog, t->hlog) - 2, 0));
-    int      sys  = t->addr[lv] & 1;
+    int      sys  = t->addr[lv] & 3;
     int      wlog = MAX(t->wlog - level, 0);
     int      hlog = MAX(t->hlog - level, 0);
     uint32_t addr = t->addr[lv] & ~0xf;
@@ -204,7 +204,11 @@ savage2000_texels(savage_t *dev, const savage2000_tex_t *t, int level, const int
     const uint32_t *tab;
     uint32_t        raw, a[4];
 
-    if ((t->addr[lv] & 1) || (wlog > S2K_TAB_LOG) || (hlog > S2K_TAB_LOG) || !((1 << t->fmt) & 0x0779)) {
+    if ((t->addr[lv] & 3) == 3) {
+        vram = dev->s2k_pool;
+        mask = 0xffffffff;
+    }
+    if (((t->addr[lv] & 3) == 1) || (wlog > S2K_TAB_LOG) || (hlog > S2K_TAB_LOG) || !((1 << t->fmt) & 0x0779)) {
         for (int i = 0; i < 4; i++)
             c[i] = savage2000_texel(dev, t, level, u[i & 1], v[i >> 1], &raw);
         return;
@@ -1073,7 +1077,155 @@ savage2000_written(const savage2000_tri_t *t, savage2000_surf_t *wr)
     return nw;
 }
 
-/* What a state's triangles read: textures and palettes, in video memory. -1: some in system memory. */
+/* Textures in system memory are copied for the render threads and the GPU: only the emulation thread
+   may read the bus, and the guest may use the memory for something else once a draw command is done.
+   A copy lasts until the pool is full, and is used again while the memory is still the same: looked
+   at for every new state and every draw command. */
+#define S2K_POOL_SIZE (40u << 20)
+
+/* Copy <size> bytes at <addr> to <out>, or (out NULL) compare them with <was>: 1 if they are the same. */
+static int
+savage2000_pool_bus(uint32_t addr, uint32_t size, uint8_t *out, const uint8_t *was)
+{
+    for (uint32_t at = 0; at < size;) {
+        uint32_t       n = MIN(size - at, 0x1000 - ((addr + at) & 0xfff));
+        const uint8_t *p = agpgart_bus_ptr(addr + at, n);
+        uint32_t       v[1024];
+
+        if (!p) {
+            for (uint32_t i = 0; i < n; i += 4)
+                v[i >> 2] = mem_readl_phys(addr + at + i);
+            p = (const uint8_t *) v;
+        }
+        if (out)
+            memcpy(out + at, p, n);
+        else if (memcmp(was + at, p, n))
+            return 0;
+        at += n;
+    }
+    return 1;
+}
+
+static void
+savage2000_pool_reset(savage_t *dev)
+{
+    dev->s2k_npool = dev->s2k_pool_used = 0;
+    for (int i = 0; i < 256; i++)
+        dev->s2k_pool_hash[i] = -1;
+    if (dev->gpu)
+        savage_gpu_pool_reset(dev->gpu);
+}
+
+/* Where in the pool the copy of a level is; -1: the pool is full. */
+static int64_t
+savage2000_pool_get(savage_t *dev, uint32_t addr, uint32_t size)
+{
+    uint32_t off;
+    int     *hash = &dev->s2k_pool_hash[((addr >> 4) ^ (addr >> 12) ^ (addr >> 20)) & 0xff];
+    int      i;
+
+    for (i = *hash; i >= 0; i = dev->s2k_pools[i].next) { /* the newest of it */
+        if ((dev->s2k_pools[i].addr == addr) && (dev->s2k_pools[i].size == size))
+            break;
+    }
+    if ((i >= 0) && savage2000_pool_bus(addr, size, NULL, &dev->s2k_pool[dev->s2k_pools[i].off]))
+        return dev->s2k_pools[i].off;
+    if ((dev->s2k_npool == S2K_POOLS) || (size > (dev->s2k_pool_size - dev->s2k_pool_used)))
+        return -1;
+    off = dev->s2k_pool_used;
+    savage2000_pool_bus(addr, size, &dev->s2k_pool[off], NULL);
+    dev->s2k_pools[dev->s2k_npool].addr = addr;
+    dev->s2k_pools[dev->s2k_npool].size = size;
+    dev->s2k_pools[dev->s2k_npool].off  = off;
+    dev->s2k_pools[dev->s2k_npool].next = *hash;
+    *hash                               = dev->s2k_npool++;
+    dev->s2k_pool_used += (size + 15) & ~15;
+    return off;
+}
+
+/* The levels a texture's triangles read, and the bytes of level l. */
+static inline int
+savage2000_tex_levels(const savage2000_tex_t *tx)
+{
+    return tx->mip ? MIN(tx->levels, MAX(MAX(tx->wlog, tx->hlog) - 2, 0) + 1) : 1;
+}
+
+static inline int
+savage2000_tex_bits(const savage2000_tex_t *tx, int l)
+{
+    int wl = MAX(MAX(tx->wlog - l, 0), tx->tile->wmin);
+    int hl = MAX(MAX(tx->hlog - l, 0), tx->tile->hmin);
+
+    return tx->tile->low + (wl - tx->tile->xs) + (hl - tx->tile->ys);
+}
+
+/* A new state's textures in system memory become copies. 0: they are too big. */
+static int
+savage2000_pool_state(savage_t *dev, savage2000_tri_t *t)
+{
+    dev->s2k_sys = 0;
+    for (int again = 0; again < 2; again++) {
+        int full = 0;
+
+        for (int n = 0; !full && (n < (t->second ? 4 : 2)); n++) {
+            savage2000_tex_t *tx = &t->tex[n];
+
+            for (int l = 0; tx->on && !full && (l < savage2000_tex_levels(tx)); l++) {
+                uint32_t addr = S2K3D(0x4185 + n * 12 + l) & ~0xe;
+                int64_t  off;
+
+                if (!(addr & 1))
+                    continue;
+                dev->s2k_sys = 1;
+                if (!dev->s2k_pool) {
+                    dev->s2k_pool = dev->gpu ? savage_gpu_pool(dev->gpu, &dev->s2k_pool_size) : NULL;
+                    if (!dev->s2k_pool) {
+                        dev->s2k_pool_size = S2K_POOL_SIZE;
+                        dev->s2k_pool      = (uint8_t *) malloc(S2K_POOL_SIZE);
+                        dev->s2k_pool_own  = 1;
+                    }
+                    savage2000_pool_reset(dev);
+                }
+                off = (savage2000_tex_bits(tx, l) > 25) ? -1
+                                                         : savage2000_pool_get(dev, addr & ~1, 1u << savage2000_tex_bits(tx, l));
+                if (off < 0)
+                    full = 1;
+                else
+                    tx->addr[l] = (uint32_t) off | 3;
+            }
+        }
+        if (!full)
+            return 1;
+        /* Nothing may use the copies any more; then once more from the start. */
+        savage_gpu_sync(dev);
+        savage2000_pool_reset(dev);
+        for (int n = 0; n < 4; n++) {
+            for (int l = 0; l < 10; l++)
+                t->tex[n].addr[l] = S2K3D(0x4185 + n * 12 + l) & ~0xe;
+        }
+    }
+    return 0;
+}
+
+/* Whether a state's copies are still what the memory holds. */
+static int
+savage2000_pool_same(savage_t *dev, const savage2000_tri_t *t)
+{
+    for (int n = 0; n < (t->second ? 4 : 2); n++) {
+        const savage2000_tex_t *tx = &t->tex[n];
+
+        for (int l = 0; tx->on && (l < savage2000_tex_levels(tx)); l++) {
+            if ((tx->addr[l] & 3) != 3)
+                continue;
+            if (!savage2000_pool_bus(S2K3D(0x4185 + n * 12 + l) & ~0xf, 1u << savage2000_tex_bits(tx, l), NULL, &dev->s2k_pool[tx->addr[l] & ~0xf]))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+/* What a state's triangles read: textures and palettes, in video memory. -1: some in system memory
+   that could not be copied. */
 static int
 savage2000_reads(savage_t *dev, const savage2000_tri_t *t, uint32_t *rlo, uint32_t *rhi)
 {
@@ -1081,25 +1233,23 @@ savage2000_reads(savage_t *dev, const savage2000_tri_t *t, uint32_t *rlo, uint32
 
     for (int n = 0; n < (t->second ? 4 : 2); n++) {
         const savage2000_tex_t *tx  = &t->tex[n];
-        int                     big = MAX(tx->wlog, tx->hlog);
         int                     pal = (tx->fmt == 1) || (tx->fmt == 2) || (tx->fmt == 7);
 
         if (!tx->on)
             continue;
-        for (int l = pal ? -1 : 0; l < (tx->mip ? MIN(tx->levels, MAX(big - 2, 0) + 1) : 1); l++) {
+        for (int l = pal ? -1 : 0; l < savage2000_tex_levels(tx); l++) {
             uint32_t lo, hi;
 
             if (l < 0) {
                 lo = tx->pal & ~0xf & dev->svga.vram_mask;
                 hi = lo + 512;
             } else {
-                int wl = MAX(MAX(tx->wlog - l, 0), tx->tile->wmin);
-                int hl = MAX(MAX(tx->hlog - l, 0), tx->tile->hmin);
-
+                if ((tx->addr[l] & 3) == 3)
+                    continue;
                 if (tx->addr[l] & 1)
                     return -1;
                 lo = tx->addr[l] & ~0xf & dev->svga.vram_mask;
-                hi = lo + (1u << (tx->tile->low + (wl - tx->tile->xs) + (hl - tx->tile->ys)));
+                hi = lo + (1u << savage2000_tex_bits(tx, l));
             }
             if (hi > dev->svga.vram_max) { /* it goes on at the start of the memory */
                 lo = 0;
@@ -1191,7 +1341,9 @@ savage2000_gpu_state(savage_t *dev, const savage2000_tri_t *t, savage2000_gpu_st
         u->lod      = tx->mip ? tx->lod : (float) MAX(tx->wlog, tx->hlog);
         u->su       = t->su[n];
         u->sv       = t->sv[n];
-        memcpy(u->addr, tx->addr, sizeof(u->addr));
+        for (int l = 0; l < 10; l++) /* bit 31: in the arena, where the pool is */
+            u->addr[l] = ((tx->addr[l] & 3) == 3) ? (0x80000000 | (savage_gpu_pool_at(dev->gpu) + (tx->addr[l] & ~0xf)))
+                                                  : (tx->addr[l] & 0x7ffffff0);
     }
 }
 
@@ -1253,13 +1405,14 @@ savage2000_gpu_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_
     if (dev->s2k_state_new) {
         savage2000_gpu_state(dev, t, &dev->s2k_gstate);
         u->nrd  = savage2000_reads(dev, t, u->rd_lo, u->rd_hi);
+        u->pool = dev->s2k_pool_used;
         u->lod  = t->lod_set[0] || t->lod_set[1] || t->lod_set[2] || t->lod_set[3];
         u->nsys = 0;
         u->same = 0;
         dev->s2k_state_new = 0;
     }
     if (u->nrd < 0)
-        why = SAVAGE_GPU_FB_SYSTEM;
+        why = SAVAGE_GPU_FB_ARENA;
     else if (p->maxy > 4095)
         why = SAVAGE_GPU_FB_ROWS;
     for (int k = 0; (why < 0) && (k < nw); k++) {
@@ -1330,7 +1483,7 @@ savage2000_gpu_rect(savage_t *dev, const savage2000_rect_t *r, const savage2000_
     o.tc[0] = r->color;
     o.tc[1] = r->bpp;
     o.tc[2] = dev->svga.vram_mask;
-    u.nrd = u.nsys = u.lod = u.same = 0;
+    u.nrd = u.nsys = u.lod = u.same = u.pool = 0;
     u.nwr = 1 + r->copy; /* the source is one of the batch's surfaces: each pixel is copied after it is drawn */
     for (int k = 0; k < u.nwr; k++) {
         o.tc[3 + k * 3] = s[k].base;
@@ -1573,8 +1726,13 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
     savage2000_prim_t       p;
     double                  lo, hi;
 
+    if (dev->s2k_look && !dev->s2k_3d_dirty)
+        dev->s2k_3d_dirty = !savage2000_pool_same(dev, t);
+    dev->s2k_look = 0;
     if (dev->s2k_3d_dirty) {
         savage2000_state(dev, t);
+        if (dev->rt || dev->gpu)
+            savage2000_pool_state(dev, t);
         dev->s2k_3d_dirty  = 0;
         dev->s2k_state_new = 1;
     }
@@ -1728,6 +1886,8 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
         dev->s2k_sets     = (~cmd >> 7) & 0xf;
         dev->s2k_3d_dirty = 1;
     }
+    if (dev->s2k_sys)
+        dev->s2k_look = 1; /* the guest may have changed its textures' memory */
     if (count)
         dev->bci.state = BCI_3DVERTS;
 }

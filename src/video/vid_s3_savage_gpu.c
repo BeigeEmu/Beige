@@ -288,7 +288,6 @@ static const char *const sg_fb_names[SAVAGE_GPU_FB_COUNT] = {
     "its system memory textures do not fit the arena",
     "a batch's records are full with nothing in it",
     "vkQueueSubmit failed",
-    "a texture lies in system memory",
     "it goes below row 4095"
 };
 
@@ -322,6 +321,7 @@ struct savage_gpu_t {
     uint32_t           sys_addr[SG_SYS], sys_size[SG_SYS], sys_off[SG_SYS];
     const void        *sys_src[SG_SYS];
     int                nsys;
+    uint32_t           pool, pool_up; /* bytes of the caller's copies in use, and on the GPU */
     uint32_t           arena; /* bytes of the arena used past SG_ARENA_BASE */
     int                lod;   /* a triangle needs the log2f table */
     int                log2_up;
@@ -541,6 +541,25 @@ sg_known(const savage_gpu_t *g, uint32_t lo, uint32_t hi, uint64_t key)
     return 0;
 }
 
+uint8_t *
+savage_gpu_pool(savage_gpu_t *g, uint32_t *size)
+{
+    *size = SG_ARENA - SG_ARENA_BASE;
+    return (uint8_t *) g->vk.b[SAVAGE_VK_B_TSTAGE].map + SG_ARENA_BASE;
+}
+
+void
+savage_gpu_pool_reset(savage_gpu_t *g)
+{
+    g->pool = g->pool_up = 0;
+}
+
+uint32_t
+savage_gpu_pool_at(UNUSED(const savage_gpu_t *g))
+{
+    return SG_ARENA_BASE;
+}
+
 /* The tiles that the Savage2000's triangle t can touch in the row of tiles
    ty, from *x0 to *x1: where its edges leave the row, a pixel wider than it
    can be, as savage2000_raster() does for a line. */
@@ -733,6 +752,8 @@ savage_gpu_add(savage_gpu_t *g, const void *st, const void *tri, const savage_gp
     for (int w = 0; w < u->nwr; w++)
         sg_add_range(g->wr, &g->nwr, u->wr_lo[w], u->wr_hi[w], u->wr_key[w]);
     g->lod |= u->lod;
+    if (g->tri_size == sizeof(savage2000_gpu_tri_t))
+        g->pool = MAX(g->pool, u->pool);
 
 queue:
     {
@@ -914,6 +935,11 @@ tiled:
         VkSubmitInfo             si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
         VkBufferCopy             arena = { SG_ARENA_BASE, SG_ARENA_BASE, g->arena };
 
+        if (g->pool > g->pool_up) { /* the Savage2000's: what was added */
+            arena = (VkBufferCopy) { SG_ARENA_BASE + g->pool_up, SG_ARENA_BASE + g->pool_up, g->pool - g->pool_up };
+            g->up_bytes += arena.size;
+        }
+
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
@@ -927,7 +953,7 @@ tiled:
             g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_VSTAGE].buf, g->vk.b[SAVAGE_VK_B_VRAM].buf, nup, up);
         if (nac)
             g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_TSTAGE].buf, g->vk.b[SAVAGE_VK_B_TEX].buf, nac, ac);
-        if (g->arena)
+        if (arena.size)
             g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_TSTAGE].buf, g->vk.b[SAVAGE_VK_B_TEX].buf, 1, &arena);
         for (int i = 0; i < 4; i++)
             if (rc[i].size)
@@ -958,6 +984,7 @@ tiled:
             return 0;
         }
     }
+    g->pool_up               = g->pool;
     g->busy[sl - g->vk.slot] = 1;
     g->ndone                 = ndown;
     g->parts++;
@@ -1042,6 +1069,23 @@ savage_gpu_open(UNUSED(uint32_t vram_size), UNUSED(int kind), UNUSED(const uint8
 {
     pclog("Savage GPU: built without Vulkan headers, 3D stays on the CPU\n");
     return NULL;
+}
+
+uint8_t *
+savage_gpu_pool(UNUSED(savage_gpu_t *g), UNUSED(uint32_t *size))
+{
+    return NULL;
+}
+
+void
+savage_gpu_pool_reset(UNUSED(savage_gpu_t *g))
+{
+}
+
+uint32_t
+savage_gpu_pool_at(UNUSED(const savage_gpu_t *g))
+{
+    return 0;
 }
 
 void

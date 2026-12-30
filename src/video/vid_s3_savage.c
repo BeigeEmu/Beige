@@ -76,6 +76,7 @@
 #include <beige/io.h>
 #include <beige/timer.h>
 #include <beige/mem.h>
+#include <beige/agpgart.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
 #include <beige/nvr.h>
@@ -142,6 +143,7 @@ enum {
    tiled surfaces, 32 MB each. */
 #define S2K_LFB_SIZE       0x04000000
 #define S2K_APERTURE_SIZE  0x04000000
+#define S2K_POOLS          4096 /* copies of texture levels */
 
 #define BAR0_SIZE          0x08000000
 #define BAR0_MMIO          0x01000000
@@ -490,6 +492,16 @@ typedef struct savage_t {
     uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
     int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
+    uint8_t         *s2k_pool;      /* copies of textures in system memory (savage2000_pool_get()) */
+    uint32_t         s2k_pool_size, s2k_pool_used;
+    int              s2k_npool, s2k_pool_own;
+    int              s2k_sys;       /* s2k_tri has textures in system memory */
+    struct {
+        uint32_t addr, size, off;
+        int      next;              /* the older one with this hash, -1: none */
+    } s2k_pools[S2K_POOLS];
+    int              s2k_pool_hash[256];
+    int              s2k_look;      /* the textures' memory is to be compared with the copies */
     int              s2k_state_new; /* s2k_tri was made since the render threads were given it */
     int              s2k_3d_dirty; /* a 3D register was written since s2k_tri was made */
     int              s2k_sets;     /* the coordinate sets the vertices have, a bit each */
@@ -5258,10 +5270,15 @@ savage_4444_to_argb(uint32_t c)
 }
 
 /* Texture and palette memory: an offset in video memory, or a bus address in
-   system (AGP) memory. */
+   system (AGP) memory; or in the Savage2000's copies of that (sys 3). */
 static inline uint32_t
 savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes)
 {
+    if (sys == 3) {
+        const uint8_t *p = &dev->s2k_pool[addr];
+
+        return (bytes == 1) ? *p : ((bytes == 2) ? *(const uint16_t *) p : *(const uint32_t *) p);
+    }
     if (sys) {
         switch (bytes) {
             case 1:
@@ -7301,7 +7318,7 @@ typedef struct savage4_rt_t {
     int               nread;
     uint64_t          read[(64 << 20 >> 12) / 64];
     uint64_t          tris, inline_tris, waits;
-    uint64_t          why[4]; /* the Savage2000's drawn in order: texture in system memory, target too narrow, target read, target and depth the same */
+    uint64_t          why[4]; /* the Savage2000's drawn in order: textures too big to copy, target too narrow, target read, target and depth the same */
     /* SAVAGE_3D_VERIFY: video memory before the first job since the last
        sync and those jobs, drawn again in order at the sync and compared */
     int               verify;
@@ -7690,7 +7707,7 @@ savage4_rt_close(savage_t *dev)
         pclog("Savage render threads: SAVAGE_3D_VERIFY: %llu batches compared, %llu differed (%llu bytes)\n",
               (unsigned long long) rt->vbatches, (unsigned long long) rt->vbad, (unsigned long long) rt->vbytes);
     if (rt->jobs2k)
-        pclog("Savage render threads: in order for a texture in system memory %llu, a narrow target %llu, a target it reads %llu, "
+        pclog("Savage render threads: in order for textures too big to copy %llu, a narrow target %llu, a target it reads %llu, "
               "target and depth in one place %llu\n", (unsigned long long) rt->why[0], (unsigned long long) rt->why[1],
               (unsigned long long) rt->why[2], (unsigned long long) rt->why[3]);
     free(rt->vsnap);
@@ -9343,6 +9360,8 @@ s3_savage_close(void *priv)
     free(dev->gpu_rtris);
     free(dev->s2k_rstates);
     free(dev->gpu_vbuf);
+    if (dev->s2k_pool_own)
+        free(dev->s2k_pool);
 
     if (dev->core)
         vgacore_close(&dev->svga);
