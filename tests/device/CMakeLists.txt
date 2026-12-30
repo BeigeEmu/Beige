@@ -192,3 +192,19 @@ if(BUILD_TESTING)
     target_link_libraries(nand_tests PRIVATE minivhd)
     add_test(NAME nand COMMAND nand_tests)
 endif()
+
+if(BUILD_TESTING)
+    # The M-Systems DiskOnChip (diskonchip.c) and what is in a new one
+    # (diskonchip_format.c).
+    foreach(DOC_TEST diskonchip diskonchip_format)
+        add_executable(${DOC_TEST}_tests ${DOC_TEST}_test.c)
+        target_compile_definitions(${DOC_TEST}_tests PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE=1)
+        target_include_directories(${DOC_TEST}_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+        )
+        target_link_libraries(${DOC_TEST}_tests PRIVATE minivhd)
+        add_test(NAME ${DOC_TEST} COMMAND ${DOC_TEST}_tests)
+    endforeach()
+endif()

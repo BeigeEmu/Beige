@@ -29,6 +29,8 @@ add_library(dev OBJECT
     clock_ics94201.c
     asus_postled.c
     dell_jumper.c
+    diskonchip.c
+    diskonchip_format.c
     gal16v8.c
     hwm.c
     hwm_gl518sm.c
