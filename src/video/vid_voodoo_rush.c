@@ -444,7 +444,6 @@ rush_puma_write(voodoo_rush_t *rush, uint32_t addr, uint32_t val, int fifo)
     if ((addr >= tex_base) && (addr < tex_base + tex_size)) {
         /* LOD 20:17, T 16:9, S 8:2 (section 5), as an SST-1's TREX 0 takes
            them; the 1 MB space has no LOD bit 3. */
-        voodoo->tex_count++;
         voodoo_queue_command(voodoo, ((addr - tex_base) & (tex_size - 1)) | FIFO_WRITEL_TEX, val);
         return;
     }
@@ -686,7 +685,6 @@ voodoo_rush_vsync(voodoo_rush_t *rush)
         voodoo->swap_pending = 0;
         voodoo->rush_swaps++;
         voodoo->retrace_count = 0;
-        voodoo->frame_count++;
         thread_release_mutex(voodoo->swap_mutex);
         thread_set_event(voodoo->wake_fifo_thread);
     } else
