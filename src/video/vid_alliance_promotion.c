@@ -1089,8 +1089,7 @@ pm_correct_line(svga_t *svga, uint32_t memaddr)
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
         return;
     /* Only a line the renderer drew again (its own test). */
-    if (!svga->changedvram[(memaddr & svga->vram_display_mask) >> 12] &&
-        !svga->changedvram[((memaddr & svga->vram_display_mask) >> 12) + 1] && !svga->fullchange)
+    if (!svga_line_changed(svga, svga->force_old_addr ? memaddr : svga->remap_func(svga, memaddr), (pm_ext_bpp(pm) + 7) >> 3))
         return;
 
     p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];

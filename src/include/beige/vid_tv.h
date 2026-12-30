@@ -80,6 +80,7 @@ enum {
     TUNER_PHILIPS_FM1236,    /* NTSC M and FM radio */
     TUNER_PINNACLE_TSA5523,  /* Pinnacle's own can, TSA5523M PLL, PAL B/G and FM */
     TUNER_SAMSUNG_TCPN2121,  /* NTSC M (Samsung TCPN 2121P30A: AIMS' VHX) */
+    TUNER_ALPS_TSBH1,        /* NTSC M (S3's TV tuner board, S3 Live) */
     TUNER_COUNT
 };
 
