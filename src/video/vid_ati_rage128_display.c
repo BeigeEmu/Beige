@@ -816,6 +816,11 @@ rage128_update_banking(rage128_t *dev)
 static uint32_t
 rage128_scanout_bytes(const svga_t *svga)
 {
+    const rage128_t *dev = (const rage128_t *) svga->priv;
+
+    /* The new core leaves CR13 in rowoffset, which an extended mode does not use. */
+    if (dev->core && (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN))
+        return (svga->dispend > 0) ? (dev->core_pitch * ((uint32_t) svga->dispend << (svga->interlace ? 1 : 0))) : 0;
     if (svga->dispend <= 0)
         return 0;
     return (uint32_t) svga->rowoffset * 8u
