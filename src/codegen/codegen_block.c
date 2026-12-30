@@ -372,6 +372,9 @@ void
 codegen_link_reset(void)
 {
     memset(codegen_link_slots, 0, sizeof(codegen_link_slots));
+#    ifdef CODEGEN_BACKEND_HAS_LINK_JCACHE
+    memset(codegen_link_jcache, 0, sizeof(codegen_link_jcache));
+#    endif
 #    ifdef CODEGEN_BACKEND_HAS_LINK_SETS
     link_sets_reset();
 #    endif
@@ -514,6 +517,12 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->page_mask  = block->page_mask;
     slot->dirty_mask = block->dirty_mask;
     slot->entry      = &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET];
+#    ifdef CODEGEN_BACKEND_HAS_LINK_JCACHE
+    /*Beige: and for every other exit that comes to go there. The code lock is
+      held, so no processor is in the link routine*/
+    if (codegen_link_jcache_on)
+        codegen_link_jcache[CODEGEN_LINK_JCACHE_HASH(cpu_state.pc)] = *slot;
+#    endif
 }
 #else
 const int codegen_has_block_link = 0;
@@ -829,6 +838,10 @@ codegen_init(void)
     /* Beige (4b): a set hit goes on in place, or trades as before */
     if (getenv("BEIGE_LINK_SET_TRADE") != NULL)
         codegen_link_set_trade = (atoi(getenv("BEIGE_LINK_SET_TRADE")) != 0);
+#    ifdef CODEGEN_BACKEND_HAS_LINK_JCACHE
+    if (getenv("BEIGE_LINK_JCACHE") != NULL)
+        codegen_link_jcache_on = (atoi(getenv("BEIGE_LINK_JCACHE")) != 0);
+#    endif
 #    if defined __amd64__ || defined _M_X64
     /* Beige (x87 blocks): an x87 MXCSR run spans memory accesses and cold
        branches; FROUND_S casts first */
@@ -1864,7 +1877,7 @@ typedef struct prof_block_t {
     uint64_t key;    /* phys << 32 | pc; 0 = empty, 1 = shared routines */
     uint32_t cs_base;
     uint16_t cpu_status;
-    uint16_t block_nr; /* the block's number at its last sample */
+    uint32_t block_nr; /* the block's number at its last sample */
     uint32_t samples;
 } prof_block_t;
 
@@ -1934,7 +1947,7 @@ codegen_profile_sample(uint64_t rip)
             p->cpu_status = b->status;
         } else if ((p->key != key) || (p->cs_base != b->_cs) || (p->cpu_status != b->status))
             continue;
-        p->block_nr = (uint16_t) nr;
+        p->block_nr = nr;
         p->samples++;
         return 1;
     }

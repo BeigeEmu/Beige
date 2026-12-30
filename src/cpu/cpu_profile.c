@@ -107,16 +107,33 @@ prof_main(LPVOID arg)
     return 0;
 }
 
+static void prof_write_file(void);
+
 static void
 prof_write(void)
 {
-    FILE *f;
-
     if (prof_thread == NULL)
         return;
     InterlockedExchange(&prof_stop, 1);
     WaitForSingleObject(prof_thread, 1000);
     prof_thread = NULL;
+    prof_write_file();
+}
+
+/* The samples so far, on the emulation thread with the machine running
+   (debug_cmd "profile write"): the blocks are still there to be shown, which
+   they are not once the machine has closed */
+void
+cpu_profile_write_now(void)
+{
+    if (prof_thread != NULL)
+        prof_write_file();
+}
+
+static void
+prof_write_file(void)
+{
+    FILE *f;
 
     f = fopen(prof_file, "w");
     if (f == NULL)
@@ -200,6 +217,11 @@ cpu_profile_stop(void)
 
 void
 cpu_profile_reset(void)
+{
+}
+
+void
+cpu_profile_write_now(void)
 {
 }
 #endif

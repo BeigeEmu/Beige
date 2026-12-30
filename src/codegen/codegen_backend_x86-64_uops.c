@@ -1,5 +1,6 @@
 #if defined __amd64__ || defined _M_X64
 
+#    include <stdlib.h>
 #    include <stdint.h>
 #    include <beige/beige.h>
 #    include "cpu.h"
@@ -890,6 +891,93 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Beige: codegen_FDIV_FLAGS_JSLOW_DEST() below on a host with FMA
+  (BEIGE_FDIV_FMA=0 leaves it out), from the rounded result itself: r = num
+  - result * den is rounded once, so it is 0 only if the division is exact,
+  and its sign says which side of the true quotient the result is on, at
+  either precision and under any RC. Left to the call: a quotient outside the
+  single's normal range at 24 bits, and at round to nearest one on a
+  single's midpoint (rounded twice)*/
+int codegen_fdiv_fma = -1;
+
+int
+codegen_fdiv_has_fma(void)
+{
+    if (codegen_fdiv_fma < 0) {
+        __builtin_cpu_init();
+        codegen_fdiv_fma = __builtin_cpu_supports("fma") ? 1 : 0;
+        if (getenv("BEIGE_FDIV_FMA") != NULL)
+            codegen_fdiv_fma &= (atoi(getenv("BEIGE_FDIV_FMA")) != 0);
+    }
+    return codegen_fdiv_fma;
+}
+
+static void codegen_x87_rc_run(codeblock_t *block, const uop_t *uop);
+
+static int
+codegen_fdiv_flags_fma(codeblock_t *block, uop_t *uop)
+{
+    int       dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int       q_reg     = HOST_REG_GET(uop->src_reg_a_real);
+    int       num_reg   = HOST_REG_GET(uop->src_reg_b_real);
+    int       den_reg   = HOST_REG_GET(uop->src_reg_c_real);
+    int       pc24      = uop->imm_data & 0x2000;
+    uint32_t *fail_mid  = NULL;
+    uint32_t *fail_exp  = NULL;
+    uint32_t *fail_pe;
+    uint32_t *ok;
+
+    if (pc24) {
+        host_x86_MOVQ_REG_XREG(block, REG_RCX, q_reg);
+        host_x86_MOV64_REG_REG(block, REG_RSI, REG_RCX);
+        host_x86_SHR64_IMM(block, REG_RSI, 52);
+        host_x86_AND32_REG_IMM(block, REG_ESI, 0x7ff);
+        host_x86_SUB32_REG_IMM(block, REG_ESI, 897);
+        host_x86_CMP32_REG_IMM(block, REG_ESI, 1149 - 897);
+        fail_exp = host_x86_JNBE_long(block);
+        if (!uop->fp_rc) {
+            host_x86_AND32_REG_IMM(block, REG_ECX, 0x1fffffff);
+            host_x86_CMP32_REG_IMM(block, REG_ECX, 0x10000000);
+            fail_mid = host_x86_JZ_long(block);
+        }
+        codegen_x87_rc_run(block, uop);
+        host_x86_CVTSD2SS_XREG_XREG(block, REG_XMM_TEMP, q_reg);
+        codegen_mxcsr_leave(block);
+        host_x86_CVTSS2SD_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
+    } else
+        host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, q_reg);
+    /*VFNMADD213SD XMM_TEMP, den, num: num - den * XMM_TEMP*/
+    codegen_alloc_bytes(block, 5);
+    codegen_addbyte3(block, 0xc4, 0xe2, 0x81 | ((~den_reg & 15) << 3));
+    codegen_addbyte2(block, 0xad, 0xc0 | (REG_XMM_TEMP << 3) | num_reg);
+    host_x86_MOVQ_REG_XREG(block, REG_RCX, REG_XMM_TEMP);
+    host_x86_MOVQ_REG_XREG(block, REG_RSI, num_reg);
+    host_x86_SHR64_IMM(block, REG_RSI, 63);
+    host_x86_MOV64_REG_REG(block, REG_RDI, REG_RCX);
+    host_x86_SHR64_IMM(block, REG_RDI, 63);
+    host_x86_XOR32_REG_REG(block, REG_ESI, REG_EDI);
+    host_x86_SHL32_IMM(block, REG_ESI, 9); /*C1*/
+    host_x86_OR32_REG_IMM(block, REG_ESI, FPU_SW_Precision);
+    host_x86_MOV32_REG_IMM(block, dest_reg, 0);
+    host_x86_MOV64_REG_IMM(block, REG_RDI, 0x7fffffffffffffffull);
+    host_x86_TEST64_REG(block, REG_RDI, REG_RCX);
+    host_x86_CMOVNZ32_REG_REG(block, dest_reg, REG_ESI);
+    host_x86_MOVZX_REG_ABS_32_16(block, REG_ECX, &cpu_state.npxc);
+    host_x86_XOR32_REG_IMM(block, REG_ECX, FPU_SW_Precision);
+    host_x86_AND32_REG_REG(block, REG_ECX, dest_reg);
+    host_x86_AND32_REG_IMM(block, REG_ECX, FPU_SW_Precision);
+    fail_pe = host_x86_JNZ_long(block);
+    ok      = host_x86_JMP_long(block);
+    if (fail_mid)
+        *fail_mid = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) fail_mid + 4);
+    if (fail_exp)
+        *fail_exp = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) fail_exp + 4);
+    *fail_pe = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) fail_pe + 4);
+    uop->p   = host_x86_JMP_long(block);
+    *ok      = (uintptr_t) &block_write_data[block_pos] - ((uintptr_t) ok + 4);
+    return 0;
+}
+
 /*The status bits of a divide finished from the host quotient
   (x87_divide_fast): r = num - q * den is exact inside the window, PE is
   r != 0 and C1 a rounding up in magnitude, r and num of opposite signs. r is
@@ -925,6 +1013,8 @@ codegen_FDIV_FLAGS_JSLOW_DEST(codeblock_t *block, uop_t *uop)
 
     if (!(REG_IS_L(dest_size) && REG_IS_D(q_size) && REG_IS_D(num_size) && REG_IS_D(den_size)))
         fatal("FDIV_FLAGS_JSLOW_DEST %02x %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real, uop->src_reg_c_real);
+    if (codegen_fdiv_has_fma())
+        return codegen_fdiv_flags_fma(block, uop);
 
     w[0] = REG_XMM_TEMP;
     for (int c = REG_XMM1; (c <= REG_XMM7) && (nr_w < 5); c++) {
