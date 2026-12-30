@@ -91,6 +91,21 @@ mem_readb_phys(UNUSED(uint32_t addr))
     return 0x5a;
 }
 
+void
+mem_writeb_phys(UNUSED(uint32_t addr), UNUSED(uint8_t val))
+{
+}
+
+void
+mem_writew_phys(UNUSED(uint32_t addr), UNUSED(uint16_t val))
+{
+}
+
+void
+mem_writel_phys(UNUSED(uint32_t addr), UNUSED(uint32_t val))
+{
+}
+
 /* ---- The ITF's test ---- */
 
 /* The offset of the first dword whose miss bit is not the expected one, or -1. */

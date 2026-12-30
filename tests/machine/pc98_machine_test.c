@@ -195,6 +195,15 @@ rom_present(const char *p)
 }
 void(pclog)(const char *fmt, ...) { (void) fmt; }
 
+/* One processor, no timers. */
+int      cpu_smp_count = 1;
+uint64_t timer_target;
+cpu_state_t *
+cpu_smp_state_of(int n)
+{
+    return &cpu_states[n];
+}
+
 static void
 test_cpus(void)
 {

@@ -1799,7 +1799,7 @@ main(void)
     for (int i = 0; i < 2; i++) {
         da_clock = i ? 16 : 8;
         ram_high_mapping.enable = 1;
-        pc98_86box_t *da = open_video(&pc9801da_video_device);
+        pc98_beige_t *da = open_video(&pc9801da_video_device);
         CHECK(!!ram_high_mapping.enable == i && ram_remaps == remaps + i);
         reset_video(&pc9801da_video_device, da);
         nec_pc98_reset_board(chipset);
