@@ -1,6 +1,10 @@
 /* Real MPU-401 protocol and native PC-98 I/O; host MIDI/PIC/timers adapted. */
 #include "../../src/sound/snd_mpu401.c"
 
+cpu_state_t     cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
+int             io_delay = 3, cpu_pc98_hooks;
+int             machine;
+static int      vx_bus, slow_reads;
 uint64_t        TIMER_USEC = 1ULL << 32, tsc, timer_target;
 static uint16_t active_irqs, base = 0xe0d0;
 static int      irq = 6, input_attached;
@@ -20,6 +24,17 @@ static struct {
         }                                                              \
     } while (0)
 
+int
+cpu_pc98_vx_bus_active_impl(void)
+{
+    return vx_bus;
+}
+int
+io_board_delays_reads(int m)
+{
+    (void) m;
+    return slow_reads;
+}
 int
 device_get_config_int(const char *key)
 {
@@ -187,6 +202,24 @@ main(void)
     CHECK(!uart.intelligent && !ports[0x330].read && !ports[0x2a20].write);
     mpu401_write(1, 0x3f, &uart);
     CHECK(uart.mode == M_UART && mpu401_read(0, &uart) == MSG_MPU_ACK);
+    /* Every access takes the I/O delay, once: not where the bus or the
+       machine has taken it already. */
+    cycles = 100;
+    mpu401_read(1, &uart);
+    CHECK(cycles == 97);
+    mpu401_write(1, 0x3f, &uart);
+    CHECK(cycles == 94);
+    slow_reads = 1;
+    mpu401_read(1, &uart);
+    CHECK(cycles == 94);
+    mpu401_write(1, 0x3f, &uart);
+    CHECK(cycles == 91);
+    slow_reads     = 0;
+    cpu_pc98_hooks = vx_bus = 1;
+    mpu401_read(1, &uart);
+    mpu401_write(1, 0x3f, &uart);
+    CHECK(cycles == 91);
+    cpu_pc98_hooks = vx_bus = 0;
     mpu401_reset(&uart);
     CHECK(!uart.queue_used && !uart.intelligent);
     for (unsigned choice = 0; choice < 16; choice++) {

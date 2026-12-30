@@ -2074,8 +2074,11 @@ nic_init(const device_t *info)
 static void
 nic_close(void *priv)
 {
-    timer_stop(&((TULIPState *) priv)->aneg_timer);
-    free(priv);
+    TULIPState *s = (TULIPState *) priv;
+
+    timer_stop(&s->aneg_timer);
+    netcard_close(s->nic);
+    free(s);
 }
 
 // clang-format off

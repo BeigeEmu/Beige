@@ -1878,6 +1878,7 @@ rhine_close(void *priv)
     mem_mapping_disable(&dev->mmio_mapping);
     timer_disable(&dev->timer0);
     timer_disable(&dev->timer1);
+    netcard_close(dev->nic);
     free(dev);
 }
 

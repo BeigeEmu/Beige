@@ -44,6 +44,15 @@ With GCC and `BUILD_TESTING=ON`, build `ega_secondary_tests` and run
 It checks secondary switch-sense values and monochrome EGA port isolation;
 it does not boot a machine or test POST.
 
+# Gravis UltraSound voices
+
+Build `gus_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^gus$' --output-on-failure`.
+It sets voices up through the card's ports and checks what the card plays:
+a 16-bit sample with a low byte of 0 is as loud as the 8-bit sample of its
+high byte, and its low byte counts. The rest of the emulator is stubbed; it
+does not boot a machine.
+
 # Everex ISA memory
 
 Build `isamem_everex_tests` with `BUILD_TESTING=ON`, then run
@@ -123,6 +132,15 @@ protection, user permissions, large pages and preservation of prior aborts.
 `CodePageStoreTest` checks which stores to a page holding code mark it dirty: a
 changed value always, an unchanged one only while a block is being compiled.
 These are translation/state checks, not host-performance measurements.
+
+# Network cards
+
+Build `net_3c501_tests`, `net_3c503_tests`, `net_cs8900_tests`,
+`net_i8255x_tests` and `network_reset_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^net_(3c501|3c503|cs8900|i8255x)$|^network_reset$' --output-on-failure`.
+The first four drive a card through its registers; the last checks the number
+each card is attached under after a hard reset, with a controller on the board
+too. None of them needs a guest or a network.
 
 # Network packet buffering
 

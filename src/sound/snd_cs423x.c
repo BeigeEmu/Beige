@@ -772,7 +772,7 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     for (int m = 0; m < len * 2; m += 2)
         cs423x->mic_ring[(cs423x->mic_wr++) & 8191] = (int16_t) ((buffer[m] + buffer[m + 1]) / 2);
     if (cs423x->ad1848.regs[9] & 0x02)
-        rate = cs423x->ad1848.freq;
+        rate = (cs423x->ad1848.rec_freq > 0) ? cs423x->ad1848.rec_freq : cs423x->ad1848.freq;
     else
         rate = cs423x->sb->dsp.sb_freq;
 

@@ -112,6 +112,11 @@ extern int io_turbo_throttle;
 
 extern void io_set_turbo(uint16_t port, int turbo);
 
+/* The machine already takes the I/O delay on byte reads that a card answers
+   (the others only take it when nothing does): a card's read handler that
+   takes it itself leaves it out there. */
+extern int io_board_delays_reads(int m);
+
 extern uint8_t  inb(uint16_t port);
 extern void     outb(uint16_t port, uint8_t val);
 extern uint16_t inw(uint16_t port);
