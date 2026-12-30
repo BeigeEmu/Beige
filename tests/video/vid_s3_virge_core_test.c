@@ -798,6 +798,22 @@ test_wide_clocks(void)
     }
 }
 
+/* SR15 bit 4 without SR18 bit 7: half the pixel rate, so a line takes twice as long. */
+static void
+test_dclk_div2(void)
+{
+    const double hz = pll_hz(40, 3, 1);
+
+    BOTH(pll(40, 3, 1));
+    BOTH(set_mode(1, 80, 0, 0x00, 0));
+    BOTH(seq(0x15, 0x10));
+    run_frames(2);
+    compare_old("SR15 bit 4", book_line(100, 8, (v->chip == S3_TRIO3D2X) ? hz : (hz / 2.0)));
+    BOTH(seq(0x15, 0x00));
+    run_frames(1);
+    compare_old("SR15 bit 4 off", book_line(100, 8, hz));
+}
+
 /* The start address (CR0C, CR0D, CR31 bits 4-5, CR51 bits 0-1, CR69) and the offset's bits 8-9
    (CR51 bits 4-5, CR43 bit 2). */
 static void
@@ -2141,6 +2157,7 @@ main(int argc, char **argv)
             test_enhanced_gr05();
             fill_vram();
             test_wide_clocks();
+            test_dclk_div2();
             test_start();
             test_interlace();
             test_ext_counts();
