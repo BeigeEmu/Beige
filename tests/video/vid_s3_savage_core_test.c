@@ -165,13 +165,14 @@ static uint32_t pc_ram[0x4000];
 uint32_t mem_readl_phys(uint32_t addr) { return ((addr >> 16) == 0x10) ? pc_ram[(addr & 0xffff) >> 2] : 0xffffffff; }
 void mem_writel_phys(uint32_t addr, uint32_t val) { if ((addr >> 16) == 0x10) pc_ram[(addr & 0xffff) >> 2] = val; }
 
-/* The engines' threads: never started. */
+/* The engines' threads: never started. test_savage2000_threads() has their work done when they are waited for. */
+static void (*on_wait)(void);
 event_t *thread_create_event(void) { return (event_t *) &dummy_handle; }
 thread_t *thread_create_named(void (*f)(void *param), void *param, const char *name) { (void) f; (void) param; (void) name; return (thread_t *) &dummy_handle; }
 void thread_destroy_event(event_t *e) { (void) e; }
 int thread_wait(thread_t *t) { (void) t; return 0; }
 void thread_reset_event(event_t *e) { (void) e; }
-int thread_wait_event(event_t *e, int timeout) { (void) e; (void) timeout; return 0; }
+int thread_wait_event(event_t *e, int timeout) { (void) e; (void) timeout; if (on_wait) on_wait(); return 0; }
 void thread_set_event(event_t *e) { (void) e; }
 mutex_t *thread_create_mutex(void) { return (mutex_t *) &dummy_handle; }
 void thread_close_mutex(mutex_t *m) { (void) m; }
@@ -203,11 +204,15 @@ int saa711x_output_ready(void *priv) { (void) priv; return 0; }
 void debug_cmd_set_device_hook(void (*hook)(const char *args)) { (void) hook; }
 
 /* The GPU lane: never opened ("gpu_raster" is 0). */
-savage_gpu_t *savage_gpu_open(uint32_t vram_size) { (void) vram_size; return NULL; }
+savage_gpu_t *savage_gpu_open(uint32_t vram_size, int kind, const uint8_t *vram) { (void) vram_size; (void) kind; (void) vram; return NULL; }
 void savage_gpu_close(savage_gpu_t *g) { (void) g; }
+uint8_t *savage_gpu_pool(savage_gpu_t *g, uint32_t *size) { (void) g; (void) size; return NULL; }
+void savage_gpu_pool_reset(savage_gpu_t *g) { (void) g; }
+const uint8_t *agpgart_bus_ptr(uint32_t addr, uint32_t len) { (void) addr; (void) len; return NULL; }
+uint32_t savage_gpu_pool_at(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_pending(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi) { (void) g; (void) lo; (void) hi; return 0; }
-int savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
+int savage_gpu_add(savage_gpu_t *g, const void *st, const void *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
 int savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out) { (void) g; (void) vram; (void) out; return 0; }
 int savage_gpu_done(const savage_gpu_t *g, int i, uint32_t *lo, uint32_t *hi) { (void) g; (void) i; (void) lo; (void) hi; return 0; }
 void savage_gpu_drop(savage_gpu_t *g) { (void) g; }
@@ -3351,6 +3356,237 @@ test_savage2000_3d(void)
 }
 
 /* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
+/* The render threads. They do not run here: when the card waits for them, the queue is drawn as three
+   workers could, the last one first, each its own bands of everything queued. */
+static savage4_rt_t walk_rt;
+
+static void
+walk_queue(void)
+{
+    const uint32_t from = atomic_load(&walk_rt.w[0].head), to = atomic_load(&walk_rt.tail);
+
+    for (int w = 2; w >= 0; w--) {
+        for (uint32_t j = from; j != to; j++) {
+            const savage2000_job_t *job = &walk_rt.jobs2k[j & (S2KRT_RING - 1)];
+
+            savage2000_job(v, job, job->t, w, 3);
+        }
+    }
+    atomic_store(&walk_rt.w[0].head, to);
+}
+
+static void
+walk_open(void)
+{
+    memset(&walk_rt, 0, sizeof(walk_rt));
+    walk_rt.dev      = v;
+    walk_rt.n        = 1;
+    walk_rt.ring     = S2KRT_RING;
+    walk_rt.jobs2k   = (savage2000_job_t *) calloc(S2KRT_RING, sizeof(savage2000_job_t));
+    walk_rt.states   = (savage2000_tri_t *) calloc(S2KRT_STATES, sizeof(savage2000_tri_t));
+    v->s2k_state_new = 1;
+    v->rt            = &walk_rt;
+    on_wait          = walk_queue;
+}
+
+static void
+walk_close(void)
+{
+    savage4_rt_sync(v);
+    free(walk_rt.jobs2k);
+    free(walk_rt.states);
+    v->rt   = NULL;
+    on_wait = NULL;
+}
+
+/* A 2D rectangle to a tiled bitmap of 128 (32 bpp) or 256 pixels: a colour, or a copy. */
+static void
+s3d_rect(uint32_t dst, uint32_t src, uint32_t colour, int sx, int sy, int dx, int dy, int w, int h)
+{
+    const uint32_t hi = s3d_32 ? 0x11200080u : 0x11100100u;
+
+    s3_savage_bci_write(v, src ? 0x4bcc0d40u : 0x4bcc8c00u);
+    if (src) {
+        s3_savage_bci_write(v, src);
+        s3_savage_bci_write(v, hi);
+    }
+    s3_savage_bci_write(v, dst);
+    s3_savage_bci_write(v, hi);
+    s3_savage_bci_write(v, src ? (((uint32_t) sy << 16) | (uint32_t) sx) : colour);
+    s3_savage_bci_write(v, ((uint32_t) dy << 16) | (uint32_t) dx);
+    s3_savage_bci_write(v, ((uint32_t) h << 16) | (uint32_t) w);
+}
+
+#define S3D_FR 0x1c0000u /* a front buffer */
+
+/* Some frames: clears, triangles, a copy to the front, now and then a picture drawn into the texture or a
+   surface of another width. */
+static void
+s3d_frames(int b32)
+{
+    uint32_t seed = 7;
+
+    s3d_init(b32);
+    for (uint32_t a = 0; a < 0x40000; a++)
+        sv->vram[S3D_TX + a] = (uint8_t) ((a * 2654435761u) >> 23);
+    s3d_reg(0x304a, 0xffffffffu);
+    for (int f = 0; f < 12; f++) {
+        s3d_rect(S3D_FB, 0, 0x12345678u * (uint32_t) f, 0, 0, 0, 0, 128, 128);
+        s3d_rect(S3D_ZB, 0, 0x00ffffffu, 0, 0, 0, (f & 1) ? 5 : 0, 128, 100);
+        s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+        s3d_reg(0x416d, 0x00000fa3u);
+        s3d_reg(0x4180, 0x0380ff54u); /* source alpha, 1 less it */
+        s3d_reg(0x41b3, 0x00a00020u); /* texture x diffuse */
+        for (int i = 0; i < 40; i++) {
+            s3d_vtx_t p[3];
+
+            if (!(i % 10))
+                s3d_tex(0, 0x5, 6, 6, (i == 20) ? 6 : 0, S3D_TX + (uint32_t) (i % 20) * 0x400);
+            for (int k = 0; k < 3; k++) {
+                float g[6];
+
+                for (int j = 0; j < 6; j++) {
+                    seed = seed * 1103515245u + 12345u;
+                    g[j] = (float) ((seed >> 8) & 0xffff) / 65536.0f;
+                }
+                p[k] = (s3d_vtx_t) { g[0] * 150 - 10, g[1] * 150 - 10, g[2], g[3] + 0.1f, seed * 77u, 0, g[4] * 3, g[5] * 3, 0, 0 };
+            }
+            if ((f % 4) == 3 && (i == 30)) /* render to the texture, 2 tiles wide */
+                s3d_reg(0x4166, ((S3D_TX >> 4) & 0x7fffffc0u) | (b32 ? 0x80000004u : 2));
+            if (i == 33)
+                s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | (b32 ? 0x80000004u : 4));
+            s3d_draw(0, p, 3);
+        }
+        s3d_rect(S3D_FR, S3D_FB, 0, 0, 0, 0, 0, 128, 128);       /* whole */
+        s3d_rect(S3D_FR, S3D_FB, 0, 3, 40, 10, 40, 70, 20);      /* sideways */
+        if (f == 6)
+            s3d_rect(S3D_FR, S3D_FB, 0, 0, 10, 0, 30, 100, 60);  /* other rows: not in the queue */
+    }
+}
+
+static void
+test_savage2000_threads(void)
+{
+    static uint8_t one[0x100000];
+
+    if (v->chip != SAVAGE_2000)
+        return;
+
+    for (int b32 = 0; b32 < 2; b32++) {
+        fill_vram();
+        s3d_frames(b32);
+        memcpy(one, &sv->vram[S3D_FB], sizeof(one));
+        fill_vram();
+        walk_open();
+        s3d_frames(b32);
+        CHECK(walk_rt.tris > 400, "%d jobs queued", (int) walk_rt.tris);
+        CHECK(walk_rt.waits <= 24, "waited %d times", (int) walk_rt.waits);
+        walk_close();
+        CHECK(!memcmp(one, &sv->vram[S3D_FB], 0x20000), "three workers draw what one draws, %d bpp", b32 ? 32 : 16);
+        CHECK(!memcmp(one + S3D_TX - S3D_FB, &sv->vram[S3D_TX], 0x20000), "... in the texture");
+        CHECK(!memcmp(one + S3D_FR - S3D_FB, &sv->vram[S3D_FR], 0x10000), "... and on the screen");
+    }
+
+    /* What waits and what does not. */
+#define WAITS(n, stmt, what)                                                             \
+    do {                                                                                 \
+        const int before_ = (int) walk_rt.waits;                                         \
+                                                                                         \
+        stmt;                                                                            \
+        CHECK(((int) walk_rt.waits - before_) == (n), what ": %d waits", (int) walk_rt.waits - before_); \
+    } while (0)
+    s3d_init(0);
+    walk_open();
+    s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12));
+    s3d_reg(0x416d, 0x00000fa3u);
+    WAITS(0, s3d_square(0xffffffffu, 0, 0.5f), "the target and the depth buffer");
+    CHECK(walk_rt.nsurf == 2 && walk_rt.tris == 2, "two surfaces: %d", walk_rt.nsurf);
+    WAITS(0, s3d_rect(S3D_ZB, 0, 0xffff, 0, 0, 0, 0, 128, 128), "the depth buffer's clear");
+    WAITS(0, s3d_rect(S3D_FR, S3D_FB, 0, 0, 0, 0, 0, 128, 128), "the copy to the screen");
+    CHECK(walk_rt.tris == 4, "both queued");
+    WAITS(1, s3d_rect(S3D_FR, S3D_FB, 0, 0, 0, 0, 1, 128, 100), "a copy to other rows");
+    s3d_square(0xffffffffu, 0, 0.5f);
+    s3d_reg(0x4166, ((S3D_ZB >> 4) & 0x7fffffc0u) | 8); /* the depth buffer as a target of another width */
+    s3d_reg(0x416c, 0x04010000u | (0x300000 >> 12));
+    s3d_reg(0x416d, 0x00000fa7u);
+    WAITS(1, s3d_square(0xffffffffu, 0, 0.5f), "memory drawn as another surface");
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 4);
+    s3d_tex(0, 0, 6, 6, 6, S3D_ZB);
+    WAITS(1, s3d_square(0xffffffffu, 0, 0.5f), "a texture that queued triangles draw");
+    s3d_tex(0, 0, 6, 6, 6, S3D_TX);
+    s3d_reg(0x4166, ((S3D_ZB >> 4) & 0x7fffffc0u) | 4);
+    WAITS(1, s3d_square(0xffffffffu, 0, 0.5f), "drawing where queued triangles read a texture");
+    CHECK(!walk_rt.inline_tris, "so far all queued");
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 4);
+    s3d_tex(0, 0, 6, 6, 6, S3D_FB);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(walk_rt.why[2] == 2, "its own target as the texture");
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(!walk_rt.why[0], "a texture in system memory is copied for the threads");
+    s3d_tex(0, 0, 15, 15, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    CHECK(walk_rt.why[0] == 2, "one too big for that is drawn in order");
+    s3d_init(0);
+    s3d_reg(0x4166, ((S3D_FB >> 4) & 0x7fffffc0u) | 1);
+    s3d_reg(0x416b, 0x08000000u | (127u << 11) | 255u);
+    {
+        const s3d_vtx_t p[3] = { { 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, { 100, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, { 0, 50, 0, 1, 0, 0, 0, 0, 0, 0 } };
+
+        s3d_draw(0, p, 3);
+    }
+    CHECK(walk_rt.why[1] == 1, "a target narrower than the triangle");
+#undef WAITS
+    walk_close();
+    s3d_init(0);
+}
+
+/* Textures in system memory, which the guest rewrites between two draws, with and without a word to
+   the chip: the threads draw what one core draws. */
+static void
+s3d_system_frames(void)
+{
+    for (int i = 0; i < 4096; i++)
+        pc_ram[i] = (uint32_t) i * 0x01234567u;
+    s3d_init(0);
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+    s3d_rect(S3D_FR, S3D_FB, 0, 0, 0, 0, 0, 128, 128);
+    for (int i = 0; i < 2048; i++)
+        pc_ram[i] ^= 0xffffffffu;
+    s3d_square(0xffffffffu, 0, 0.5f);
+    s3d_rect(S3D_TX, S3D_FB, 0, 0, 0, 0, 0, 128, 128);
+    pc_ram[77] ^= 0x7fff7fffu;
+    s3d_tex(0, 0, 6, 6, 6, 0x100001);
+    s3d_square(0xffffffffu, 0, 0.5f);
+}
+
+static void
+test_savage2000_system(void)
+{
+    static uint8_t one[3][0x10000];
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    fill_vram();
+    s3d_system_frames();
+    memcpy(one[0], &sv->vram[S3D_FR], 0x10000);
+    memcpy(one[1], &sv->vram[S3D_TX], 0x10000);
+    memcpy(one[2], &sv->vram[S3D_FB], 0x10000);
+    CHECK(memcmp(one[0], one[1], 0x8000), "the texture shows");
+    CHECK(memcmp(one[1], one[2], 0x8000), "one word of it too");
+    fill_vram();
+    walk_open();
+    s3d_system_frames();
+    CHECK(!walk_rt.inline_tris, "%d in order", (int) walk_rt.inline_tris);
+    CHECK(v->s2k_npool == 3, "%d copies", v->s2k_npool);
+    walk_close();
+    CHECK(!memcmp(one[0], &sv->vram[S3D_FR], 0x10000), "first picture");
+    CHECK(!memcmp(one[1], &sv->vram[S3D_TX], 0x10000), "after the guest rewrote the texture");
+    CHECK(!memcmp(one[2], &sv->vram[S3D_FB], 0x10000), "after it changed a word");
+    s3d_init(0);
+}
+
 /* The Savage2000's page flip: MeTaL's (bits 22:21) shows the new start at once, the plain one leaves
    it to the retrace; the command behind it is taken either way. */
 static void
@@ -3559,6 +3795,8 @@ main(int argc, char **argv)
         test_line_clip();
         test_savage2000_bci();
         test_savage2000_3d();
+        test_savage2000_threads();
+    test_savage2000_system();
         test_savage2000_flip();
     test_savage2000_scale();
         if (!legacy) {

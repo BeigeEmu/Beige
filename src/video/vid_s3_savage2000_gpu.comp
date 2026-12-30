@@ -1,0 +1,953 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          S3 Savage2000 -- GPU lane shader.
+ *
+ *          savage2000_raster(), savage2000_pixel() and savage2000_rect()
+ *          (vid_s3_savage2000_3d.c) operation for operation, so that the
+ *          bytes are the CPU's. How that is done -- `precise`, corrected
+ *          divides, x86's conversions, the log2f exceptions -- and how a
+ *          batch is laid out in tiles of 8x8 pixels is the Savage3D's and
+ *          Savage4's: see vid_s3_savage_gpu.comp. Unlike there, rectangles
+ *          are in the batch too: clears, and copies between surfaces that
+ *          leave a pixel where it is.
+ *
+ *          Regenerate the SPIR-V header with scripts/regen-savage-gpu-spv.sh
+ *          after changing this file or the math header.
+ *
+ * Authors: Marcos Alves, <xeon4d@gmail.com>
+ *
+ *          Copyright 2026 Marcos Alves
+ */
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 64) in;
+
+#define SAVAGE_GPU_GLSL
+#define SAVAGE_GPU_GLSL_F64
+#include "vid_s3_savage_gpu_math.h"
+#include "vid_ati_rage128_gpu_fdiv.glsl"
+
+/* Records: vid_s3_savage_gpu.h, every field 4 bytes, same order. */
+struct unit_t {
+    int   on, minl, magl, mip, key, levels, umode, vmode;
+    int   set, wlog, hlog, fmt, kind, lod_used;
+    uint  keyval, pal;
+    float lod, su, sv;
+    uint  addr[10];
+};
+
+struct state_t {
+    uint   vram_mask;
+    int    second, dot, nocolour, need_spec;
+    int    pair[2], twin[2];
+    int    need[4], lod_set[4];
+    int    d32, dtiles, dither;
+    uint   dbase;
+    int    z32, ztiles, zuse, zwrite, sten, wbuf, zbias;
+    uint   zbase;
+    float  wscale;
+    uint   dtest, stencil, blend, last, factor, fog;
+    uint   dith[4], fogtab[16];
+    uint   arg[8], scale;
+    uint   less_c[2], less_a[2], mul_c, mul_a;
+    unit_t tex[4];
+};
+
+struct tri_t {
+    uint  state;
+    int   minx, maxx, miny, maxy;
+    uint  flags;      /* 1, 2, 4: pixels on this edge are in; 8 fill, 16 copy */
+    uint  area[2];
+    uint  ex[6], ey[6];
+    uint  step[12];
+    float ax[3], ay[3];
+    float z[3], w[3];
+    uint  diff[3], spec[3];
+    uint  tc[24];     /* floats, [set][vertex][u, v]; a rectangle: colour, then its surfaces */
+};
+
+struct tile_t {
+    uint tx, ty, first, count;
+};
+
+layout(std430, binding = 0) buffer Vram { uint vram[]; };
+layout(std430, binding = 1) readonly buffer Arena { uint arena[]; };
+layout(std430, binding = 2) readonly buffer States { state_t S[]; };
+layout(std430, binding = 3) readonly buffer Tris { tri_t T[]; };
+layout(std430, binding = 4) readonly buffer Entries { uint E[]; };
+layout(std430, binding = 5) readonly buffer Tiles { tile_t TL[]; };
+
+layout(push_constant) uniform Push {
+    uint ntiles;
+    uint log2_n;
+    uint log2_keys;
+    uint log2_vals;
+} pc;
+
+uint st; /* the state of the triangle being drawn */
+uint vmask;
+
+/* ---------------------------------------------------------------- */
+/* Memory                                                           */
+/* ---------------------------------------------------------------- */
+
+uint
+vrd8(uint a)
+{
+    a &= vmask;
+    return (vram[a >> 2] >> ((a & 3u) << 3)) & 0xffu;
+}
+
+uint
+vrd16(uint a)
+{
+    a = a & vmask & ~1u;
+    return (vram[a >> 2] >> ((a & 2u) << 3)) & 0xffffu;
+}
+
+uint
+vrd32(uint a)
+{
+    return vram[(a & vmask) >> 2];
+}
+
+/* A texture's memory: VRAM, or with bit 31 the arena. */
+uint
+trd32(uint a)
+{
+    if ((a & 0x80000000u) != 0u)
+        return arena[(a & 0x7fffffffu) >> 2];
+    return vrd32(a);
+}
+
+uint
+trd16(uint a)
+{
+    return (trd32(a) >> ((a & 2u) << 3)) & 0xffffu;
+}
+
+uint
+trd8(uint a)
+{
+    return (trd32(a) >> ((a & 3u) << 3)) & 0xffu;
+}
+
+void
+vwr8(uint a, uint v)
+{
+    uint sh = (a & 3u) << 3;
+
+    atomicAnd(vram[a >> 2], ~(0xffu << sh));
+    atomicOr(vram[a >> 2], (v & 0xffu) << sh);
+}
+
+void
+vwr16(uint a, uint v)
+{
+    uint sh = (a & 2u) << 3;
+
+    atomicAnd(vram[a >> 2], ~(0xffffu << sh));
+    atomicOr(vram[a >> 2], (v & 0xffffu) << sh);
+}
+
+void
+vwr32(uint a, uint v)
+{
+    vram[a >> 2] = v;
+}
+
+/* savage2000_tiled_addr */
+uint
+tiled_addr(uint base, int tiles, uint xb, uint y, int bpp)
+{
+    int  shift = (bpp == 4) ? 2 : (bpp - 1);
+    uint px    = xb >> shift;
+    int  tws   = 7 - shift;
+    uint row   = y >> 5;
+    uint tile  = row * uint(tiles) + (px >> tws);
+    uint blk   = (((y & 31u) >> 3) << (tws - 3)) + ((px & ((1u << tws) - 1u)) >> 3);
+
+    if ((tiles & 1) == 0)
+        tile ^= row & 1u;
+    return base + (tile << 12) + blk * uint(bpp << 6) + ((((y & 7u) << 3) + (px & 7u)) << shift) + (xb & uint(bpp - 1));
+}
+
+/* ---------------------------------------------------------------- */
+/* Texels                                                           */
+/* ---------------------------------------------------------------- */
+
+/* savage2000_tiles[]: wl, hl, wmin, hmin, low, xs, xn, ys, yn */
+const int TILE[45] = int[45](
+    7, 6, 4, 4, 3, 2, 2, 2, 2,
+    6, 6, 4, 3, 0, 0, 4, 0, 3,
+    6, 6, 4, 3, 4, 2, 2, 2, 1,
+    6, 5, 3, 3, 1, 0, 3, 0, 3,
+    5, 5, 3, 3, 2, 0, 3, 0, 3);
+
+uint
+texel_off(int kind, int wlog, int hlog, uint u, uint v)
+{
+    int  k     = kind * 9;
+    int  twl   = TILE[k], thl = TILE[k + 1];
+    int  xs0   = TILE[k + 5], xn = TILE[k + 6], ys0 = TILE[k + 7], yn = TILE[k + 8];
+    int  wl    = max(min(wlog, twl), TILE[k + 2]);
+    int  hl    = max(min(hlog, thl), TILE[k + 3]);
+    uint tiles = (wlog > wl) ? (1u << (wlog - wl)) : 1u;
+    int  pos   = TILE[k + 4];
+    int  xs    = xs0 + xn;
+    int  ys    = ys0 + yn;
+    uint off;
+
+    if ((wlog <= 1) && (hlog <= 1))
+        u += ((wlog != 0) || (hlog != 0)) ? 4u : 6u;
+
+    off = ((u >> xs0) & ((1u << xn) - 1u)) << pos;
+    pos += xn;
+    off |= ((v >> ys0) & ((1u << yn) - 1u)) << pos;
+    pos += yn;
+    off |= ((u & ((1u << wl) - 1u)) >> xs) << pos;
+    pos += wl - xs;
+    off |= ((v & ((1u << hl) - 1u)) >> ys) << pos;
+    pos += hl - ys;
+    off += ((v >> hl) * tiles + (u >> wl)) << pos;
+    if ((wlog > twl) && (hlog > thl))
+        off ^= ((v >> hl) & 1u) << 12;
+    return off;
+}
+
+uint
+c565(uint c)
+{
+    uint r = (c >> 11) & 0x1fu, g = (c >> 5) & 0x3fu, b = c & 0x1fu;
+    return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+uint
+c1555(uint c)
+{
+    uint r = (c >> 10) & 0x1fu, g = (c >> 5) & 0x1fu, b = c & 0x1fu;
+    return (((c & 0x8000u) != 0u) ? 0xff000000u : 0u) | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+}
+
+uint
+c4444(uint c)
+{
+    return (((c >> 12) & 0xfu) * 0x11000000u) | (((c >> 8) & 0xfu) * 0x110000u) | (((c >> 4) & 0xfu) * 0x1100u) | ((c & 0xfu) * 0x11u);
+}
+
+uint
+dxt1_texel(uint colors, uint indices, int u, int v, bool four)
+{
+    uint c0 = colors & 0xffffu;
+    uint c1 = colors >> 16;
+    uint a  = c565(c0);
+    uint b  = c565(c1);
+    uint i  = (indices >> ((((v & 3) << 2) + (u & 3)) << 1)) & 3u;
+    uint o  = 0xff000000u;
+
+    if (i == 0u)
+        return a;
+    if (i == 1u)
+        return b;
+    if ((c0 <= c1) && !four && (i == 3u))
+        return 0u;
+    for (int sh = 0; sh < 24; sh += 8) {
+        uint ca = (a >> sh) & 0xffu;
+        uint cb = (b >> sh) & 0xffu;
+        uint c;
+
+        if ((c0 > c1) || four)
+            c = (i == 2u) ? ((2u * ca + cb) / 3u) : ((ca + 2u * cb) / 3u);
+        else
+            c = (ca + cb) / 2u;
+        o |= c << sh;
+    }
+    return o;
+}
+
+uint
+s3tc_alpha(uint a, int fmt, int u, int v)
+{
+    int i = ((v & 3) << 2) + (u & 3);
+
+    if (fmt == 8)
+        return ((trd8(a + uint(i >> 1)) >> ((i & 1) << 2)) & 0x0fu) * 0x11u;
+    uint     a0  = trd8(a);
+    uint     a1  = trd8(a + 1u);
+    uint64_t idx = uint64_t(trd16(a + 2u)) | (uint64_t(trd32(a + 4u)) << 16);
+    uint     k   = uint((idx >> (i * 3)) & uint64_t(7u));
+
+    if (k == 0u)
+        return a0;
+    if (k == 1u)
+        return a1;
+    if (a0 > a1)
+        return ((8u - k) * a0 + (k - 1u) * a1) / 7u;
+    if (k == 6u)
+        return 0u;
+    if (k == 7u)
+        return 255u;
+    return ((6u - k) * a0 + (k - 1u) * a1) / 5u;
+}
+
+/* savage2000_texel */
+uint
+texel(int n, int level, int u, int v, out uint raw)
+{
+    int  wl   = S[st].tex[n].wlog, hl = S[st].tex[n].hlog;
+    int  lv   = min(level, max(max(wl, hl) - 2, 0));
+    int  wlog = max(wl - level, 0);
+    int  hlog = max(hl - level, 0);
+    int  fmt  = S[st].tex[n].fmt;
+    uint a    = (S[st].tex[n].addr[lv] & ~0xfu) + texel_off(S[st].tex[n].kind, wlog, hlog, uint(u), uint(v));
+    uint c;
+
+    switch (fmt) {
+        case 1:
+        case 2:
+        case 7:
+            c   = trd8(a);
+            c   = vrd16((S[st].tex[n].pal & ~0xfu) + (c << 1));
+            raw = c;
+            return (fmt == 1) ? c565(c) : ((fmt == 2) ? c1555(c) : c4444(c));
+        case 4:
+        case 5:
+        case 6:
+            c   = trd16(a);
+            raw = c;
+            return (fmt == 4) ? c1555(c) : ((fmt == 5) ? c4444(c) : c565(c));
+        case 3:
+            c = trd32(a);
+            break;
+        case 8:
+        case 9:
+            c = dxt1_texel(trd32(a + 8u), trd32(a + 12u), u, v, true);
+            c = (c & 0xffffffu) | (s3tc_alpha(a, fmt, u, v) << 24);
+            break;
+        case 0:
+        case 10:
+            c = dxt1_texel(trd32(a), trd32(a + 4u), u, v, false);
+            break;
+        case 12:
+            c = 0xff000000u | (trd8(a) * 0x010101u);
+            break;
+        case 14:
+            c = trd8(a) * 0x01010101u;
+            break;
+        case 15:
+            c = (trd8(a) << 24) | 0xffffffu;
+            break;
+        default:
+            c = trd8(a);
+            c = (((c >> 4) * 0x11u) << 24) | (((c & 0x0fu) * 0x11u) * 0x010101u);
+            break;
+    }
+    raw = ((c >> 8) & 0xf800u) | ((c >> 5) & 0x07e0u) | ((c >> 3) & 0x001fu);
+    return c;
+}
+
+int
+wrap(int t, int size, int mode)
+{
+    if (mode == 1)
+        return (t < 0) ? 0 : ((t >= size) ? (size - 1) : t);
+    if (mode == 2) {
+        t &= (size << 1) - 1;
+        return (t >= size) ? ((size << 1) - 1 - t) : t;
+    }
+    return t & (size - 1);
+}
+
+/* savage2000_sample. The fetches are in a loop that is not unrolled, so
+   that texel() is built once (see vid_s3_savage_gpu.comp). */
+uint
+tex_sample(int n, int level, float u, float v, bool linear)
+{
+    int           tw    = 1 << max(S[st].tex[n].wlog - level, 0);
+    int           th    = 1 << max(S[st].tex[n].hlog - level, 0);
+    int           um    = S[st].tex[n].umode, vm = S[st].tex[n].vmode;
+    bool          key   = S[st].tex[n].key != 0;
+    precise float fu    = u * float(tw);
+    precise float fv    = v * float(th);
+    bool          keyed = false;
+    int           cu[5], cv[5];
+    uint          t[5];
+    int           first = 1, last = 5;
+    uint          a = 0u, b = 0u, o = 0u;
+
+    if (!(abs(fu) < 1.0e8) || !(abs(fv) < 1.0e8)) {
+        fu = 0.0;
+        fv = 0.0;
+    }
+    if (key || !linear) {
+        cu[0] = wrap(sg_f2i(floor(fu)), tw, um);
+        cv[0] = wrap(sg_f2i(floor(fv)), th, vm);
+        first = 0;
+    }
+    if (linear) {
+        int u0, v0;
+
+        fu = fu - 0.5;
+        fv = fv - 0.5;
+        u0 = sg_f2i(floor(fu));
+        v0 = sg_f2i(floor(fv));
+        {
+            precise float fa = (fu - float(u0)) * 256.0;
+            precise float fb = (fv - float(v0)) * 256.0;
+
+            a = sg_f2u(fa);
+            b = sg_f2u(fb);
+        }
+        cu[1] = wrap(u0, tw, um);
+        cv[1] = wrap(v0, th, vm);
+        cu[2] = wrap(u0 + 1, tw, um);
+        cv[2] = cv[1];
+        cu[3] = cu[1];
+        cv[3] = wrap(v0 + 1, th, vm);
+        cu[4] = cu[2];
+        cv[4] = cv[3];
+    } else
+        last = 1;
+
+    [[dont_unroll]] for (int k = first; k < last; k++) {
+        uint r;
+
+        t[k] = texel(n, level, cu[k], cv[k], r);
+        if ((k == 0) && key)
+            keyed = (r & 0xffffu) == S[st].tex[n].keyval;
+    }
+    if (!linear)
+        return keyed ? (t[0] & 0xffffffu) : t[0];
+
+    for (int sh = 0; sh < 32; sh += 8) {
+        uint c0 = (t[1] >> sh) & 0xffu, c1 = (t[2] >> sh) & 0xffu;
+        uint c2 = (t[3] >> sh) & 0xffu, c3 = (t[4] >> sh) & 0xffu;
+        uint top = c0 * (256u - a) + c1 * a;
+        uint bot = c2 * (256u - a) + c3 * a;
+
+        o |= (((top * (256u - b) + bot * b + 0x8000u) >> 16) & 0xffu) << sh;
+    }
+    return keyed ? (o & 0xffffffu) : o;
+}
+
+/* ---------------------------------------------------------------- */
+/* Colours: blue, green, red, alpha, as the CPU's four lanes         */
+/* ---------------------------------------------------------------- */
+
+uvec4
+lanes(uint c)
+{
+    return uvec4(c & 0xffu, (c >> 8) & 0xffu, (c >> 16) & 0xffu, c >> 24);
+}
+
+uint
+pack(uvec4 c)
+{
+    c = min(c, uvec4(255u));
+    return c.x | (c.y << 8) | (c.z << 16) | (c.w << 24);
+}
+
+/* (t + 127) / 255, for t up to 255 x 255 */
+uvec4
+div255(uvec4 t)
+{
+    t += 127u;
+    return (t + 1u + (t >> 8)) >> 8;
+}
+
+uvec4
+mul(uvec4 a, uvec4 b)
+{
+    return div255(a * b);
+}
+
+/* savage2000_arg, from a word: colour source 2:0, alpha source 6:4, 8 the
+   colour is the source's alpha, 9 and 10 colour and alpha are kept, 11 and
+   12 turned round */
+uvec4
+arg_get(uint a, uvec4 src[8])
+{
+    uvec4 c = src[a & 7u];
+    uvec4 r;
+
+    if ((a & 0x100u) != 0u)
+        c = c.wwww;
+    r.xyz = ((a & 0x200u) != 0u) ? c.xyz : uvec3(0u);
+    r.w   = ((a & 0x400u) != 0u) ? src[(a >> 4) & 7u].w : 0u;
+    if ((a & 0x800u) != 0u)
+        r.xyz ^= 255u;
+    if ((a & 0x1000u) != 0u)
+        r.w ^= 255u;
+    return r;
+}
+
+/* savage2000_combine */
+uvec4
+combine(int c, uvec4 src[8], bool dotp)
+{
+    int   i = c * 4;
+    ivec4 v;
+
+    if (dotp) {
+        ivec3 b = ivec3(src[S[st].arg[1] & 7u].xyz) * 2 - 255;
+        ivec3 g = ivec3(src[S[st].arg[2] & 7u].xyz) * 2 - 255;
+        int   n = b.x * g.x + b.y * g.y + b.z * g.z;
+
+        return uvec4((n <= 0) ? 0u : min(uint(n) / 255u, 255u));
+    }
+    v = ivec4(mul(arg_get(S[st].arg[i], src), arg_get(S[st].arg[i + 1], src))
+              + mul(arg_get(S[st].arg[i + 2], src), arg_get(S[st].arg[i + 3], src)));
+    v -= ivec4(ivec3(int(S[st].less_c[c])), int(S[st].less_a[c]));
+    return uvec4(clamp(v, ivec4(0), ivec4(255)));
+}
+
+uvec4
+blend_factor(int mode, uvec4 s, uvec4 d)
+{
+    switch (mode) {
+        case 0:
+            return uvec4(0u);
+        case 1:
+            return uvec4(255u);
+        case 2:
+            return s;
+        case 3:
+            return s ^ 255u;
+        case 4:
+            return s.wwww;
+        case 5:
+            return s.wwww ^ 255u;
+        case 6:
+            return d.wwww;
+        case 7:
+            return d.wwww ^ 255u;
+        case 8:
+            return d;
+        case 9:
+            return d ^ 255u;
+        default:
+            return uvec4(uvec3(min(s.w, d.w ^ 255u)), 255u);
+    }
+}
+
+bool
+compare(uint func, uint a, uint b)
+{
+    switch (func) {
+        case 0u:
+            return false;
+        case 1u:
+            return a < b;
+        case 2u:
+            return a == b;
+        case 3u:
+            return a <= b;
+        case 4u:
+            return a > b;
+        case 5u:
+            return a != b;
+        case 6u:
+            return a >= b;
+        default:
+            return true;
+    }
+}
+
+uint
+stencil_op(uint op, uint s, uint ref)
+{
+    switch (op) {
+        case 1u:
+            return 0u;
+        case 2u:
+            return ref;
+        case 3u:
+            return (s < 255u) ? (s + 1u) : 255u;
+        case 4u:
+            return (s != 0u) ? (s - 1u) : 0u;
+        case 5u:
+            return ~s & 0xffu;
+        case 6u:
+            return (s + 1u) & 0xffu;
+        case 7u:
+            return (s - 1u) & 0xffu;
+        default:
+            return s;
+    }
+}
+
+/* the host's log2f: the series, or the exception the host listed */
+float
+log2x(float x)
+{
+    uint k  = floatBitsToUint(x);
+    uint lo = 0u, hi = pc.log2_n;
+
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1;
+        uint km  = arena[pc.log2_keys + mid];
+
+        if (km == k)
+            return uintBitsToFloat(arena[pc.log2_vals + mid]);
+        if (km < k)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    return sg_log2_base(x);
+}
+
+uint
+dither(uint r, uint g, uint b, int x, int y)
+{
+    int      i  = ((y & 3) << 2) | (x & 3);
+    uint64_t w  = uint64_t(S[st].dith[0]) | (uint64_t(S[st].dith[1]) << 32);
+    uint     d3 = uint(w >> (i * 3)) & 7u;
+    uint     d2 = (S[st].dith[3] >> (i * 2)) & 3u;
+
+    r = (r - (r >> 5) + d3) >> 3;
+    g = (g - (g >> 6) + d2) >> 2;
+    b = (b - (b >> 5) + d3) >> 3;
+    return (r << 11) | (g << 5) | b;
+}
+
+/* ---------------------------------------------------------------- */
+/* savage2000_pixel, after its depth test                            */
+/* ---------------------------------------------------------------- */
+
+void
+shade(int x, int y, float depth, bool zpass, uint zaddr, uint zval, uint zcur, float uv[8], float lod[4], uvec4 diff, uvec4 spec)
+{
+    uint  sten  = S[st].stencil;
+    uint  blend = S[st].blend;
+    uint  last  = S[st].last;
+    uint  fog   = S[st].fog;
+    uint  scur  = zcur >> 24;
+    bool  second = S[st].second != 0;
+    uvec4 src[8];
+    uvec4 cur = diff;
+
+    zcur &= 0xffffffu;
+    src[0] = src[1] = src[7] = uvec4(255u);
+    src[2] = diff;
+    src[3] = lanes(S[st].factor);
+    src[4] = spec;
+    src[5] = uvec4(0u);
+    src[6] = uvec4(0u);
+
+    [[dont_unroll]] for (int n = 0; n < (second ? 4 : 2); n++) {
+        int           c     = n >> 1;
+        int           which = n & 1;
+        float         l     = lod[n];
+        int           level = 0;
+        bool          lin   = S[st].tex[n].minl != 0;
+        bool          pair  = S[st].pair[c] != 0;
+        bool          mip   = S[st].tex[n].mip != 0;
+        int           top   = S[st].tex[n].levels - 1;
+        precise float frac  = 0.0;
+
+        if (which == 0)
+            src[6] = uvec4(0u);
+        src[which] = uvec4(255u);
+        if (S[st].tex[n].on != 0) {
+            if (l <= 0.0)
+                lin = S[st].tex[n].magl != 0;
+            else if (mip) {
+                if (pair) {
+                    level = (l >= float(top)) ? top : sg_f2i(l);
+                    frac  = (l >= float(top)) ? 0.0 : (l - float(level));
+                    level = min(level + which, top);
+
+                    precise float f = frac * 255.0 + 0.5;
+                    src[6] = uvec4(sg_f2u(f) & 0xffu);
+                } else {
+                    precise float f = l + 0.5;
+                    level = (l >= float(top)) ? top : min(sg_f2i(f), top);
+                }
+            }
+            if ((which != 0) && (S[st].twin[c] != 0) && ((l <= 0.0) || !mip || !pair))
+                src[1] = src[0];
+            else {
+                int set = S[st].tex[n].set * 2;
+
+                src[which] = lanes(tex_sample(n, level, uv[set], uv[set + 1], lin));
+            }
+        }
+        if (which != 0) {
+            if (c != 0)
+                src[5] = cur;
+            cur = combine(c, src, (c == 0) && (S[st].dot != 0));
+            if (!second)
+                src[5] = cur;
+        }
+    }
+
+    /* the last step */
+    cur = mul(cur, arg_get(S[st].scale, src));
+    cur = min(cur * uvec4(uvec3(S[st].mul_c), S[st].mul_a), uvec4(255u));
+    if ((last & 0x80u) != 0u)
+        cur.xyz = min(cur.xyz + src[4].xyz, uvec3(255u));
+
+    if (((blend & 0x400000u) != 0u) && !compare((blend >> 23) & 7u, cur.w, (blend >> 8) & 0xffu))
+        return;
+
+    if ((fog & 0x08000000u) != 0u) {
+        uint f;
+
+        if (((fog >> 28) & 3u) == 2u)
+            f = src[4].w;
+        else {
+            /* dividing by the range is multiplying by a power of two */
+            float         m   = float(1u << ((fog >> 24) & 7u));
+            precise float pos = (depth - (1.0 - uintBitsToFloat((127u - ((fog >> 24) & 7u)) << 23))) * m * 64.0;
+            int           idx = (pos > 0.0) ? ((pos < 63.0) ? int(pos) : 63) : 0;
+
+            f = (S[st].fogtab[idx >> 2] >> ((idx & 3) << 3)) & 0xffu;
+        }
+        cur.xyz = div255(cur * f + lanes(fog) * (255u - f)).xyz;
+    }
+
+    if (S[st].zuse != 0) {
+        if (S[st].sten != 0) {
+            uint ref  = (S[st].dtest >> 16) & 0xffu;
+            uint rmsk = (sten >> 4) & 0xffu;
+            uint wmsk = (sten >> 12) & 0xffu;
+            bool ok   = compare(sten & 7u, ref & rmsk, scur & rmsk);
+            uint op   = (sten >> (!ok ? 20 : (zpass ? 26 : 23))) & 7u;
+            uint news = (scur & ~wmsk) | (stencil_op(op, scur, ref) & wmsk);
+
+            zpass = zpass && ok;
+            if (news != scur) {
+                vwr32(zaddr, (news << 24) | zcur);
+                scur = news;
+            }
+        }
+        if (!zpass)
+            return;
+        if (S[st].zwrite != 0) {
+            if (S[st].z32 != 0)
+                vwr32(zaddr, (scur << 24) | zval);
+            else
+                vwr16(zaddr, zval);
+        }
+    }
+    if (S[st].nocolour != 0)
+        return;
+
+    bool d32   = S[st].d32 != 0;
+    uint daddr = tiled_addr(S[st].dbase, S[st].dtiles, uint(x) << (d32 ? 2 : 1), uint(y), d32 ? 4 : 2) & vmask;
+    int  dm    = int(blend & 0xfu);
+    int  sm    = int((blend >> 4) & 0xfu);
+    uint o;
+
+    if ((dm != 0) || (sm != 1)) {
+        uvec4 d = lanes(d32 ? vrd32(daddr) : c565(vrd16(daddr)));
+
+        cur = mul(cur, blend_factor(sm, cur, d)) + mul(d, blend_factor(dm, cur, d));
+    }
+    o = pack(cur);
+    if (d32)
+        vwr32(daddr, o);
+    else if (S[st].dither != 0)
+        vwr16(daddr, dither((o >> 16) & 0xffu, (o >> 8) & 0xffu, o & 0xffu, x, y));
+    else
+        vwr16(daddr, ((o >> 8) & 0xf800u) | ((o >> 5) & 0x07e0u) | ((o >> 3) & 0x001fu));
+}
+
+/* ---------------------------------------------------------------- */
+/* savage2000_raster at one pixel                                    */
+/* ---------------------------------------------------------------- */
+
+#define TD(f, i) DFROMBITS((uint64_t(T[t].f[(i) * 2 + 1]) << 32) | uint64_t(T[t].f[(i) * 2]))
+
+#define TC(i)    uintBitsToFloat(T[t].tc[i])
+
+/* a weighted sum of three over q */
+float
+mean3(dbl ew[3], dbl q, float a, float b, float c)
+{
+    return D2F(DDIV(DADD(DADD(DMUL(ew[0], DF(a)), DMUL(ew[1], DF(b))), DMUL(ew[2], DF(c))), q));
+}
+
+uvec4
+colour(dbl ew[3], dbl q, uint c0, uint c1, uint c2)
+{
+    uvec4 o;
+
+    [[dont_unroll]] for (int k = 0; k < 4; k++) {
+        int           sh = k * 8;
+        precise float f  = mean3(ew, q, float((c0 >> sh) & 0xffu), float((c1 >> sh) & 0xffu), float((c2 >> sh) & 0xffu)) + 0.5;
+
+        o[k] = uint(clamp(sg_f2i(f), 0, 255));
+    }
+    return o;
+}
+
+void
+draw_pixel(uint t, int x, int y)
+{
+    dbl   area = TD(area, 0);
+    uint  fl   = T[t].flags;
+    int   minx = T[t].minx;
+    dbl   e[3], ew[3], q;
+    float w[3];
+    float uv[8]  = float[8](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    float lod[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    float depth;
+    uint  zaddr = 0u, zval = 0u, zcur = 0u;
+    bool  zpass = true;
+    uvec4 diff = uvec4(0u), spec = uvec4(0u);
+
+    for (int i = 0; i < 3; i++) {
+        dbl ex = TD(ex, i);
+        dbl er = DSUB(DMUL(TD(ey, i), DSUB(DI(y), DF(T[t].ay[i]))), DMUL(DNEG(ex), DSUB(DI(minx), DF(T[t].ax[i]))));
+
+        e[i] = DADD(er, DMUL(ex, DI(x - minx)));
+        if (DLT0(e[i]) || (DEQ0(e[i]) && ((fl & (1u << i)) == 0u)))
+            return;
+    }
+
+    st    = T[t].state;
+    vmask = S[st].vram_mask;
+    for (int i = 0; i < 3; i++) {
+        w[i]  = T[t].w[i];
+        e[i]  = DDIV(e[i], area);
+        ew[i] = DMUL(e[i], DF(w[i]));
+    }
+    q     = DADD(DADD(ew[0], ew[1]), ew[2]);
+    depth = D2F(DADD(DADD(DMUL(e[0], DF(T[t].z[0])), DMUL(e[1], DF(T[t].z[1]))), DMUL(e[2], DF(T[t].z[2]))));
+    if (S[st].wbuf != 0) {
+        float rhw = D2F(q);
+
+        depth = (rhw > 0.0) ? fdiv_cr(S[st].wscale, rhw) : 1.0;
+    }
+
+    if (S[st].zuse != 0) {
+        bool  z32  = S[st].z32 != 0;
+        int   zmax = z32 ? 16777215 : 65535;
+        float d    = (depth > 0.0) ? ((depth < 1.0) ? depth : 1.0) : 0.0;
+        int   zi   = int(DMUL(DF(d), DI(zmax))) - S[st].zbias;
+
+        zval  = uint(clamp(zi, 0, zmax));
+        zaddr = tiled_addr(S[st].zbase, S[st].ztiles, uint(x) << (z32 ? 2 : 1), uint(y), z32 ? 4 : 2) & vmask;
+        zcur  = z32 ? vrd32(zaddr) : vrd16(zaddr);
+        zpass = compare(S[st].dtest & 7u, zval, zcur & 0xffffffu);
+        if (!zpass && (S[st].sten == 0))
+            return;
+    }
+
+    if ((S[st].nocolour == 0) || ((S[st].blend & 0x400000u) != 0u)) {
+        diff = colour(ew, q, T[t].diff[0], T[t].diff[1], T[t].diff[2]);
+        if (S[st].need_spec != 0)
+            spec = colour(ew, q, T[t].spec[0], T[t].spec[1], T[t].spec[2]);
+
+        [[dont_unroll]] for (int k = 0; k < 4; k++) {
+            float du[6];
+            int   c = k * 6;
+
+            if (S[st].need[k] == 0)
+                continue;
+            /* the pixel's coordinates, then the next one's to the right and below */
+            [[dont_unroll]] for (int m = 0; m < ((S[st].lod_set[k] != 0) ? 3 : 1); m++) {
+                dbl b[3], bq;
+
+                for (int i = 0; i < 3; i++)
+                    b[i] = (m == 0) ? ew[i] : DMUL(DADD(e[i], TD(step, (m - 1) * 3 + i)), DF(w[i]));
+                bq            = (m == 0) ? q : DADD(DADD(b[0], b[1]), b[2]);
+                du[m * 2]     = mean3(b, bq, TC(c), TC(c + 2), TC(c + 4));
+                du[m * 2 + 1] = mean3(b, bq, TC(c + 1), TC(c + 3), TC(c + 5));
+            }
+            uv[k * 2]     = du[0];
+            uv[k * 2 + 1] = du[1];
+            if (S[st].lod_set[k] == 0)
+                continue;
+            precise float dux = du[2] - du[0], dvx = du[3] - du[1];
+            precise float duy = du[4] - du[0], dvy = du[5] - du[1];
+
+            [[dont_unroll]] for (int n = 0; n < 4; n++) {
+                float         su = S[st].tex[n].su, sv = S[st].tex[n].sv;
+                precise float ra, rb, l;
+
+                if ((S[st].tex[n].on == 0) || (S[st].tex[n].set != k) || (S[st].tex[n].lod_used == 0))
+                    continue;
+                ra = dux * dux * su * su + dvx * dvx * sv * sv;
+                rb = duy * duy * su * su + dvy * dvy * sv * sv;
+                ra = (ra > rb) ? ra : rb;
+                l  = -32.0;
+                if (ra > 0.0)
+                    l = 0.5 * log2x(ra) + S[st].tex[n].lod;
+                lod[n] = l;
+            }
+        }
+    }
+    shade(x, y, depth, zpass, zaddr, zval, zcur, uv, lod, diff, spec);
+}
+
+/* savage2000_rect at one pixel: tc[] has the colour, bytes a pixel and the
+   memory mask, then base, tiles a row (0: linear) and bytes a row of the
+   target and of the source */
+uint
+rect_addr(uint t, int i, int x, int y, int bpp)
+{
+    uint base  = T[t].tc[i];
+    int  tiles = int(T[t].tc[i + 1]);
+
+    if (tiles != 0)
+        return tiled_addr(base, tiles, uint(x * bpp), uint(y), bpp) & vmask;
+    return (base + uint(y) * T[t].tc[i + 2] + uint(x * bpp)) & vmask;
+}
+
+void
+rect_pixel(uint t, int x, int y)
+{
+    uint c   = T[t].tc[0];
+    int  bpp = int(T[t].tc[1]);
+    uint a;
+
+    vmask = T[t].tc[2];
+    a     = rect_addr(t, 3, x, y, bpp);
+    if ((T[t].flags & 16u) != 0u) {
+        uint s = rect_addr(t, 6, x, y, bpp);
+
+        c = (bpp == 4) ? vrd32(s) : ((bpp == 2) ? vrd16(s) : vrd8(s));
+    }
+    if (bpp == 4)
+        vwr32(a, c);
+    else if (bpp == 2)
+        vwr16(a, c);
+    else
+        vwr8(a, c);
+}
+
+void
+main()
+{
+    uint gi = gl_WorkGroupID.y * 32768u + gl_WorkGroupID.x;
+
+    if (gi >= pc.ntiles)
+        return;
+
+    tile_t tl = TL[gi];
+    int    x  = int(tl.tx * 8u + (gl_LocalInvocationID.x & 7u));
+    int    y  = int(tl.ty * 8u + (gl_LocalInvocationID.x >> 3));
+
+    for (uint i = 0u; i < tl.count; i++) {
+        uint t = E[tl.first + i];
+
+        if ((x < T[t].minx) || (x > T[t].maxx) || (y < T[t].miny) || (y > T[t].maxy))
+            continue;
+        if ((T[t].flags & 24u) != 0u)
+            rect_pixel(t, x, y);
+        else
+            draw_pixel(t, x, y);
+    }
+}

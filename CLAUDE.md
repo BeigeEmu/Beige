@@ -965,7 +965,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   clears the flag). A line's count is its pixels, one more with bit 26; S3's Windows 98 Savage4 driver 4.11.01.8007
   adds an end pixel of its own (its Windows 2000 driver doesn't).
   2026-12-29 (branch `savage2000-3d-cpu`, register list `3D registers.md` beside the report above): the Savage2000's stage 4,
-  3D on one host core, `vid_s3_savage2000_3d.c` (its registers and pipeline are its own; no GPU lane or render threads yet, no
+  3D on one host core, `vid_s3_savage2000_3d.c` (its registers and pipeline are its own; no
   transform and lighting: S3's drivers do that on the CPU unless forced). `savage2000_state()` turns the unit 4 registers into
   a draw state, `savage2000_combine()` runs the two combiners. What the drivers don't tell and pictures settled: flat shading takes
   the last vertex (S3's Direct3D drivers rotate only some triangle lists for it, so FLATSTRP, and FLATGOUR on Windows 98, differ:
@@ -978,6 +978,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   only when the vertices lack the second's set (trilinear filtering); with both sets it is embossing. `C8000000h` is the scaled copy. Not emulated: draws with indices (88h; no driver sends them), the copy's
   mirror and key styles. Checked on XEON3DPC with VIDTEX's Direct3D and OpenGL cases on Windows 98 SE and 2000, Unreal
   Tournament (MeTaL), Quake II and III (OpenGL) and 3DMark 2000 (Direct3D).
+  2026-12-30 (branch `savage2000-speed`, section 14 of that report): stage 5, speed. "3D rendering" (`gpu_raster`) works on the Savage2000
+  as on the Savage4: 0 one core, 2 render threads (`savage4_rt_*`, shared), 1 the host GPU, every pixel the same in all three
+  (`SAVAGE_3D_VERIFY=1`). The threads' queue also takes 2D that touches none of its rows. The lane has a kernel for it
+  (`vid_s3_savage2000_gpu.comp`) and sends its batches in parts: up to `SG_SLOTS` (3) in flight, a part at 768 triangles once the GPU
+  has room, at most `SG_PARTS` (64) between flushes; `away` marks the pages the GPU has newer. Textures in system (AGP) memory are
+  copied level by level into a 40 MB pool (`savage2000_pool_*`; on the GPU the lane's own staging memory) and compared with the
+  guest's memory again at every new state and draw command, since a game may rewrite one between two draws; a full pool syncs and
+  starts over. A change to `savage2000_state()`, the combiners or the triangle loop must go into the kernel too, and be run under
+  `SAVAGE_3D_VERIFY` in both modes.
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,
