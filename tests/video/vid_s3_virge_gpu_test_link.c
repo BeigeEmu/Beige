@@ -113,7 +113,9 @@ STUB_FUNC(svga_render_32bpp_lowres)
 STUB_FUNC(svga_render_8bpp_highres)
 STUB_FUNC(svga_render_8bpp_lowres)
 STUB_FUNC(svga_render_blank)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_set_ramdac_type)
+#endif
 STUB_FUNC(svga_vert_int_active)
 #ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_vert_int_crtc_write)
@@ -142,7 +144,9 @@ STUB_DATA(video_15to32)
 STUB_DATA(video_16to32)
 #endif
 STUB_FUNC(video_clamp_vram)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(video_force_resize_set_monitor)
+#endif
 STUB_FUNC(video_inform_card)
 STUB_FUNC(video_timing_update)
 STUB_DATA(video_timing_generation)

@@ -75,6 +75,8 @@ uint8_t svga_in(uint16_t addr, void *priv) { return 0x01; } /* 3C3h of a card wi
 void mem_mapping_disable(mem_mapping_t *map) { map->enable = 0; }
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void svga_recalctimings(svga_t *svga) { }
+void svga_set_ramdac_type(svga_t *svga, int type) { }
+void video_force_resize_set_monitor(uint8_t res, monitor_t *monitor) { (void) res; (void) monitor; }
 void svga_vert_int_crtc_write(svga_t *svga) { }
 /* The engine reports with events and an interrupt. Nothing waits for them here. */
 void pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state) { }
@@ -882,6 +884,37 @@ test_vga_enable(void)
     }
 }
 
+/* CR3A bit 4 selects the 8 bpp picture by itself and leaves GR05 alone (DB019-B p. 18-10), as in vid_s3.c. */
+static void
+test_enhanced_256(void)
+{
+    static const uint8_t gr05[] = { 0x00, 0x10, 0x40 };
+
+    for (size_t c = 0; c < NUM_CHIPS; c++) {
+        int ok = 1;
+
+        for (size_t i = 0; i < sizeof(gr05); i++) {
+            reset_engine(chips[c].chip);
+            virge.svga.priv       = &virge;
+            virge.svga.miscout    = 0x01;
+            virge.svga.crtc[0x38] = 0x48;
+            virge.svga.bpp        = 8;
+            virge.svga.gdcreg[5]  = gr05[i];
+
+            crtc_w(0x3a, 0x15);
+            virge.svga.render = NULL;
+            s3_virge_recalctimings(&virge.svga);
+            ok &= (virge.svga.gdcreg[5] == gr05[i]) && !virge.svga.lowres && (virge.svga.render == svga_render_8bpp_highres);
+
+            crtc_w(0x3a, 0x05);
+            virge.svga.render = NULL;
+            s3_virge_recalctimings(&virge.svga);
+            ok &= (virge.svga.gdcreg[5] == gr05[i]) && virge.svga.lowres && (virge.svga.render == NULL);
+        }
+        report("CR3A", "bit 4", chips[c].name, ok);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -890,6 +923,7 @@ main(int argc, char **argv)
     test_vectors();
     test_polygon_left_end();
     test_mem_port();
+    test_enhanced_256();
     test_own_mode_uv();
     test_own_mode_log_d();
     test_timing_locks();

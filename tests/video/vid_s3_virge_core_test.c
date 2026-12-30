@@ -719,6 +719,34 @@ test_formats(void)
     }
 }
 
+/* CR3A bit 4 selects the enhanced modes by itself: the same pictures whatever GR05 bits 5-6 say, and it
+   leaves GR05 alone. */
+static void
+test_enhanced_gr05(void)
+{
+    static const uint8_t gr05[] = { 0x00, 0x10, 0x40 };
+    char                 what[64];
+
+    BOTH(pll(40, 3, 1));
+    for (unsigned g = 0; g < sizeof(gr05); g++) {
+        for (unsigned f = 0; f < 3; f += 2) { /* 8 and 16 bpp */
+            const int bpp = fmts[f].bpp;
+            const int off = (640 * bytes_of(bpp) + 64) / 8;
+
+            snprintf(what, sizeof(what), "%d bpp, GR05 %02x", bpp, gr05[g]);
+            BOTH(set_mode(byte_dclk(bpp) ? 2 : 1, off, 0x100, fmts[f].cr67, 0));
+            BOTH(crtc(0x3a, 0x00));
+            BOTH(gdc(5, gr05[g]));
+            BOTH(crtc(0x3a, 0x10));
+            CHECK(sv->gdcreg[5] == gr05[g], "GR05 after CR3A: %02x, not %02x", sv->gdcreg[5], gr05[g]);
+            run_frames(2);
+            compare_old(what, 0.0);
+            picture(bpp, 0x400, (uint32_t) off * 8, 640, 480, what);
+        }
+    }
+    BOTH(gdc(5, 0x40));
+}
+
 /* CR43 bit 7: a character clock of 16 DCLKs (at 8 bpp: 16 pixels); the GX2's and MX's SR18 bit 7:
    two pixels a DCLK at 8 bpp. */
 static void
@@ -2110,6 +2138,7 @@ main(int argc, char **argv)
         test_linear();
         if (!legacy) {
             test_formats();
+            test_enhanced_gr05();
             fill_vram();
             test_wide_clocks();
             test_start();
