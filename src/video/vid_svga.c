@@ -93,9 +93,12 @@ svga_move_pri(const svga_t *from, svga_t *to)
 
 /* Whether the primary SVGA, on the first monitor, shows text: Graphics
    Controller register 06h bit 0 and Attribute Controller register 10h bit 0
-   both clear, as svga_recalctimings() decides. For text, *base is the start
-   of the memory map that GR06 bits 3-2 select. Returns 1 for text, 0 for
-   graphics, and -1 without such an SVGA. */
+   both clear, as svga_recalctimings() decides. For text, *base is where the
+   shown screen starts: the memory map that GR06 bits 3-2 select, plus the
+   CRTC start address (registers 0Ch-0Dh, in character cells). That start is
+   the BIOS's page offset (0:44Eh) as long as only the BIOS sets it, but a
+   console that scrolls by moving it, as Linux's does, leaves 0:44Eh behind.
+   Returns 1 for text, 0 for graphics, and -1 without such an SVGA. */
 int
 svga_text_mode(uint32_t *base)
 {
@@ -106,7 +109,7 @@ svga_text_mode(uint32_t *base)
         return -1;
     if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1))
         return 0;
-    *base = map_base[(svga->gdcreg[6] >> 2) & 3];
+    *base = map_base[(svga->gdcreg[6] >> 2) & 3] + ((((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) << 1);
     return 1;
 }
 
