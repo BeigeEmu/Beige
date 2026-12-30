@@ -53,6 +53,8 @@ int mouse_timed = 1;
    without the host UI capturing the pointer. */
 int mouse_automation          = 0;
 static _Atomic(monitor_t *) mouse_input_monitor;
+static atomic_int           mouse_nudge_out;  /* mouse_nudge(): two steps this way are due, */
+static atomic_int           mouse_nudge_back; /* then these */
 
 monitor_t *
 mouse_get_input_monitor(void)
@@ -461,6 +463,33 @@ mouse_moved(void)
     return ret;
 }
 
+/* Beige: have the machine's mouse move two steps in x and back again (Guest Tools: OS/2
+   redraws a pointer its agent moved only when the mouse moves; one step will not do).
+   While one of them is still due nothing is added: that one brings the redraw. */
+void
+mouse_nudge(int dir)
+{
+    if (!atomic_load(&mouse_nudge_out) && !atomic_load(&mouse_nudge_back))
+        atomic_store(&mouse_nudge_out, (dir < 0) ? -1 : 1);
+}
+
+/* Put the next step of a nudge in, once the one before (or the host's own motion) is sent.
+   A quarter over, so that scaling cannot round it down. */
+static void
+mouse_nudge_step(void)
+{
+    int out;
+    int back;
+
+    if (mouse_moved())
+        return;
+    if ((out = atomic_exchange(&mouse_nudge_out, 0)) != 0) {
+        mouse_x = mouse_scale_coord_x(2.25 * out, 0);
+        atomic_store(&mouse_nudge_back, -out);
+    } else if ((back = atomic_exchange(&mouse_nudge_back, 0)) != 0)
+        mouse_x = mouse_scale_coord_x(2.25 * back, 0);
+}
+
 int
 mouse_state_changed(void)
 {
@@ -474,6 +503,7 @@ mouse_state_changed(void)
     mouse_delta_b = (b ^ mouse_old_b);
     mouse_old_b   = b;
 
+    mouse_nudge_step();
     ret = mouse_moved() || ((ATOMIC_LOAD(mouse_z) != 0) && wheel) || ((ATOMIC_LOAD(mouse_w) != 0) && hwheel) ||
           (mouse_delta_b & b_mask);
 

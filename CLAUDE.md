@@ -721,7 +721,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   clipboard directions, autostart). A DOS agent was tried and shelved at the owner's request
   (source kept outside the repo, `guest-tools-dos-wip`; notes: INT 33h
   function 04h raises no motion event, so event-driven programs like EDIT need a real motion
-  packet; a hook must `iret`, not `retf 2`, or the caller keeps interrupts off). debug_cmd
+  packet; a hook must `iret`, not `retf 2`, or the caller keeps interrupts off).
+  `os2/gtos2.c`: GTOS2.EXE for OS/2 Warp 3 and later, eComStation and ArcaOS (PM, 32-bit, Open Watcom
+  `-bt=os2`; `wrc` binds the icon after the link, wlink ignores `option resource` for LX): pointer and text
+  clipboard (UCONV.DLL for the code page), a small window with both switches, `/install` copies it to
+  `<boot>:\OS2` and puts an object in `<WP_START>`. A thread paces the polls (PM timers tick at 31 ms). OS/2
+  draws a pointer moved by WinSetPointerPos only at the next real mouse motion, of 2 units or more:
+  the agent says so in POLL (`GT_STATE_NUDGE`) and `mouse_nudge()` moves the mouse two steps and back. A
+  full-screen session is told by QSV_FOREGROUND_FS_SESSION (low byte; not always 1 on the desktop) and the
+  switch list's program type. A window's children move with its top edge, so they are placed on WM_SIZE.
+  debug_cmd
   `gt pointer x y` / `gt buttons mask` / `gt motion dx dy` / `gt clip text` (`|` = new line;
   switches to a stand-in host clipboard and logs the guest's) / `gt state`.
   Files (device option `files`, on; follows the clipboard's directions; `GT_FEAT_FILES`, agent cap

@@ -398,6 +398,8 @@ gt_cmd_poll(guest_tools_t *dev)
     state = gt_get_u32(dev->req);
     atomic_store(&gt_pointer_ready, (dev->features & GT_FEAT_POINTER) && (state & GT_STATE_POINTER));
     atomic_store(&gt_last_poll, plat_get_ticks());
+    if ((state & GT_STATE_NUDGE) && atomic_load(&gt_pointer_ready))
+        mouse_nudge(((atomic_load(&gt_pointer) >> 16) > (GT_POINTER_MAX / 2)) ? -1 : 1); /* never off an edge */
     atomic_store(&gt_drag_out, (dev->features & GT_FEAT_FILES) && (dev->features & GT_FEAT_CLIP_OUT) &&
                                (state & GT_STATE_DRAG_OUT));
 
