@@ -112,6 +112,9 @@ typedef struct n9_3d_ctx_t {
     int       s3_pos;      /* its place in the pattern, and in the repeats of a bit */
     int       s3_rep;
     int       clipped;     /* Series 3: a pixel of the command fell to the clip rectangle */
+    int       moved;       /* Series 3: the command left a place for a PLINE to start at: */
+    int       last_x;
+    int       last_y;
     int       pending;     /* a batch is being gathered or is in flight */
     struct n9_3d_batch_t *b; /* the batch and the GPU lane, NULL: everything at once on the CPU */
 } n9_3d_ctx_t;
