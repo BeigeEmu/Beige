@@ -59,6 +59,16 @@ opPAVGUSB(UNUSED(uint32_t fetchdat))
 
     return 0;
 }
+/*Truncated to a signed doubleword, saturated to 7FFFFFFFh/80000000h*/
+static inline int32_t
+pf2id_convert(float f)
+{
+    if (f >= 2147483648.0f)
+        return INT32_MAX;
+    if (f <= -2147483648.0f || isnan(f))
+        return INT32_MIN;
+    return (int32_t) f;
+}
 static int
 opPF2ID(UNUSED(uint32_t fetchdat))
 {
@@ -67,8 +77,8 @@ opPF2ID(UNUSED(uint32_t fetchdat))
 
     MMX_GETSRC();
 
-    dst->sl[0] = (int32_t) src.f[0];
-    dst->sl[1] = (int32_t) src.f[1];
+    dst->sl[0] = pf2id_convert(src.f[0]);
+    dst->sl[1] = pf2id_convert(src.f[1]);
 
     MMX_SETEXP(cpu_reg);
 

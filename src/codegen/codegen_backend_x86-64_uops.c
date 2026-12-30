@@ -3604,9 +3604,16 @@ codegen_PF2ID(codeblock_t *block, uop_t *uop)
     int src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
     if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
+        host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
         host_x86_LDMXCSR(block, &cpu_state.trunc_fp_control);
         host_x86_CVTPS2DQ_XREG_XREG(block, dest_reg, src_reg_a);
         host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+        /*2^31 and above saturate to 7FFFFFFFh. CVTPS2DQ gives 80000000h for
+          them: where the source is not negative and the result is, every bit
+          is flipped*/
+        host_x86_PANDN_XREG_XREG(block, REG_XMM_TEMP, dest_reg);
+        host_x86_PSRAD_XREG_IMM(block, REG_XMM_TEMP, 31);
+        host_x86_PXOR_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
     }
 #    ifdef RECOMPILER_DEBUG
     else
