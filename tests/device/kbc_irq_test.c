@@ -4,6 +4,8 @@
 uint64_t tsc;
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int isa_cycles;
+int cpu_isa_speed;
+CPU *cpu_s;
 
 static unsigned keyboard_irqs, auxiliary_irqs;
 static pc_timer_t background_timer;
