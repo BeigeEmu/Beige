@@ -1537,6 +1537,7 @@ build_link_routine(codeblock_t *block, const int one)
     static const uint8_t jmp_r15[3]   = { 0x41, 0xff, 0xe7 };       /*JMP R15*/
     static const uint8_t load_xlat[4] = { 0x49, 0x8b, 0x14, 0xd3 }; /*MOV RDX, [R11 + RDX*8]*/
     int32_t *miss[LINK_MAX_MISS];
+    int32_t *time_miss[2];
     int      nr_miss = 0;
     int32_t *nmi_set;
     int32_t *nmi_ok;
@@ -1683,10 +1684,10 @@ build_link_routine(codeblock_t *block, const int one)
         rx_rm(block, 0, 1, 0x8b, REG_R9, REG_R9, 0);
     }
     rx_rr(block, 0, 1, 0x29, REG_R10, REG_R9); /*SUB R9, R10: no overflow, both below 2^63*/
-    miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
+    time_miss[0] = rx_jcc(block, LX_CC_LE);
     /*Slice not used up*/
     rx_rr(block, 0, 0, 0x85, REG_R14, REG_R14);
-    miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
+    time_miss[1] = rx_jcc(block, LX_CC_LE);
 
     /*Paging and cache-disable bits as when the slot was filled. R9D = them
       from here on, R12D = phys_page*/
@@ -1795,6 +1796,15 @@ build_link_routine(codeblock_t *block, const int one)
     host_x86_POP(block, REG_RBP);
     host_x86_POP(block, REG_RBX);
     host_x86_RET(block);
+
+    /*Beige: a timer due or the turn over, and nothing else: the slot is right
+      as it is, so none is returned and the C loop has nothing to look at in
+      codegen_link_patch(). BEIGE_JIT_STATS wants it for the reason*/
+    for (int c = 0; c < 2; c++)
+        rx_patch(time_miss[c], rx_here());
+    if (!codegen_jit_stats)
+        rx_rr(block, 0, 0, 0x31, REG_RAX, REG_RAX);
+    rx_patch(rx_jmp(block), miss_dest);
 
     /*nmi set: miss if nmi_mask, or bit 1 (an NMI from the local APIC, not
       gated by port 70h), and nmi_enable too. R9 = nmi*/
