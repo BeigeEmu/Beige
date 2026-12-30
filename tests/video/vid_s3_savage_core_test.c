@@ -3497,6 +3497,14 @@ tl_send(void)
     }
 }
 
+/* The near and the far plane, as Z in eye space. */
+static void
+tl_planes(float n, float f)
+{
+    s3d_reg(0x416e, s3d_f(n));
+    s3d_reg(0x416f, s3d_f(f));
+}
+
 /* Unit matrices, a viewport over 128 x 128, no lights. */
 static void
 tl_init(int bits32, uint32_t stages)
@@ -3511,6 +3519,7 @@ tl_init(int bits32, uint32_t stages)
     for (int i = 0; i < 4; i++)
         tl_mv[i][i] = tl_proj[i][i] = 1.0f;
     tl_send();
+    tl_planes(0.0f, 1.0f);
     for (uint32_t i = 0; i < 9; i++)
         s3d_reg(0x4110 + i, (i % 4) ? 0 : s3d_f(1.0f));
     for (uint32_t i = 0; i < 5; i++)
@@ -3527,6 +3536,7 @@ tl_perspective(void)
     tl_proj[3][2] = 1.0f;
     tl_proj[3][3] = 0.0f;
     tl_send();
+    tl_planes(1.0f, 9.0f);
 }
 
 /* X, Y, Z, normal, diffuse, one coordinate pair, as S3's Direct3D driver sends them. */
@@ -3751,6 +3761,7 @@ test_savage2000_tl(void)
             tl_proj[1][1] = 1.0f;
             tl_proj[1][2] = 1.0f; /* 64 / -64 times W */
             tl_send();
+            tl_planes(-1.0f, -9.0f);
             s3d_reg(0x412f, 0);
             s3d_reg(0x4130, 0x4e800000u);
             s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
@@ -3768,6 +3779,48 @@ test_savage2000_tl(void)
             }
             bad = tl_differ(b32 ? 1 : 0x21, 256, &drawn);
             CHECK(bad <= 4 && drawn > 1000, "OpenGL's matrices: %d pixels of %d differ", bad, drawn);
+            /* The same, all of the projection scaled down, as S3's driver for Windows 98 sends it. */
+            tl_init(b32, 0x1f);
+            tl_proj[3][2] = -0x1p-30f;
+            tl_proj[3][3] = 0.0f;
+            tl_proj[2][2] = (-10.0f / 8.0f - 1.0f) * 0x1p-30f;
+            tl_proj[2][3] = -18.0f / 8.0f * 0x1p-30f;
+            tl_proj[0][0] = tl_proj[1][1] = tl_proj[1][2] = 0x1p-30f;
+            tl_send();
+            tl_planes(-1.0f, -9.0f);
+            s3d_reg(0x412f, 0);
+            s3d_reg(0x4130, 0x4e800000u);
+            s3d_reg(0x416c, 0x02030000u | (S3D_ZB >> 12) | (b32 ? 0x80000000u : 0));
+            s3d_clear(0, 0);
+            tl_draw(1, g, 4);
+            bad = tl_differ(b32 ? 1 : 0x21, 256, &drawn);
+            CHECK(bad <= 4 && drawn > 1000, "a projection scaled down: %d pixels of %d differ", bad, drawn);
+            /* A depth range of 1 to 1, as S3's OpenGL drivers send it for a sky: Z the far plane's distance
+               at every vertex. All of it is drawn, at a depth of 1.0. */
+            tl_proj[3][2] = -1.0f;
+            tl_proj[2][2] = 0.0f;
+            tl_proj[2][3] = 9.0f;
+            tl_proj[0][0] = tl_proj[1][1] = tl_proj[1][2] = 1.0f;
+            tl_send();
+            s3d_reg(0x4130, 0x4f000000u);
+            s3d_clear(0, 0);
+            tl_draw(1, g, 4);
+            bad = 0;
+            for (int i = 0; i < 128 * 128; i++) {
+                const uint32_t c = s3d_get(i & 127, i >> 7);
+
+                bad += !s3d_near(c, tl_shot[0][i], b32 ? 1 : 0x21) || (c && (s3d_getz(i & 127, i >> 7) != (b32 ? 0xffffffu : 0xffffu)));
+            }
+            CHECK(bad <= 4, "a sky at the far plane: %d pixels differ", bad);
+            /* The planes cut it where they say, whatever its depth: Z -3 is at row 64. */
+            tl_planes(-1.0f, -3.0f);
+            s3d_clear(0, 0);
+            tl_draw(1, g, 4);
+            CHECK(s3d_get(64, 40) && s3d_get(64, 62) && !s3d_get(64, 66) && !s3d_get(64, 78), "a sky cut at the far plane");
+            tl_planes(-3.0f, -9.0f);
+            s3d_clear(0, 0);
+            tl_draw(1, g, 4);
+            CHECK(!s3d_get(64, 40) && !s3d_get(64, 62) && s3d_get(64, 66) && s3d_get(64, 78), "a sky cut at the near plane");
         }
     }
 

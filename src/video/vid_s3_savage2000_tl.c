@@ -24,6 +24,10 @@
  *            4110h-4118h  the normals' matrix, three for each of X, Y, Z
  *            411Ch-412Bh  projection matrix, as 4100h
  *            412Ch-4130h  viewport: X scale and offset, Y scale and offset, Z scale (2^31: depth 1.0)
+ *            416Eh, 416Fh the near and the far plane, as Z in eye space: 1 and 20 from Direct3D, -1 and -20
+ *                         from OpenGL. What lies between them is kept whatever its depth comes to, and the
+ *                         depth stops at 0 and 1.0: S3's OpenGL drivers send a sky (a depth range of 1 to
+ *                         1) with a depth of 1.0 at the far plane and more in front of it
  *            4181h bit 7  the specular colour is added at the end, so it is worked out
  *
  *          The formulas are those of S3's own drivers, which light on the processor what the chip cannot.
@@ -70,6 +74,14 @@ savage2000_tl_state(savage_t *dev, savage2000_tl_t *t)
     /* A viewer infinitely far off looks along +Z in Direct3D's eye space and along -Z in OpenGL's. No
        register says which: the projection's W does. */
     t->view = (t->proj[3][2] < 0.0f) ? 1.0f : -1.0f;
+    /* The least W that is in front of the eye goes by the matrix: S3's OpenGL driver for Windows 98 scales
+       all of it by 2^-30 or so. */
+    t->zclip[0] = savage_float(S2K3D(0x416e));
+    t->zclip[1] = savage_float(S2K3D(0x416f));
+    t->wmin     = 0.0f;
+    for (int i = 0; i < 4; i++)
+        t->wmin = MAX(t->wmin, fabsf(t->proj[3][i]));
+    t->wmin = ((t->stages & 8) && (t->wmin > 0.0f)) ? (t->wmin * 1e-6f) : 1e-6f;
     savage2000_tl_rgb(t->base, S2K3D(0x40f8), S2K3D(0x40f9));
     for (int n = 0; n < t->nlights; n++) {
         const uint32_t     *r = &S2K3D(0x4000 + n * 0x20);
@@ -203,6 +215,7 @@ savage2000_tl_vertex(const savage2000_tl_t *t, savage2000_vtx_t *v, const float 
             savage2000_tl_light(t, p, m, v);
     } else if (t->lit)
         savage2000_tl_light(t, p, n, v);
+    v->ez = p[2];
     if (t->stages & 8) {
         savage2000_tl_mul(t->proj, p, q);
         memcpy(p, q, sizeof(p));
@@ -232,7 +245,6 @@ savage2000_tl_project(const savage2000_tl_t *t, savage2000_vtx_t *v, float half)
 /* How far inside a plane a vertex in clip space is. 0 is in front of the eye, whatever the clipping
    says: nothing else can be divided. 3 to 6 are the sides of a square so large that only triangles
    the coordinates could not hold are cut by it. */
-#define S2K_TL_WMIN  1e-6f
 #define S2K_TL_GUARD 32768.0f
 
 static float
@@ -242,11 +254,14 @@ savage2000_tl_dist(const savage2000_tl_t *t, const savage2000_vtx_t *v, int plan
 
     switch (plane) {
         case 0:
-            return v->w - S2K_TL_WMIN;
+            return v->w - t->wmin;
         case 1:
-            return v->z;
-        case 2: /* the depth ends at 2^31, also where OpenGL's driver keeps half of its range in the matrix */
-            return v->w - v->z * t->vp[4] * 0x1p-31f;
+        case 2:
+            /* Vertices sent in clip space have no Z in eye space. No driver sends them so: a guess. */
+            if (!(t->stages & 8))
+                return (plane == 1) ? v->z : (v->w - v->z * t->vp[4] * 0x1p-31f);
+            g = (plane == 1) ? (v->ez - t->zclip[0]) : (t->zclip[1] - v->ez);
+            return (t->zclip[1] < t->zclip[0]) ? -g : g;
         case 3:
         case 4:
             g = v->x * t->vp[0] + v->w * t->vp[1];
@@ -315,6 +330,7 @@ savage2000_tl_triangle(savage_t *dev, const savage2000_tl_t *t, const savage2000
                     o->y    = a->y + (b->y - a->y) * f;
                     o->z    = a->z + (b->z - a->z) * f;
                     o->w    = a->w + (b->w - a->w) * f;
+                    o->ez   = a->ez + (b->ez - a->ez) * f;
                     o->diff = savage2000_tl_mix(a->diff, b->diff, f);
                     o->spec = savage2000_tl_mix(a->spec, b->spec, f);
                     for (int s = 0; s < 4; s++) {

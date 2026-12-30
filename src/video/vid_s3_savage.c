@@ -251,6 +251,7 @@ typedef struct {
     float    x, y, z, w;
     uint32_t diff, spec;
     float    tc[4][2];
+    float    ez; /* Z in eye space, for the clipping of its transform */
 } savage2000_vtx_t;
 
 /* A texture level's address: the texel sizes have their own tiles and their own order inside one. */
@@ -325,7 +326,8 @@ typedef struct {
     int                stages, lit, local, specular, nlights;
     float              mv[4][4], nm[3][3], proj[4][4];
     float              vp[5];
-    float              base[3], power, view;
+    float              base[3], power, view, wmin;
+    float              zclip[2];
     uint32_t           alpha;
     savage2000_light_t light[8];
 } savage2000_tl_t;
@@ -5082,7 +5084,7 @@ savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
     else if ((index >> 12) != 4)
         s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
     else {
-        if ((index <= 0x4130) || (index == 0x4164) || (index == 0x4181))
+        if ((index <= 0x4130) || (index == 0x4164) || (index == 0x416e) || (index == 0x416f) || (index == 0x4181))
             dev->s2k_tl_dirty = 1;
         if (index > 0x4130)
             dev->s2k_3d_dirty = 1;
