@@ -3,7 +3,7 @@
 #define main pc98_floppy_base_main
 #include "pc98_floppy_test.c"
 #undef main
-#include <86box/fdd_imd.h>
+#include <beige/fdd_imd.h>
 
 #define IMAGE_NAME "fdd-imd-generated.imd"
 #define TRACKS     80
