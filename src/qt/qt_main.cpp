@@ -929,6 +929,12 @@ main(int argc, char *argv[])
 
     QTimer headless_signals;
     if (headless) {
+#ifdef Q_OS_WINDOWS
+        /* A program with a window has no console of its own: without its
+           terminal's, Ctrl+C never gets here. Before signal(), since attaching
+           to a console drops the handlers set until then. */
+        AttachConsole(ATTACH_PARENT_PROCESS);
+#endif
         signal(SIGINT, headless_signal_handler);
         signal(SIGTERM, headless_signal_handler);
 #ifdef SIGHUP

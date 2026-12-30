@@ -1533,7 +1533,8 @@ usage:
     }
 
 #ifndef USE_SDL_UI
-    if ((strlen(vmm_path) != 0) && !vmm_disabled) {
+    const int vmm_requested = (vmm_path[0] != '\0');
+    if (vmm_requested && !vmm_disabled) {
         /* -E specified on the command line. */
         start_vmm = 1;
     } else {
@@ -1543,8 +1544,10 @@ usage:
         vmm_path[sizeof(vmm_path) - 1] = '\0';
     }
 
-    /* Headless, there is nobody to use the manager or the settings dialog. */
-    if (headless && (start_vmm || settings_only)) {
+    /* Headless, there is nobody to use the manager or the settings dialog.
+       --vmmpath is refused with the manager disabled too, instead of starting
+       the machine of the current folder. */
+    if (headless && (start_vmm || vmm_requested || settings_only)) {
         fprintf(stderr, "--headless runs a machine: give it with --vmpath or a configuration file, "
                         "without --vmmpath or --settings.\n");
         return 0;
