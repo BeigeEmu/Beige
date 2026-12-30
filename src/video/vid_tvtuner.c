@@ -57,6 +57,7 @@ static const tuner_info_t tuner_info[TUNER_COUNT] = {
     [TUNER_PHILIPS_FM1236]   = { "Philips FM1236 (NTSC M, FM)",       45750, 1 },
     [TUNER_PINNACLE_TSA5523] = { "Pinnacle TSA5523M tuner (PAL, FM)", 38900, 1 },
     [TUNER_SAMSUNG_TCPN2121] = { "Samsung TCPN 2121P30A (NTSC M)",    45750, 0 },
+    [TUNER_ALPS_TSBH1]       = { "Alps TSBH1 (NTSC M)",               45750, 0 },
 };
 
 #define FM_IF_KHZ 10700
@@ -125,6 +126,24 @@ tvtuner_band(const tvtuner_t *t)
     return TV_BAND_TV;
 }
 
+/* From 86Box: the TSBH1 selects its band with ports P3-P0, as S3 Live's RFMTUNER.INI programs them: 01h the low band
+   (cable channels 2-6, 95-99, 14 and 15), 02h the middle one (16-22, 7-13, 23-47), 08h the high one (48 and up).
+   Outside the band it is set to it receives nothing. */
+static int
+tvtuner_alps_band_ok(const tvtuner_t *t, int khz)
+{
+    switch (t->ports & 0x0f) {
+        case 0x01:
+            return khz < 135000;
+        case 0x02:
+            return (khz >= 130000) && (khz < 370000);
+        case 0x08:
+            return khz >= 360000;
+        default:
+            return 0;
+    }
+}
+
 int
 tvtuner_freq(const tvtuner_t *t)
 {
@@ -135,6 +154,8 @@ tvtuner_freq(const tvtuner_t *t)
     osc = ((int64_t) t->divider * tvtuner_step_hz(t)) / 1000; /* kHz */
     if (tvtuner_band(t) == TV_BAND_FM)
         return (int) (osc - FM_IF_KHZ);
+    if ((t->type == TUNER_ALPS_TSBH1) && !tvtuner_alps_band_ok(t, (int) (osc - t->if_khz)))
+        return 0;
     return (int) (osc - t->if_khz);
 }
 

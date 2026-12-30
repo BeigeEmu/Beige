@@ -438,3 +438,34 @@ variant selectors, the None ROM address, and board operation without a mapping.
 These check the documented functional subset; they are not a conformance claim
 for every WD33C93B target-mode command, queued concurrent I/O, or nanosecond
 bus timing.
+
+# Tape drives
+
+`fdd_tape_tests` (`ctest -R '^fdd_tape$'`) checks that a floppy tape drive is
+timed with the data rate of its controller. `scsi_tape_tests` (`-R
+'^scsi_tape$'`, not on Windows) writes to a SCSI tape kept in a file and to one
+that is a block device.
+
+# DiskOnChip
+
+Build `nand_tests`, `diskonchip_tests`, `diskonchip_format_tests`, `isarom_tests` and `ts3x00_diskonchip_tests` with `BUILD_TESTING=ON`, then run `ctest --test-dir build --output-on-failure -R '^(nand|diskonchip|diskonchip_format|isarom|ts3x00_diskonchip)$'`.
+
+They cover the NAND flash and its image file, the controller, what is in a new chip, and the sockets of the ISA ROM cards and of the TS-3x00 boards. They need no firmware files: the tests make their own.
+
+# PC-98
+
+Build `tests/all` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build --output-on-failure -R '^(pc98_|PC98_118_DeviceConfig$|Upd7220$|sc98$|wd33c93b$)'`.
+`Upd7220` checks the model-specific reset, cursor and write-mask behaviour of
+the uPD7220, uPD7220A and uPD72020, extended addressing, external sync and
+dual-port VRAM timing; `pc98_graphics` checks both GDCs of each PC-98 model
+with the character generator, EGC and PEGC, and the vector and arc cursor masks
+against uPD72020 measurements. `pc98_bios_patch_sasi_rom` exists
+only when `roms/machines/pc9801/sasi.rom` is there at configure time.
+
+The GDCs' microcode option ("Use GDC microcode", off by default) needs your
+own `roms/video/upd7220/upd7220.bin`: 256 bytes, 128 little-endian 14-bit
+words, CRC32 `b984efea`. Without it the emulator logs so and uses its own
+command processor. The tests use small synthetic programs; for the checks with
+the ROM set `UPD7220_TEST_ROM` to its absolute path and run
+`ctest --test-dir build -R '^(Upd7220|pc98_graphics|pc98_video_mapping)$'`.

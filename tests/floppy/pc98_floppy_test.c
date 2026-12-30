@@ -562,10 +562,13 @@ device_add_params(UNUSED(const device_t *device), UNUSED(void *params))
 }
 
 static int startup_density_config;
+static int initialize_memory_switch_config;
 
 int
-machine_get_config_int(UNUSED(char *name))
+machine_get_config_int(char *name)
 {
+    if (!strcmp(name, "initialize_memory_switch"))
+        return initialize_memory_switch_config;
     return startup_density_config;
 }
 
@@ -2081,12 +2084,14 @@ test_rtc_reset(void)
     io_out(0x20, 0x19);
     CHECK(!(io_in(0x33) & 1));
     io_out(0x22, 0x10);
-    io_out(0x128, 0x01);
+    io_out(0x128, 0x81);
     io_out(0x20, 0x04); /* 64 Hz timing pulse */
     io_out(0x20, 0x0c);
     pc_timer_t *tp = &b.rtc->tp_timer;
     CHECK(timer_is_enabled(tp));
-    picint(1u << 15);
+    fire(tp);
+    fire(tp);
+    CHECK(asserted_irqs & (1u << 15));
     /* The configurator's B1h turns 0128h off; a reset turns it back on. */
     io_out(0x411, 0xb1);
     io_out(0x413, 0x00);
@@ -2096,6 +2101,64 @@ test_rtc_reset(void)
     CHECK(io_in(0x22) == 0 && io_in(0x128) == 0);
     CHECK(!timer_is_enabled(tp) && !(asserted_irqs & (1u << 15)));
     tsc = saved_tsc;
+    fifo_close(f.fifo_p);
+}
+
+static void
+test_rtc_divider(pc98_model_t model)
+{
+    pc98_mb_t b;
+    fdc_t     f;
+    setup(&b, &f);
+    b.model = model;
+    install_board_io(&b);
+    pc_timer_t *tp = &b.rtc->tp_timer;
+
+    /* The BIOS programs a 64 Hz TP source and selects 32 Hz at 0128h. */
+    io_out(0x20, 0x04);
+    io_out(0x20, 0x0c);
+    io_out(0x128, 0x81);
+    fire(tp);
+    CHECK(io_in(0x128) == 0x81 && !(asserted_irqs & (1u << 15)));
+    io_out(0x128, 0x81); /* Rewriting the selector must preserve the phase. */
+    fire(tp);
+    CHECK(io_in(0x128) == 0x91);
+    CHECK(io_in(0x128) == 0x81 && (asserted_irqs & (1u << 15)));
+    picintc(1u << 15);
+
+    /* The third pulse still advances the divider while ticks are off. */
+    io_out(0x128, 0x82);
+    fire(tp);
+    io_out(0x128, 0x83);
+    fire(tp);
+    CHECK(io_in(0x128) == 0x93 && (asserted_irqs & (1u << 15)));
+    picintc(1u << 15);
+
+    /* Count a second of pulses without polling the tick flag. */
+    static const unsigned ticks[] = { 64, 32, 0, 16 };
+    for (unsigned rate = 0; rate < 4; rate++) {
+        unsigned count = 0;
+
+        io_out(0x128, 0x80 | rate);
+        for (unsigned i = 0; i < 64; i++) {
+            fire(tp);
+            if (asserted_irqs & (1u << 15)) {
+                count++;
+                picintc(1u << 15);
+            }
+        }
+        CHECK(count == ticks[rate]);
+        CHECK(io_in(0x128) == ((ticks[rate] ? 0x90 : 0x80) | rate));
+
+        /* Bit 7 gates IRQ15 only. Bits 6..2 cannot be written. */
+        io_out(0x128, 0x7c | rate);
+        CHECK(io_in(0x128) == rate);
+        for (unsigned i = 0; i < 4; i++)
+            fire(tp);
+        CHECK(!(asserted_irqs & (1u << 15)));
+        CHECK(io_in(0x128) == ((ticks[rate] ? 0x10 : 0) | rate));
+        CHECK(io_in(0x128) == rate);
+    }
     fifo_close(f.fifo_p);
 }
 
@@ -2396,6 +2459,31 @@ test_bx4_sdip(void)
     }
     CHECK(remove(sdip_test_file) == 0);
     sdip_test_file[0] = 0;
+
+    /* DA 861Eh bits 1:0 match Setup: 0=640K fixed, 1=auto(640K), 2=1M fixed,
+     * 3=auto(1M). BEh reports D3=SW3-2 (1=1M) and D2=SW3-1 (1=fixed). */
+    b.model = PC98_MODEL_DA;
+    static const uint8_t da_beh_sw3[4] = { 0x04, 0x00, 0x0c, 0x08 };
+    for (unsigned mode = 0; mode < 4; mode++) {
+        b.sdip[2] = (uint8_t) (0x7cu | mode);
+        pc98_sdip_translate(&b);
+        CHECK((io_in(0xbe) & 0x0c) == da_beh_sw3[mode]);
+    }
+    b.sdip[2] = 0x7f; /* auto (1M): fixed mode disabled, SW3-2=1 */
+    pc98_sdip_translate(&b);
+    io_out(0xbe, 0x03);
+    CHECK(fdc_in(0x90, b.fdc) != 0xff && fdc_in(0xc8, b.fdc) == 0xff);
+    CHECK(f.dma_ch == 2 && f.irq == 11);
+    b.sdip[2] = 0x7e; /* 1M fixed: PE ignored, stays on 90h */
+    pc98_sdip_translate(&b);
+    io_out(0xbe, 0x00);
+    CHECK(fdc_in(0x90, b.fdc) != 0xff && fdc_in(0xc8, b.fdc) == 0xff);
+    CHECK(f.dma_ch == 2 && f.irq == 11);
+    b.sdip[2] = 0x7c; /* 640K fixed: PE ignored, stays on C8h */
+    pc98_sdip_translate(&b);
+    io_out(0xbe, 0x03);
+    CHECK(fdc_in(0x90, b.fdc) == 0xff && fdc_in(0xc8, b.fdc) != 0xff);
+    CHECK(f.dma_ch == 3 && f.irq == 10);
     fifo_close(f.fifo_p);
 }
 
@@ -2608,7 +2696,52 @@ test_model_cpu_ports(void)
 
     b.model = PC98_MODEL_DA;
     install_board_io(&b);
+    pc98_mb_reset(&b);
+    pc98_ppi_init(&b);
+    /* MEM SW is a physical input, independent of all software-DIP bits. */
+    for (unsigned value = 0; value < 256; value++) {
+        b.sdip[1] = (uint8_t) value;
+        for (int initialize = 0; initialize < 2; initialize++) {
+            initialize_memory_switch_config = initialize;
+            pc98_sdip_translate(&b);
+            CHECK(io_in(0x31) == ((value & 0xefu) | (initialize ? 0x10u : 0)));
+            CHECK(pc98_sdip_in(0x851e, &b) == value);
+        }
+    }
+    initialize_memory_switch_config = 0;
+    b.sdip[1] = 0xef;
+    pc98_sdip_translate(&b);
+    CHECK(io_in(0x31) == 0xef);
+    /* Old five-byte images may contain the former F2h strap assumption. */
+    b.sdip[4] = 0xf2;
+    CHECK(pc98_sdip_in(0x8b1e, &b) == 0xff);
+    pc98_sdip_out(0x8b1e, 0, &b);
+    CHECK(b.sdip[4] == 0xf2);
+    CHECK(pc98_sdip_in(0x8b1e, &b) == 0xff);
+    b.sdip[2] = 0x7f; /* 640 KB */
+    for (unsigned rs = 0; rs < 4; rs++) {
+        b.sdip[0] = (uint8_t) (rs << 4);
+        pc98_sdip_translate(&b);
+        CHECK(io_in(0x7fdd) == (rs ^ 3u));
+        CHECK(io_in(0x7fdb) == 0xff);
+    }
+    b.sdip[2] = 0xdf; /* 512 KB */
+    pc98_sdip_translate(&b);
+    CHECK(io_in(0x7fdb) == 0xbf);
     CHECK(io_in(0xf0) == 0xe9); /* No internal SASI or SCSI. */
+    CHECK(!(io_in(0x42) & 2));
+    io_out(0xf0, 0x07); /* DA ITF enters V after checking 7FDDh. */
+    CHECK(io_in(0xf0) == 0xef);
+    CHECK(io_in(0x42) & 2);
+    io_out(0xf0, 0);
+    CHECK(io_in(0xf0) == 0xe9);
+    CHECK(!(io_in(0x42) & 2));
+    io_out(0xf0, 0x07);
+    pc98_mb_reset(&b);
+    lpt_pc98_device.reset(b.lpt);
+    CHECK(io_in(0xf0) == 0xe9);
+    CHECK(!(io_in(0x42) & 2));
+
     b.model = PC98_MODEL_AP2;
     install_board_io(&b);
     CHECK(io_in(0xf0) == 0x40);
@@ -2745,8 +2878,8 @@ test_bx4_ports(void)
     io_out(0x0022, 0x10u);
     CHECK(io_in(0x0022) == 0x10u);
 
-    /* Strobe command 4 (64 Hz) and acknowledge the pulse at 0128h. */
-    io_out(0x0128, 0x01u);
+    /* Strobe command 4 (64 Hz) and pass each pulse through. */
+    io_out(0x0128, 0x80u);
     io_out(0x0020, 0x04u);
     io_out(0x0020, 0x0cu);
     io_out(0x0020, 0x04u);
@@ -2755,7 +2888,8 @@ test_bx4_ports(void)
     fire(&b.rtc->tp_timer);
     CHECK(tsc - start == 15625);
     CHECK(asserted_irqs & (1u << 15));
-    CHECK(io_in(0x0128) == 0x01u && !(asserted_irqs & (1u << 15)));
+    CHECK(io_in(0x0128) == 0x90u);
+    picintc(1u << 15);
     io_out(0x0022, 0x00u);
 
     /* 98D7h mouse IRQ select & mask. */
@@ -2808,6 +2942,8 @@ main(void)
     test_ready_change_attention();
     test_ready_irq_during_sense();
     test_rtc_reset();
+    test_rtc_divider(PC98_MODEL_BX4);
+    test_rtc_divider(PC98_MODEL_XE10);
     test_dma_address_gate();
     test_model_cpu_ports();
     test_kbd_commands();

@@ -74,10 +74,7 @@ philips_write(uint16_t port, uint8_t val, void *priv)
          */
         case 0xc0:
             dev->reg = val;
-            if (val & 0x80)
-                cpu_dynamic_switch(cpu);
-            else
-                cpu_dynamic_switch(0);
+            cpu_set_input_clock((val & 0x80) ? 0 : CPU_CLOCK_XT);
             break;
 
         default:

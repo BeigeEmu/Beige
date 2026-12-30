@@ -78,7 +78,6 @@ typedef struct voodoo_gpu_setup_t {
     int32_t           *lods; /* pairs: TMU 0, TMU 1 */
     int                nlods, maxlods;
     uint32_t           pixels; /* pixels the spans cover */
-    int                texels; /* texels a pixel counts */
 } voodoo_gpu_setup_t;
 
 /* vid_voodoo_render.c: the triangle walk of voodoo_triangle(), spans

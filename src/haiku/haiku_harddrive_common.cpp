@@ -176,16 +176,12 @@ DiskBusTracking::NextFree(int bus) const
         case HDD_BUS_IDE:
         case HDD_BUS_ATAPI:
             {
-                /* A free channel on a board with a controller, or failing
-                   that the first free one listed. */
+                /* A free usable channel on a board with a controller. */
                 bus_owner_t owners[IDE_BUS_MAX];
-                const int   channels = drives_ide_plan(owners) * 2;
-                for (int pass = 0; pass < 2; pass++) {
-                    for (int i = 0; i < channels; i++) {
-                        const bool owned = owners[i >> 1].onboard || (owners[i >> 1].device != nullptr);
-                        if (((pass == 1) || owned) && !InUse(bus, i))
-                            return i;
-                    }
+                const int   owned = drives_ide_plan(owners);
+                for (int i = 0; i < (owned * 2); i++) {
+                    if (ide_channel_usable(owners, owned, i) && !InUse(bus, i))
+                        return i;
                 }
                 break;
             }
@@ -365,7 +361,7 @@ Harddrives::PopulateBusChannels(Choice *choice, int bus, const DiskBusTracking &
         choice->Add(text, i);
 
         bool enabled = !tracking.InUse(bus, i);
-        if (is_ide && !owners[i >> 1].onboard && (owners[i >> 1].device == nullptr))
+        if (is_ide && !ide_channel_usable(owners, owned, i))
             enabled = false;
         if (is_scsi && (((i >> 4) >= owned) || (!owners[i >> 4].onboard && (owners[i >> 4].device == nullptr))))
             enabled = false;

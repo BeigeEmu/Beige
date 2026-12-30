@@ -254,6 +254,39 @@ main(int argc, char **argv)
         bad     = v->gpu->v_bad;
         batches = v->gpu->v_flushes;
     }
+
+    /* An engine reset drops the batch: the memory stays as it was, nothing is left to wait for, and the
+       next triangles are drawn. */
+    {
+        const uint64_t before = v->gpu->v_flushes;
+        uint8_t       *copy   = (uint8_t *) malloc(VRAM);
+
+        v->chip = S3_VIRGE;
+        do {
+            memcpy(copy, v->svga.vram, VRAM);
+            random_triangle(v, 1);
+            s3d_gpu_queue(v);
+        } while (!v->gpu->ntris);
+        v->engine_reset = 1;
+        s3_virge_engine_reset_fifo(v);
+        if (v->engine_reset || v->gpu->ntris || s3d_engine_busy(v) || memcmp(copy, v->svga.vram, VRAM) ||
+            (v->gpu->v_flushes != before)) {
+            printf("an engine reset did not drop the batch\n");
+            bad++;
+        }
+        for (int i = 0; i < 50; i++) {
+            random_triangle(v, 1);
+            s3d_gpu_queue(v);
+        }
+        s3d_gpu_flush(v);
+        if ((v->gpu->v_flushes == before) || (v->gpu->v_bad != bad)) {
+            printf("the triangles after an engine reset are wrong\n");
+            bad++;
+        }
+        batches = v->gpu->v_flushes;
+        free(copy);
+    }
+
     gpu_tris = v->gpu->tris;
     cpu_tris = v->gpu->cpu_tris;
     printf("%llu triangles batched, %llu on the CPU, %llu spans; %llu of %llu batches differ\n", (unsigned long long) gpu_tris,

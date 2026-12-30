@@ -31,6 +31,8 @@
 #include <beige/timer.h>
 #include <beige/io.h>
 #include <beige/device.h>
+#include <beige/diskonchip.h>
+#include <beige/diskonchip_socket.h>
 #include <beige/mem.h>
 #include <beige/flash.h>
 #include <beige/i386ex.h>
@@ -133,6 +135,19 @@
 #define TS3100_WRAP          0x00200000 /* The TS-3100 decodes A20:0, so its memory repeats every 2 MB. */
 #define TS3100_RAM_MASK      0x0007ffff /* Where in its 512k of DRAM the TS-3100 keeps a 1 MB address. */
 
+/*
+ * The 32-pin socket, for a DiskOnChip or a battery-backed 32k SRAM. The board
+ * logic makes its select from CS4#. The equations are not known; here the socket
+ * is wherever CS4# selects memory. That is up to the BIOS: with bit 0 of the
+ * register at 0x75 clear, for no SRAM, it selects 8k at 0xD8000, which is also
+ * where the TS-3300's manual has the DiskOnChip. The TS-3100's and the
+ * TS-3200's say 0xD0000, which no BIOS here uses. Only the DiskOnChip is
+ * emulated.
+ *
+ * The socket has no reset line. JP3 is taken to protect the onboard flash
+ * only, as the manual has it.
+ */
+
 typedef struct ts3x00_t {
     uint8_t jp1;
     uint8_t jp2;
@@ -150,6 +165,7 @@ typedef struct ts3x00_t {
     nvr_t *nvr;
 
     sst_t *flash;
+    doc_t *doc; /* The DiskOnChip in the socket, if there is one. */
 
     uint32_t      shadow_base;
     uint32_t      shadow_size;
@@ -340,7 +356,7 @@ ts3x00_cs5(void *priv, int set, int is_mem, uint32_t base, uint32_t size)
 }
 
 static void *
-ts3x00_dev_init(UNUSED(const device_t *info))
+ts3x00_dev_init(const device_t *info)
 {
     ts3x00_t *dev = (ts3x00_t *) calloc(1, sizeof(ts3x00_t));
 
@@ -349,6 +365,8 @@ ts3x00_dev_init(UNUSED(const device_t *info))
     dev->jp3 = device_get_config_int("jp3");
     dev->jp4 = device_get_config_int("jp4");
     dev->jp5 = device_get_config_int("jp5");
+
+    dev->doc = doc_socket_open(info, device_get_config_int("doc_model"), "", "diskonchip_onboard");
 
     return dev;
 }
@@ -360,6 +378,7 @@ ts3x00_dev_close(void *priv)
 
     if (dev->flash != NULL)
         sst_flash_destroy(dev->flash);
+    doc_close(dev->doc);
 
     ts3x00_board = NULL;
     free(dev);
@@ -397,6 +416,7 @@ static const device_config_t ts3x00_config[] = {
         .type        = CONFIG_BINARY,
         .default_int = 0
     },
+    DOC_SOCKET_CONFIG("DiskOnChip socket"),
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -532,8 +552,9 @@ static const device_t ts9500_device = {
  * 0xE0000-0xEFFFF of any megabyte asserts the flash's chip select, as UCS#
  * does, and the flash only decodes its own address lines, A18:0 on the
  * 512k part, so it returns what it has at 0x60000-0x6FFFF, where the
- * DOS-ROM is. Anything on UCS# or CS4# wins over all of this, and as
- * nothing is emulated on CS4#, what it selects is the external bus.
+ * DOS-ROM is. Anything on UCS# or CS4# wins over all of this. What CS4#
+ * selects is the external bus, which has the DiskOnChip there if one is
+ * fitted.
  *
  * Which of these an address is, and so its memory state, is worked out for
  * each 4k granule from what the board decodes there and which chip selects
@@ -632,7 +653,7 @@ ts3x00_ucs(void *priv, int set, int is_mem, uint32_t base, uint32_t size)
         ts3x00_select(j, TS3X00_SEL_UCS, set, base, size);
 }
 
-/* CS4#: nothing is emulated on it, but it takes what it selects away from the TS-3100's board logic. */
+/* CS4#: the CSU maps the DiskOnChip. Even without one, what it selects is not the board logic's. */
 static void
 ts3x00_cs4(void *priv, int set, int is_mem, uint32_t base, uint32_t size)
 {
@@ -652,6 +673,20 @@ static void
 ts3x00_flash_remap(void *priv, mem_mapping_t *mapping, uint32_t base, uint32_t size)
 {
     sst_flash_remap((sst_t *) priv, mapping, base, size);
+}
+
+/* The DiskOnChip only has A12:0, so it repeats in a bigger block. Where UCS#
+   selects as well, the flash answers alone. */
+static void
+ts3x00_doc_map(void *priv, mem_mapping_t *mapping, uint32_t base, uint32_t size)
+{
+    doc_socket_map((doc_t *) priv, mapping, base, size, MEM_MAPPING_IS_ROM);
+}
+
+static void
+ts3x00_doc_remap(UNUSED(void *priv), mem_mapping_t *mapping, uint32_t base, uint32_t size)
+{
+    mem_mapping_set_addr(mapping, base, size);
 }
 
 static uint8_t
@@ -856,6 +891,7 @@ ts3x00_board_init(ts3x00_t *j, const ts3x00_model_t *ts, i386ex_t *ex)
 {
     sst_flash_cfg_t cfg          = { 0 };
     i386ex_cs_mem_t flash_target = { .map = ts3x00_flash_map, .remap = ts3x00_flash_remap };
+    i386ex_cs_mem_t doc_target   = { .map = ts3x00_doc_map, .remap = ts3x00_doc_remap };
     uint32_t        shadow_base  = ts->shadow_base;
 
     /* The flash replaces the BIOS ROM. */
@@ -927,8 +963,11 @@ ts3x00_board_init(ts3x00_t *j, const ts3x00_model_t *ts, i386ex_t *ex)
     flash_target.priv = j->flash;
     i386ex_csu_attach_mem(i386ex_get_csu(ex), I386EX_CSU_UCS, &flash_target);
     i386ex_csu_attach(i386ex_get_csu(ex), I386EX_CSU_UCS, ts3x00_ucs, j);
-    if (j->wrap)
-        i386ex_csu_attach(i386ex_get_csu(ex), 4, ts3x00_cs4, j);
+    if (j->doc != NULL) {
+        doc_target.priv = j->doc;
+        i386ex_csu_attach_mem(i386ex_get_csu(ex), 4, &doc_target);
+    }
+    i386ex_csu_attach(i386ex_get_csu(ex), 4, ts3x00_cs4, j);
     i386ex_csu_attach(i386ex_get_csu(ex), 5, ts3x00_cs5, j);
 
     ts3x00_board = j;

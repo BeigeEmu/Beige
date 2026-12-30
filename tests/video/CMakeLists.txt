@@ -8,6 +8,10 @@ if(BUILD_TESTING)
 
     add_subdirectory(pc98)
 
+    add_executable(vid_upd7220_tests vid_upd7220_test.c ../../src/video/vid_upd7220.c)
+    target_include_directories(vid_upd7220_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+    add_test(NAME Upd7220 COMMAND vid_upd7220_tests)
+
     # Beige: the Plantronics card gets its monitor.
     add_executable(colorplus_init_tests vid_colorplus_init_test.c)
     beige_test_cpu_shim(colorplus_init_tests)
@@ -560,6 +564,29 @@ if(BUILD_TESTING)
         target_link_libraries(voodoo_lod_log2_tests PRIVATE m)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
+
+    # Voodoo triangles through the interpreter, the recompiler and, with a Vulkan device, the GPU lane.
+    add_executable(voodoo_draw_tests vid_voodoo_draw_test.c)
+    if(NV4_TEST_VK_INCLUDE_DIR)
+        target_sources(voodoo_draw_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/video/vid_voodoo_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_voodoo_vk.c)
+        target_compile_definitions(voodoo_draw_tests PRIVATE VOODOO_GPU_HAVE_VULKAN)
+        target_include_directories(voodoo_draw_tests PRIVATE ${NV4_TEST_VK_INCLUDE_DIR})
+    endif()
+    target_include_directories(voodoo_draw_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
+        target_compile_options(voodoo_draw_tests PRIVATE "-msse2")
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(voodoo_draw_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Draw COMMAND voodoo_draw_tests)
+    set_tests_properties(Voodoo.Draw PROPERTIES TIMEOUT 300)
 
     # TMS34010 core: known-answer rows, coverage gate, and a boot test that
     # runs when TMS34010_TIGAGM names a TIGA graphics manager file.
@@ -1217,6 +1244,17 @@ if(BUILD_TESTING)
         ${PROJECT_BINARY_DIR}/src/include
     )
     add_test(NAME TvTuner.Frequencies COMMAND tvtuner_tests)
+
+    # The SAA7110A decoder and an empty channel's snow (vid_tv_i2c.c).
+    add_executable(saa7110_tests vid_saa7110_test.c)
+    target_include_directories(saa7110_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT WIN32)
+        target_link_libraries(saa7110_tests PRIVATE m)
+    endif()
+    add_test(NAME Saa7110.Decoder COMMAND saa7110_tests)
 
     # The VPX 3225D's output lines (vid_vpx3225.c).
     add_executable(vpx3225_tests vid_vpx3225_test.c)

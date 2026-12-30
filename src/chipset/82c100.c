@@ -178,10 +178,7 @@ ct_82c100_out(uint16_t port, uint8_t val, void *priv)
                        second one is there; else 4.77 MHz (82C100 advance information,
                        p. 37), as gc100.c switches. Bit 0 is 0 for 8088/V20 and 1 for
                        8086/V30. */
-                    if ((val & 0x84) == 0x84)
-                        cpu_dynamic_switch(cpu);
-                    else
-                        cpu_dynamic_switch(0);
+                    cpu_set_input_clock(((val & 0x84) == 0x84) ? 0 : CPU_CLOCK_XT);
                     break;
                 case 0x41:
                     dev->regs[0x41] = val & 0xed;

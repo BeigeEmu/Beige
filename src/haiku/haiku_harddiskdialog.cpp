@@ -24,6 +24,8 @@
 #include <Entry.h>
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
+#include <Menu.h>
+#include <MenuItem.h>
 #include <Messenger.h>
 #include <Path.h>
 #include <StatusBar.h>
@@ -596,6 +598,7 @@ HarddiskDialog::BusChanged()
     const uint8 next = tracking.NextFree(b);
     channel->Select((next == CHANNEL_NONE) ? 0 : next);
     RefreshSpeeds();
+    UpdateOk();
 }
 
 /* The models that go on the bus, and on SCSI with the channel's controller;
@@ -637,7 +640,9 @@ void
 HarddiskDialog::UpdateOk()
 {
     const bool has_name = file_name->Text()[0] != '\0';
-    ok->SetEnabled(!busy && has_name && (!existing || file_ok));
+    /* A channel in use, or that the controller cannot use, can't be taken. */
+    BMenuItem *item = channel->field->Menu()->FindMarked();
+    ok->SetEnabled(!busy && has_name && (!existing || file_ok) && (item != nullptr) && item->IsEnabled());
 }
 
 void
@@ -1078,6 +1083,7 @@ HarddiskDialog::MessageReceived(BMessage *message)
 
         case MSG_HD_CHANNEL:
             RefreshSpeeds();
+            UpdateOk();
             break;
 
         case MSG_HD_SPEED:

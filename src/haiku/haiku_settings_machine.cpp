@@ -789,7 +789,13 @@ private:
 
         cpu_speed->Clear();
         for (int i = 0; family->cpus[i].cpu_type != 0; i++) {
-            if (cpu_is_eligible(family, i, m))
+            if (!cpu_is_eligible(family, i, m))
+                continue;
+            if (cpu_follows_board(m)) {
+                char mhz[16];
+                snprintf(mhz, sizeof(mhz), "%u", (unsigned) (cpu_board_speed(m, &family->cpus[i]) / 1000000));
+                cpu_speed->Add(mhz, i);
+            } else
                 cpu_speed->Add(family->cpus[i].name, i);
         }
         cpu_speed->Select(preferred);
@@ -896,12 +902,11 @@ private:
                 original[option->name] = { value != nullptr, value ? value : "" };
             }
         }
-        const bool skip = config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0;
         if (!haiku_device_configure(Window(), device, 0))
             return;
         original_config.emplace(device, original); /* the first time's stay */
-        if (skip != (config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0))
-            FillCpus();
+        if (cpu_follows_board(SelectedMachine())) /* its CPU mode sets the speeds */
+            FillSpeeds(0);
         UpdateBiosNote();
 
         /* The PB810's BIOS choice affects the video, and the IBM 5140's optional
@@ -996,7 +1001,7 @@ private:
             bool            choice = false; /* of BIOS, in Configure: its size can change */
             if ((dev != nullptr) && (dev->config != nullptr)) {
                 for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
-                    choice |= (c->type == CONFIG_BIOS);
+                    choice |= (c->type == CONFIG_BIOS) && (c->bios_fits == nullptr);
             }
             if (choice || !bios_sizes.count(m))
                 bios_sizes[m] = machine_get_bios_size(m);

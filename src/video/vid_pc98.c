@@ -31,8 +31,12 @@
 #include "cpu.h"
 #include <limits.h>
 #include "vid_pc98_internal.h"
+#include "vid_upd7220_rom.h"
 
 #define PC98_FONT_PATH            "roms/machines/pc9801/font.rom"
+/* The PC-9821's own font, used by the PC-9821s and the BX4 when present;
+ * without it they use the PC-9801 font above. */
+#define PC9821_FONT_PATH          "roms/machines/pc9821/font.rom"
 /* Optional 24-dot kanji font for the PC-H98S high-resolution text screen.
  * 94x94 JIS cells of 72 bytes (24 rows of 3 bytes, MSB left), indexed like
  * the GDC character code; a cell the font does not cover stays zero. */
@@ -1073,18 +1077,29 @@ pc98_ems_bank_out(uint16_t port, uint8_t val, void *priv)
 static int
 load_font_from_rom_path(pc98_video_t *v)
 {
-    uint8_t                 *dump     = (uint8_t *) malloc(PC98_FONT_DUMP_SIZE);
-    uint8_t                 *raw      = (uint8_t *) malloc(PC98_RAW_KANJI_SIZE);
-    uint8_t                 *part     = (uint8_t *) malloc(0x8000u);
-    static const char *const paths[4] = {
+    /* Beige: without the PC-9821's own dump, its machines keep the PC-9801 font. */
+    const bool               pc9821_cg = pc98_has(v->model, PC98_FEAT_9821_CG) &&
+                                         pc98_rom_has_size(PC9821_FONT_PATH, PC98_FONT_DUMP_SIZE);
+    uint8_t                 *dump      = (uint8_t *) malloc(PC98_FONT_DUMP_SIZE);
+    uint8_t                 *raw       = NULL;
+    uint8_t                 *part      = NULL;
+    static const char *const paths[4]  = {
         PC98_KANJI_X01_PATH, PC98_KANJI_X02_PATH,
         PC98_KANJI_X03_PATH, PC98_KANJI_X04_PATH
     };
     int ok = 0;
 
-    if (!dump || !raw || !part)
+    if (!dump || !pc98_rom_read_exact(pc9821_cg ? PC9821_FONT_PATH : PC98_FONT_PATH, dump, PC98_FONT_DUMP_SIZE))
         goto done;
-    if (!pc98_rom_read_exact(PC98_FONT_PATH, dump, PC98_FONT_DUMP_SIZE))
+    if (pc9821_cg) {
+        /* The PC-9821V200 dump includes the symbol and kana rows. */
+        ok = pc98_video_install_font_set(v, dump, PC98_FONT_DUMP_SIZE, NULL, 0) == 0;
+        goto done;
+    }
+
+    raw  = (uint8_t *) malloc(PC98_RAW_KANJI_SIZE);
+    part = (uint8_t *) malloc(0x8000u);
+    if (!raw || !part)
         goto done;
 
     /* Reproduce MAME's ROM_LOAD16_BYTE + ROM_CONTINUE layout.  X01/X02
@@ -1458,8 +1473,15 @@ pc98_set_override(void *priv, int val)
 int
 pc9801_video_firmware_available_for_model(pc98_model_t model)
 {
-    int have_ipl = pc98_ipl_available_for_model(model);
-    return have_ipl && pc98_rom_has_size(PC98_FONT_PATH, PC98_FONT_DUMP_SIZE) && pc98_rom_has_size(PC98_KANJI_X01_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X02_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X03_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X04_PATH, 0x8000u);
+    if (!pc98_ipl_available_for_model(model))
+        return 0;
+    if (pc98_has(model, PC98_FEAT_9821_CG) && pc98_rom_has_size(PC9821_FONT_PATH, PC98_FONT_DUMP_SIZE))
+        return 1;
+    return pc98_rom_has_size(PC98_FONT_PATH, PC98_FONT_DUMP_SIZE) &&
+           pc98_rom_has_size(PC98_KANJI_X01_PATH, 0x8000u) &&
+           pc98_rom_has_size(PC98_KANJI_X02_PATH, 0x8000u) &&
+           pc98_rom_has_size(PC98_KANJI_X03_PATH, 0x8000u) &&
+           pc98_rom_has_size(PC98_KANJI_X04_PATH, 0x8000u);
 }
 
 static int
@@ -1636,7 +1658,8 @@ pc98_init(const device_t *info)
     if (!d)
         return NULL;
 
-    pc98_video_init(&d->core);
+    pc98_video_init(&d->core, (pc98_model_t) info->local);
+    upd7220_configure_microcode(&d->core.text_gdc, &d->core.graph_gdc);
 
     if (!load_font_from_rom_path(&d->core)) {
         pc98_video_destroy(&d->core);
@@ -1648,7 +1671,6 @@ pc98_init(const device_t *info)
      * screen keeps using the 16-dot FONT.ROM image. */
     load_font24(d);
 
-    d->core.model = (pc98_model_t) info->local;
     pc98_memsw_load(d);
     /* The BX4 has the PEGC too: its ITF turns on 256-colour mode (6Ah <- 07h,
      * 21h), sets E0102h = 1 and tests 512 KiB of linear VRAM at F00000h
@@ -1890,6 +1912,7 @@ pc9801_video_get_core(void *priv)
 }
 
 static const device_config_t pc98_video_config[] = {
+    UPD7220_MICROCODE_CONFIG,
     { .name        = "linear_line_doubling",
       .description = "Linear interpolation (200-line graphics)",
       .type        = CONFIG_BINARY,
@@ -2025,5 +2048,6 @@ const device_t pc9801da_video_device = {
     .reset         = pc98_reset,
     .available     = pc98_da_available,
     .speed_changed = pc98_speed_changed,
-    .force_redraw  = pc98_force_redraw
+    .force_redraw  = pc98_force_redraw,
+    .config        = upd7220_config
 };

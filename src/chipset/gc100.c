@@ -115,10 +115,7 @@ gc100_write(uint16_t port, uint8_t val, void *priv)
          * bit 0: turbo 0 xt 1
          */
         case 3:
-            if (val & 1)
-                cpu_dynamic_switch(0);
-            else
-                cpu_dynamic_switch(cpu);
+            cpu_set_input_clock((val & 1) ? CPU_CLOCK_XT : 0);
             break;
 
             /* addr 0x5

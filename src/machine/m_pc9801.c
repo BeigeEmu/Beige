@@ -6,7 +6,10 @@
  * initialization lives in m_pc98.c.
  */
 #include <stdint.h>
+#include <wchar.h>
 #include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/device.h>
 #include <beige/chipset.h>
 #include <beige/m_pc98.h>
@@ -191,15 +194,16 @@ static const device_config_t pc9801da_config[] = {
         .default_int = 1
     },
     {
-        .name        = "",
-        .description = "Compatibility",
-        .type        = CONFIG_ADVANCED
-    },
-    {
-        .name        = "skip_timer_checks",
-        .description = "Skip BIOS timer checks (CPU upgrades)",
-        .type        = CONFIG_BINARY,
-        .default_int = 0
+        .name        = "cpu_clock",
+        .description = "CPU mode",
+        .type        = CONFIG_SELECTION,
+        .default_int = PC98_DA_MODE_20,
+        .selection   = {
+            { .description = "20 MHz",  .value = PC98_DA_MODE_20 },
+            { .description = "16 MHz",  .value = PC98_DA_MODE_16 },
+            { .description = "V (V30-8 MHz equivalent)", .value = PC98_DA_MODE_V  },
+            { .description = ""                    }
+        }
     },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
@@ -232,6 +236,19 @@ static const device_t pc9801da_motherboard_device = {
     .force_redraw  = NULL,
     .config        = NULL
 };
+
+/* The front panel switch sets the bus clock.  V keeps the 386 and its cache
+ * off; 16 MHz stands in for the clock until the extra slowdown in this mode is
+ * better understood. */
+void
+machine_pc9801da_cpu_board(int m, machine_cpu_board_t *board)
+{
+    const int mode = config_get_int(machines[m].device->name, "cpu_clock", PC98_DA_MODE_20);
+
+    board->bus      = pc98_da_board_mhz(mode) * 1000000;
+    board->no_cache = (mode == PC98_DA_MODE_V);
+    board->any_cpu  = 1;
+}
 
 int
 machine_pc9801da_init(const machine_t *model)

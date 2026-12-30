@@ -305,6 +305,7 @@ void voodoo_gpu_init(voodoo_t *v) { (void) v; }
 void voodoo_queue_command(voodoo_t *v, uint32_t addr_type, uint32_t val) { (void) v; (void) addr_type; (void) val; }
 void voodoo_threshold_check(voodoo_t *v) { (void) v; }
 void voodoo_wake_fifo_thread(voodoo_t *v) { (void) v; }
+void voodoo_cmdfifo_publish(voodoo_t *v) { v->cmdfifo_depth_wr += v->cmdfifo_pending; v->cmdfifo_pending = 0; }
 static int fifo_waits;
 void voodoo_wait_for_fifo_idle(voodoo_t *v) { v->fifo_read_idx = v->fifo_write_idx; v->cmdfifo_depth_rd = v->cmdfifo_depth_wr; fifo_waits++; }
 void voodoo_wake_fifo_threads(voodoo_set_t *set, voodoo_t *v) { (void) set; (void) v; }
@@ -975,6 +976,50 @@ test_status(void)
     m->voodoo->fifo_read_idx++;
     CHECK(!(banshee_status(m) & 0x780), "status with the FIFO empty: %08X", banshee_status(m));
 
+    /* A triangle that waits for its render thread is work to do as well, and so are the commands of either
+       command FIFO; a linear read waits for the triangle. */
+    m->voodoo->render_threads = 1;
+    m->voodoo->params_write_idx.value++;
+    CHECK((banshee_status(m) & 0x380) == 0x380, "status with a triangle waiting: %08X", banshee_status(m));
+    fifo_waits = 0;
+    (void) banshee_read_linear_l(0x20010, m);
+    CHECK(fifo_waits == 1, "a linear read with a triangle waiting: %d waits", fifo_waits);
+    m->voodoo->params_read_idx[0].value++;
+    CHECK(!(banshee_status(m) & 0x780), "status with the triangle drawn: %08X", banshee_status(m));
+    m->voodoo->cmd_written_fifo_2++;
+    CHECK((banshee_status(m) & 0x380) == 0x380, "status with a command of the second FIFO not done: %08X", banshee_status(m));
+    m->voodoo->cmd_read++;
+    CHECK(!(banshee_status(m) & 0x780), "status with the second FIFO's command done: %08X", banshee_status(m));
+
+    /* Command FIFO writes are counted in batches of 32; the status register, the depth register and a
+       frame buffer read hand over what is left first. */
+    m->voodoo->cmdfifo_enabled = 1;
+    m->voodoo->cmdfifo_base    = 0x40000;
+    m->voodoo->cmdfifo_end     = 0x50000;
+    for (int kind = 0; kind < 3; kind++) {
+        const int from = m->voodoo->cmdfifo_depth_wr;
+
+        m->voodoo->cmdfifo_amin = m->voodoo->cmdfifo_amax = 0x3fffc;
+        for (int i = 0; i < 40; i++) {
+            banshee_write_linear_l(0x40000 + i * 4, 0x11110000 + i, m);
+            CHECK(m->voodoo->cmdfifo_depth_wr - from == ((i >= 31) ? 32 : 0), "command FIFO: %d dwords handed over after %d writes",
+                  m->voodoo->cmdfifo_depth_wr - from, i + 1);
+        }
+        if (kind == 0)
+            CHECK((banshee_status(m) & 0xf80) == 0xf80, "status with dwords not handed over: %08X", banshee_status(m));
+        else if (kind == 1)
+            CHECK(banshee_reg_readl(0x80044, m) == 40, "the command FIFO's depth: %u", banshee_reg_readl(0x80044, m));
+        else {
+            fifo_waits = 0;
+            (void) banshee_read_linear_l(0x20010, m);
+            CHECK(fifo_waits == 1, "a linear read with dwords not handed over: %d waits", fifo_waits);
+        }
+        CHECK((m->voodoo->cmdfifo_depth_wr - from == 40) && !m->voodoo->cmdfifo_pending, "command FIFO, case %d: %d of 40 dwords", kind,
+              m->voodoo->cmdfifo_depth_wr - from);
+        m->voodoo->cmdfifo_depth_rd = m->voodoo->cmdfifo_depth_wr;
+    }
+    m->voodoo->cmdfifo_enabled = 0;
+
     /* A linear frame buffer read blocks until the card is done, whatever its size; nothing to
        wait for, or a read of the command FIFO's own memory: it doesn't. */
     for (int size = 1; size <= 4; size <<= 1) {
@@ -1039,6 +1084,102 @@ test_overlay_scaled(void)
                 bad += (dr > 9) || (dg > 9) || (db > 9);
             }
         CHECK(bad == 0, "overlay scaled by 2, one colour A634h: %d of %d dots differ (the first %06X)", bad, w * h, pixel(cx, cy));
+    }
+    ext(0x5c, VIDPROCCFG_VIDPROC_ENABLE | (1 << 18));
+    fill_vram();
+}
+
+/* Whether p shows the 565 value v (the low bits may be filled in or not). */
+static int
+near565(uint32_t p, uint16_t v)
+{
+    return (abs((int) ((p >> 16) & 0xff) - ((v >> 8) & 0xf8)) < 9) && (abs((int) ((p >> 8) & 0xff) - ((v >> 3) & 0xfc)) < 9) &&
+           (abs((int) (p & 0xff) - ((v << 3) & 0xf8)) < 9);
+}
+
+/* Overlays at their own width: every dot its own (point sampled and bilinear), the chroma key asked for every
+   dot, nothing past the source line's end. Then windows past the picture's right edge and a source that runs
+   past the memory's end. */
+static void
+test_overlay_unscaled(void)
+{
+    const int      cx = 40, cy = 30, w = 64, h = 16;
+    const uint32_t base = VIDPROCCFG_VIDPROC_ENABLE | (1 << 18) | VIDPROCCFG_OVERLAY_ENABLE | (1 << 21) | VIDPROCCFG_OVERLAY_CLUT_BYPASS |
+                          VIDPROCCFG_DESKTOP_CLUT_BYPASS;
+
+    desk_mode(640, 480, 16, VIDPROCCFG_DESKTOP_CLUT_BYPASS, 0, 1280);
+    m->chroma_key_enabled = 1;
+    /* The key, F81Fh, in every other dot; 0 in the rest. */
+    for (uint32_t i = 0; i < 1280 * 480; i += 4) {
+        *(uint16_t *) &sv->vram[i]     = 0xf81f;
+        *(uint16_t *) &sv->vram[i + 2] = 0;
+    }
+    for (int y = 0; y < h + 2; y++)
+        for (int x = 0; x < 512; x++)
+            *(uint16_t *) &sv->vram[0x200000 + y * 1024 + x * 2] = (uint16_t) ((x * 0x0841) ^ (y << 5));
+    for (int kind = 0; kind < 8; kind++) {
+        const int keyed = kind & 2;
+        const int src_w = (kind & 4) ? 40 : w;
+        int       bad   = 0;
+
+        ext(0x9c, (cy << 12) | cx);
+        ext(0xa0, ((cy + h - 1) << 12) | (cx + w - 1));
+        ext(0xa4, 0x100000);
+        ext(0xa8, (uint32_t) (src_w * 2) << 19);
+        ext(0xac, 0x100000);
+        ext(0xe0, 0);
+        ext(0xe8, 1280 | (1024 << 16));
+        ext(0x8c, 0xf81f);
+        ext(0x90, 0xf81f);
+        ext(0x5c, base | ((kind & 1) ? VIDPROCCFG_FILTER_MODE_BILINEAR : 0) | (keyed ? (1 << 5) : 0));
+        sv->overlay.addr = 0x200000;
+        run_frames(2);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w + 4; x++) {
+                const int      shown = (x < src_w) && (!keyed || !(x & 1));
+                const uint16_t v     = shown ? (uint16_t) ((x * 0x0841) ^ (y << 5)) : ((x & 1) ? 0 : 0xf81f);
+
+                if (!near565(pixel(cx + x, cy + y), v) && !bad++)
+                    CHECK(0, "overlay unscaled, case %d: dot %d,%d is %06X, want %04X", kind, x, y, pixel(cx + x, cy + y), v);
+            }
+        CHECK(!bad, "overlay unscaled, case %d: %d dots wrong", kind, bad);
+    }
+    for (int kind = 0; kind < 6; kind++) {
+        static const uint32_t filters[3] = { 0, VIDPROCCFG_FILTER_MODE_BILINEAR, VIDPROCCFG_FILTER_MODE_DITHER_2X2 };
+
+        ext(0x9c, (cy << 12) | 600);
+        ext(0xa0, ((cy + h - 1) << 12) | 4095);
+        ext(0xa4, 0x20000);
+        ext(0xa8, 6000u << 19);
+        ext(0xe0, 0);
+        ext(0x5c, base | filters[kind % 3] | ((kind >= 3) ? VIDPROCCFG_H_SCALE_ENABLE : 0));
+        sv->overlay.addr = (kind & 1) ? (sv->vram_mask + 1 - 4096) : 0x200000;
+        run_frames(2);
+        CHECK(near565(pixel(10, cy + 1), 0xf81f) && near565(pixel(11, cy + 1), 0), "a window past the edge, case %d: %06X %06X at the left",
+              kind, pixel(10, cy + 1), pixel(11, cy + 1));
+    }
+    /* A line across the memory's end goes on at its start (the desktop's first line: the key in every other dot). */
+    for (int x = 0; x < 20; x++)
+        *(uint16_t *) &sv->vram[sv->vram_mask + 1 - 40 + x * 2] = 0x07e0;
+    memset(&sv->vram[sv->vram_mask + 1], 0x5a, 4096);
+    for (int kind = 0; kind < 2; kind++) {
+        int bad = 0;
+
+        ext(0x9c, (cy << 12) | cx);
+        ext(0xa0, ((cy + h - 1) << 12) | (cx + w - 1));
+        ext(0xa4, 0x100000);
+        ext(0xa8, (uint32_t) (w * 2) << 19);
+        ext(0xe0, 0);
+        ext(0x5c, base | (kind ? VIDPROCCFG_FILTER_MODE_BILINEAR : 0));
+        sv->overlay.addr = sv->vram_mask + 1 - 40;
+        run_frames(2);
+        for (int x = 0; x < w; x++) {
+            const uint16_t v = (x < 20) ? 0x07e0 : ((x & 1) ? 0 : 0xf81f);
+
+            if (!near565(pixel(cx + x, cy), v) && !bad++)
+                CHECK(0, "overlay across the memory's end, case %d: dot %d is %06X, want %04X", kind, x, pixel(cx + x, cy), v);
+        }
+        CHECK(!bad, "overlay across the memory's end, case %d: %d dots wrong", kind, bad);
     }
     ext(0x5c, VIDPROCCFG_VIDPROC_ENABLE | (1 << 18));
     fill_vram();
@@ -1317,6 +1458,7 @@ main(int argc, char **argv)
             test_cursor();
             test_status();
             test_overlay_scaled();
+            test_overlay_unscaled();
             test_vga_base();
             test_vga_locks();
             test_vga_decode();

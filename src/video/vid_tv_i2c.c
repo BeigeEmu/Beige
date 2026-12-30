@@ -701,12 +701,77 @@ saa711x_output_ready(void *priv)
     if (!dev)
         return 1;
     if (dev->vpx)
-        return vpx3225_has_signal(dev->vpx);
-    if (!saa711x_locked(dev))
-        return 0;
+        return vpx3225_has_signal(dev->vpx) || (dev->src && vinput_is_snow(dev->src) && vpx3225_port_active(dev->vpx));
+    if (!saa711x_locked(dev)) {
+        /* from 86Box: snow comes out of a decoder that is not locked, at the
+           field rate it is set to */
+        if (!dev->src || !vinput_is_snow(dev->src))
+            return 0;
+        if (dev->type == SAA711X_7110A) {
+            const int hz60 = (dev->regs[0x0f] & 0x80) ? !vinput_is_pal(dev->src) : !!(dev->regs[0x0f] & 0x40);
+
+            return ((dev->regs[0x0e] & 0x18) == 0x18) && (hz60 == !vinput_is_pal(dev->src)); /* OEHV, OEYC */
+        }
+        if (saa711x_60hz(dev) != !vinput_is_pal(dev->src))
+            return 0;
+    }
     if (dev->type == SAA711X_7110A)
         return 1;
     return !!(dev->regs[0x11] & 0x08); /* OEYC */
+}
+
+int
+saa711x_gpsw(void *priv)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    return (dev && (dev->type == SAA711X_7110A)) ? (dev->regs[0x0e] & 0x01) : 0;
+}
+
+int
+saa7110_width(void *priv)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    return (dev->src && vinput_is_pal(dev->src)) ? 768 : 640;
+}
+
+static uint8_t
+saa7110_clip(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : (uint8_t) v);
+}
+
+/* From 86Box's SAA7110: the source has the levels the chip gives with the
+   reference gain and offset of its usual start-up table (contrast 46h,
+   brightness 8Bh, saturation 40h). */
+void
+saa7110_line(void *priv, const uint8_t *src, uint8_t *dst)
+{
+    const saa711x_t *dev        = (saa711x_t *) priv;
+    const int        width      = saa7110_width(priv);
+    const int        srcw       = 720;
+    const int        contrast   = (int8_t) dev->regs[0x13];
+    const int        brightness = dev->regs[0x19] - 0x8b;
+    /* SECAM decoding (0Dh bit 0) of a PAL or NTSC signal has no colour, unless forced on (0Ch bit 7) */
+    const int        colour     = !(dev->regs[0x0d] & 0x01) || (dev->regs[0x0c] & 0x80);
+    const double     sat        = colour ? ((int8_t) dev->regs[0x12] / 64.0) : 0.0;
+    const double     hue        = (width == 640) ? ((int8_t) dev->regs[0x07] * (3.14159265358979323846 / 128.0)) : 0.0;
+    const double     sc         = sat * cos(hue);
+    const double     ss         = sat * sin(hue);
+
+    for (int x = 0; x < width; x += 2) {
+        const int s0 = (x * srcw) / width;
+        const int s1 = ((x + 1) * srcw) / width;
+        const int c  = s0 & ~1;
+        const int u  = src[c * 2 + 1] - 128;
+        const int v  = src[c * 2 + 3] - 128;
+
+        dst[x * 2]     = saa7110_clip((src[s0 * 2] - 16) * contrast / 0x46 + 16 + brightness);
+        dst[x * 2 + 1] = saa7110_clip((int) lround(u * sc - v * ss) + 128);
+        dst[x * 2 + 2] = saa7110_clip((src[s1 * 2] - 16) * contrast / 0x46 + 16 + brightness);
+        dst[x * 2 + 3] = saa7110_clip((int) lround(u * ss + v * sc) + 128);
+    }
 }
 
 int
