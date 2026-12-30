@@ -105,6 +105,7 @@ extern const device_t mouse_ega_lightpen_device;
 
 extern int             mouse_both_enabled(void);
 extern int             mouse_live(void);
+extern void            mouse_nudge(int dir);
 extern void            mouse_clear_x(void);
 extern void            mouse_clear_y(void);
 extern void            mouse_clear_coords(void);

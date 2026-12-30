@@ -123,7 +123,12 @@ fdiv_divide(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
 
     /* Beige: the in-block divide and its PE/C1 are round-to-nearest's; under
        another RC the call rounds as the interpreter does */
+#    if defined __amd64__ || defined _M_X64
+    /*Beige: with FMA on the host the block divides under any RC*/
+    if (((cpu_state.npxc >> 10) & 3) && !codegen_fdiv_has_fma()) {
+#    else
     if ((cpu_state.npxc >> 10) & 3) {
+#    endif
         fdiv_call(ir, next_pc, imm);
         return;
     }

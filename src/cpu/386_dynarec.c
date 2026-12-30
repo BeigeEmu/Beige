@@ -2129,9 +2129,13 @@ exec386_dynarec_ap_turns(int32_t ran, const int dbg)
 __attribute__((always_inline)) static inline void
 exec386_dynarec_common(int32_t cycs, const int dbg)
 {
-    /* 5 us; 20 us with processors at the same time, where each period
-       ends with the BSP waiting for the APs (BEIGE_SMP_THREADS=2) */
-    int32_t cyc_period = cycs / (force_10ms ? 2000 : ((cpu_smp_threads == 2) ? 50 : 200));
+    /* Beige: 50 us with one processor: timers and interrupts end a run of
+       blocks by themselves, so a turn's end only costs a return to C. With
+       more, 5 us, as the turns are how they share the time; 20 us with
+       processors at the same time, where each period ends with the BSP
+       waiting for the APs (BEIGE_SMP_THREADS=2) */
+    const int periods    = (cpu_smp_count < 2) ? 20 : ((cpu_smp_threads == 2) ? 50 : 200);
+    int32_t   cyc_period = cycs / (force_10ms ? (periods * 10) : periods);
 
     cycles_main += cycs;
     while (cycles_main > 0) {

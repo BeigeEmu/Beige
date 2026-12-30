@@ -46,7 +46,7 @@ What Beige has that 86Box doesn't
 | **Network, modems and phones** | Realtek RTL8139A, B and C; Intel 82551ER<br>Modems on COM ports (Diamond SupraExpress 56e PRO, ELSA MicroLink 56k) and an internal Diamond SupraExpress 56i Sp<br>Voice modems with a phone on the host's speakers and microphone<br>A phone number for every VM: they can call each other<br>[Beige ISP](https://github.com/BeigeEmu/Beige-ISP): dial up to the Internet over PPP |
 | **PC Cards and storage** | Hayes Accura 56K PC Card modem<br>Advanced Storage Concepts ASC-88 SCSI<br>Intel 82078 floppy controller, WD2010 hard disk controller<br>Aaru images without a DLL |
 | **Arcade** | funworld Photo Play, Merit Megatouch XL/MAXX and Midway Dolphin (TouchMaster II) I/O boards |
-| **Everything else** | Beige Guest Tools for Windows 3.x to 2000: mouse without capture, shared clipboard, files dragged both ways<br>Every setting in the machine's own `beige.cfg`, and a custom BIOS per machine<br>A debug command file to drive and inspect a running machine<br>BeigeBIOS, which identifies BIOS images and boots them |
+| **Everything else** | Beige Guest Tools for Windows 3.x to 2000, OS/2 Warp and ArcaOS: mouse without capture, shared clipboard, and on 32-bit Windows files dragged both ways<br>Every setting in the machine's own `beige.cfg`, and a custom BIOS per machine<br>A debug command file to drive and inspect a running machine<br>BeigeBIOS, which identifies BIOS images and boots them |
 
 What each release added is on the [What's new](https://beigeemu.github.io/whats-new.html) page.
 

@@ -22,7 +22,7 @@ sources = [
     os.path.join(here, 'README.TXT'),
     os.path.join(here, 'build.sh'),
 ]
-for sub in ('windows', 'win16'):
+for sub in ('windows', 'win16', 'os2'):
     folder = os.path.join(here, sub)
     for name in sorted(os.listdir(folder)):
         if name.endswith(('.c', '.h', '.rc', '.py')):

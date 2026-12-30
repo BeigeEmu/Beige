@@ -104,6 +104,18 @@ typedef struct codegen_link_set_t {
     codegen_link_slot_t e[3];
 } codegen_link_set_t;
 
+#if defined(__x86_64__) || defined(_M_X64)
+/*Beige: one record per target, whichever exit left it, for the exits whose
+  targets are more than their set holds*/
+#    define CODEGEN_BACKEND_HAS_LINK_JCACHE
+#    define CODEGEN_LINK_JCACHE_BITS 12
+#    define CODEGEN_LINK_JCACHE      (1 << CODEGEN_LINK_JCACHE_BITS)
+#    define CODEGEN_LINK_JCACHE_MUL  0x9e3779b1u
+#    define CODEGEN_LINK_JCACHE_HASH(pc) ((uint32_t) ((uint32_t) (pc) * CODEGEN_LINK_JCACHE_MUL) >> (32 - CODEGEN_LINK_JCACHE_BITS))
+extern codegen_link_slot_t codegen_link_jcache[CODEGEN_LINK_JCACHE];
+extern int                 codegen_link_jcache_on;
+#endif
+
 /*Number 0 is never used*/
 extern codegen_link_set_t codegen_link_sets[CODEGEN_LINK_SETS];
 /*[order][n]: order after e[n] was used*/
