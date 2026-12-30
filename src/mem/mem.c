@@ -1017,11 +1017,13 @@ flushmmucache_nopc(void)
 static void
 drop_ring0_read_entry(int c)
 {
-    if ((readlookup[c] != (int) 0xffffffff) && !readlookup_ring3[c]) {
-        readlookup2[readlookup[c]]           = LOOKUP_INV;
-        readlookup_flags[readlookup[c]]      = 0;
-        readlookup2[readlookup[c] | 1048576] = LOOKUP_INV;
-        readlookup[c]                        = 0xffffffff;
+    const uint32_t page = (uint32_t) readlookup[c];
+
+    if ((page < 1048576) && !readlookup_ring3[c]) {
+        readlookup2[page]           = LOOKUP_INV;
+        readlookup_flags[page]      = 0;
+        readlookup2[page | 1048576] = LOOKUP_INV;
+        readlookup[c]               = 0xffffffff;
     }
 }
 
