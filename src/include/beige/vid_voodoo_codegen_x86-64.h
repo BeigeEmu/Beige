@@ -2676,12 +2676,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addbyte(0xd8);
             }
 
-            /*Divide by 2 to prevent overflow on multiply*/
-            addbyte(0x66); /*PSRAW XMM3, 1*/
+            /*(difference * 16) * (factor * 16) >> 16 is exact, the plain product does not fit in 16 bits*/
+            addbyte(0x66); /*PSLLW XMM3, 4*/
             addbyte(0x0f);
             addbyte(0x71);
-            addbyte(0xe3);
-            addbyte(1);
+            addbyte(0xf3);
+            addbyte(4);
 
             switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {
                 case 0:
@@ -2756,30 +2756,34 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     break;
 
                 case FOG_W:
-                    addbyte(0x8b); /*MOV EAX, state->w[EDI]+4*/
+                    addbyte(0x0f); /*MOVZX EAX, byte state->w[EDI]+4*/
+                    addbyte(0xb6);
                     addbyte(0x87);
                     addlong(offsetof(voodoo_state_t, w) + 4);
-                    block_pos = codegen_range_check(code_block, block_pos, 0, 0xff, &fog_edge);
 #if 0
-                    fog_a = CLAMP(w >> 32);
+                    fog_a = (w >> 32) & 0xff;
 #endif
                     break;
             }
             addbyte(0x01); /*ADD EAX, EAX*/
             addbyte(0xc0);
 
-            addbyte(0x66); /*PMULLW XMM3, alookup+4[EAX*8]*/
+            addbyte(0xf3); /*MOVQ XMM5, qword alookup+16[RAX*8]*/
             addbyte(0x41);
             addbyte(0x0f);
-            addbyte(0xd5);
-            addbyte(0x5c);
+            addbyte(0x7e);
+            addbyte(0x6c);
             addbyte(0xc2);
             addbyte(16);
-            addbyte(0x66); /*PSRAW XMM3, 7*/
+            addbyte(0x66); /*PSLLW XMM5, 4*/
             addbyte(0x0f);
             addbyte(0x71);
-            addbyte(0xe3);
-            addbyte(7);
+            addbyte(0xf5);
+            addbyte(4);
+            addbyte(0x66); /*PMULHW XMM3, XMM5*/
+            addbyte(0x0f);
+            addbyte(0xe5);
+            addbyte(0xdd);
 
             if (params->fogMode & FOG_MULT) {
                 addbyte(0xf3); /*MOV XMM0, XMM3*/
