@@ -271,7 +271,7 @@ test_da_cpus(void)
         config_set_int(pc9801da_device.name, "cpu_clock", modes[i]);
         for (cpu_override = 0; cpu_override <= 2; cpu_override++) {
             for (const cpu_family_t *f = cpu_families; f->package; f++) {
-                const int doubled = !strcmp(f->internal_name, "cx486drx2");
+                const int doubled = !strcmp(f->internal_name, "cx486drx2") || !strcmp(f->internal_name, "cx486dlc2");
                 int       count   = 0;
                 for (int c = 0; f->cpus[c].cpu_type; c++) {
                     if (!cpu_is_eligible(f, c, da))

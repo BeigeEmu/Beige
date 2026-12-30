@@ -135,7 +135,7 @@ static void
 pc9821_cache_write_b(uint32_t addr, uint8_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writeb_phys(addr, val);
@@ -145,7 +145,7 @@ static void
 pc9821_cache_write_w(uint32_t addr, uint16_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writew_phys(addr, val);
@@ -155,7 +155,7 @@ static void
 pc9821_cache_write_l(uint32_t addr, uint32_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writel_phys(addr, val);
@@ -221,7 +221,7 @@ pc9821_cache_init(const device_t *info)
     if (dev->h98s) {
         dev->base = 0x00010000u;
         dev->size = 0x00008000u;
-    } else if (info->local) {
+    } else if (info->local == 1) {
         dev->base = 0x00058000u;
         dev->size = 0x00008000u;
     } else {

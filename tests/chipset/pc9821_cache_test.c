@@ -35,6 +35,7 @@ int         is_k6;
 static uint8_t (*status_in)(uint16_t port, void *priv);
 static void (*ctrl_out)(uint16_t port, uint8_t val, void *priv);
 static uint8_t (*window_read)(uint32_t addr, void *priv);
+static void (*window_write)(uint32_t addr, uint8_t val, void *priv);
 static mem_mapping_t *window;
 
 void
@@ -58,13 +59,14 @@ mem_mapping_add(mem_mapping_t *map, UNUSED(uint32_t base), UNUSED(uint32_t size)
                 uint8_t (*read_b)(uint32_t addr, void *priv),
                 UNUSED(uint16_t (*read_w)(uint32_t addr, void *priv)),
                 UNUSED(uint32_t (*read_l)(uint32_t addr, void *priv)),
-                UNUSED(void (*write_b)(uint32_t addr, uint8_t val, void *priv)),
+                void (*write_b)(uint32_t addr, uint8_t val, void *priv),
                 UNUSED(void (*write_w)(uint32_t addr, uint16_t val, void *priv)),
                 UNUSED(void (*write_l)(uint32_t addr, uint32_t val, void *priv)),
                 UNUSED(uint8_t *exec), UNUSED(uint32_t flags), UNUSED(void *priv))
 {
-    window      = map;
-    window_read = read_b;
+    window       = map;
+    window_read  = read_b;
+    window_write = write_b;
     map->enable = 1;
 }
 
@@ -165,6 +167,32 @@ check(const char *name, int k6, uint64_t efer, uint32_t cr0_val, int want_l1, in
     pc9821an_cache_device.close(dev);
 }
 
+/* A write drops the 32-byte line it hits, up to the end of the window. */
+static void
+check_write(uint32_t addr)
+{
+    void *dev = pc9821an_cache_device.init(&pc9821an_cache_device);
+
+    is_k6 = 0;
+    ctrl_out(0x043f, 0xa0, dev);
+    window_read(addr, dev);
+    window_read(addr ^ 0x20, dev);
+    status_in(0x043d, dev);
+    window_write(addr | 0x1f, 0, dev);
+    window_read(addr ^ 0x20, dev);
+    const int other = !!(status_in(0x043d, dev) & 0x04);
+    window_read(addr, dev);
+    const int hit = !!(status_in(0x043d, dev) & 0x04);
+
+    if (other || !hit) {
+        printf("FAIL write at %05x: its line %d (want 1), the next %d (want 0)\n", addr, hit, other);
+        failures++;
+    } else
+        printf("ok   write at %05x\n", addr);
+
+    pc9821an_cache_device.close(dev);
+}
+
 int
 main(void)
 {
@@ -174,6 +202,9 @@ main(void)
     check("SCE and EWBEC do not matter", 1, 0x0d, 0x10, -1, -1);
     check("no prefetch with the cache disabled", 1, 2, 0x60000010, -1, -1);
     check("not a K6: the same MSR value means nothing", 0, 2, 0x10, -1, -1);
+
+    check_write(0x08000);
+    check_write(0x49fe0);
 
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

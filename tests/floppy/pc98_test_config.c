@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <beige/86box.h>
+#include <beige/beige.h>
 #include <beige/ini.h>
 #include <beige/config.h>
 
