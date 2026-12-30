@@ -86,6 +86,16 @@ if(BUILD_TESTING)
     beige_test_cpu_shim(net_3c501_tests)
     add_test(NAME net_3c501 COMMAND net_3c501_tests)
 
+    # The CS8900A, on its three boards
+    add_executable(net_cs8900_tests net_cs8900_test.c)
+    target_include_directories(net_cs8900_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    beige_test_cpu_shim(net_cs8900_tests)
+    add_test(NAME net_cs8900 COMMAND net_cs8900_tests)
+
     # Beige: wake on LAN and flow control
     foreach(card rtl8139 via_rhine 3c90x dp83815 tulip)
         add_executable(${card}_wol_tests ${card}_wol_test.c)
