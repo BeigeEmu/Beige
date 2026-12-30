@@ -291,6 +291,7 @@ typedef struct escp_t {
     ieee1284_t *p1284; /* Beige: IEEE 1284 Device ID, when configured */
 
     uint8_t  default_quality;
+    uint8_t  draft_font;
     uint16_t skip_bytes; /* data left of a command that is not supported */
     uint16_t user_chars; /* characters left of ESC & */
 
@@ -491,10 +492,10 @@ update_font(escp_t *dev)
         FT_Done_Face(dev->fontface);
 
     if (dev->print_quality == QUALITY_DRAFT) {
-        if (dev->font_style & STYLE_ITALICS)
-            fn = FONT_FILE_DOTMATRIX_ITALIC;
+        if (dev->draft_font == 1)
+            fn = (dev->font_style & STYLE_ITALICS) ? FONT_FILE_DOTMATRIX_MONO_ITALIC : FONT_FILE_DOTMATRIX_MONO;
         else
-            fn = FONT_FILE_DOTMATRIX;
+            fn = (dev->font_style & STYLE_ITALICS) ? FONT_FILE_DOTMATRIX_ITALIC : FONT_FILE_DOTMATRIX;
     } else
         switch (dev->lq_typeface) {
             case TYPEFACE_ROMAN:
@@ -2782,6 +2783,7 @@ escp_init(const device_t *info)
 
     dev->auto_lf         = device_get_config_int("auto_lf");
     dev->default_quality = device_get_config_int("quality");
+    dev->draft_font      = device_get_config_int("draft_font");
 
     dev->dpi           = dev->lang >= LANG_ESCP ? 360 : 240;
 
@@ -2916,6 +2918,21 @@ static const device_config_t lpt_prt_escp_config[] = {
             { .description = "Draft",         .value = QUALITY_DRAFT },
             { .description = "(Near) Letter", .value = QUALITY_LQ    },
             { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "draft_font",
+        .description    = "Draft font",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Dot Matrix",      .value = 0 },
+            { .description = "Dot Matrix Mono", .value = 1 },
+            { .description = ""                            }
         },
         .bios           = { { 0 } }
     },
