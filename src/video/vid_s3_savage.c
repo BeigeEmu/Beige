@@ -7219,10 +7219,11 @@ savage_gpu_replay(savage_t *dev)
 #endif
 
 /* Render threads: SAVAGE_RENDER_THREADS (1-8), else half the host's logical
-   processors, two to four (on an i7-12700K eight were no faster than four:
-   every thread steps through every triangle). */
+   processors, from two to four, on the Savage2000 to eight. (On an i7-12700K
+   eight were no faster than four on the Savage4, where every thread steps
+   through every triangle; the Savage2000's pixels cost more and go on gaining.) */
 static int
-savage4_rt_threads(void)
+savage4_rt_threads(const savage_t *dev)
 {
     const char *e = getenv("SAVAGE_RENDER_THREADS");
     int         n = 0;
@@ -7237,7 +7238,7 @@ savage4_rt_threads(void)
     n = (int) sysconf(_SC_NPROCESSORS_ONLN);
 #endif
     n /= 2;
-    return (n < 2) ? 2 : MIN(n, 4);
+    return (n < 2) ? 2 : MIN(n, (dev->chip == SAVAGE_2000) ? 8 : 4);
 }
 
 typedef struct savage4_rjob_t {
@@ -9220,7 +9221,7 @@ s3_savage_init(const device_t *info)
     /* "gpu_raster": 0 the 3D engine on the emulation thread, 1 on the host GPU
        (Vulkan), 2 on render threads (the Savage3D has none and draws in order) */
     if ((device_get_config_int("gpu_raster") == 2) && (dev->chip >= SAVAGE_4))
-        dev->rt = savage4_rt_open(dev, savage4_rt_threads());
+        dev->rt = savage4_rt_open(dev, savage4_rt_threads(dev));
     if ((device_get_config_int("gpu_raster") == 1) && (dev->chip != SAVAGE_2000)) {
         const char *v = getenv("SAVAGE_3D_VERIFY");
 
