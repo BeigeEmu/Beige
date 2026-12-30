@@ -305,6 +305,7 @@ void voodoo_gpu_init(voodoo_t *v) { (void) v; }
 void voodoo_queue_command(voodoo_t *v, uint32_t addr_type, uint32_t val) { (void) v; (void) addr_type; (void) val; }
 void voodoo_threshold_check(voodoo_t *v) { (void) v; }
 void voodoo_wake_fifo_thread(voodoo_t *v) { (void) v; }
+void voodoo_cmdfifo_publish(voodoo_t *v) { v->cmdfifo_depth_wr += v->cmdfifo_pending; v->cmdfifo_pending = 0; }
 static int fifo_waits;
 void voodoo_wait_for_fifo_idle(voodoo_t *v) { v->fifo_read_idx = v->fifo_write_idx; v->cmdfifo_depth_rd = v->cmdfifo_depth_wr; fifo_waits++; }
 void voodoo_wake_fifo_threads(voodoo_set_t *set, voodoo_t *v) { (void) set; (void) v; }
@@ -974,6 +975,35 @@ test_status(void)
     CHECK((banshee_status(m) & 0x780) == 0x780, "status with a 2D command queued: %08X", banshee_status(m));
     m->voodoo->fifo_read_idx++;
     CHECK(!(banshee_status(m) & 0x780), "status with the FIFO empty: %08X", banshee_status(m));
+
+    /* Command FIFO writes are counted in batches of 32; the status register, the depth register and a
+       frame buffer read hand over what is left first. */
+    m->voodoo->cmdfifo_enabled = 1;
+    m->voodoo->cmdfifo_base    = 0x40000;
+    m->voodoo->cmdfifo_end     = 0x50000;
+    for (int kind = 0; kind < 3; kind++) {
+        const int from = m->voodoo->cmdfifo_depth_wr;
+
+        m->voodoo->cmdfifo_amin = m->voodoo->cmdfifo_amax = 0x3fffc;
+        for (int i = 0; i < 40; i++) {
+            banshee_write_linear_l(0x40000 + i * 4, 0x11110000 + i, m);
+            CHECK(m->voodoo->cmdfifo_depth_wr - from == ((i >= 31) ? 32 : 0), "command FIFO: %d dwords handed over after %d writes",
+                  m->voodoo->cmdfifo_depth_wr - from, i + 1);
+        }
+        if (kind == 0)
+            CHECK((banshee_status(m) & 0xf80) == 0xf80, "status with dwords not handed over: %08X", banshee_status(m));
+        else if (kind == 1)
+            CHECK(banshee_reg_readl(0x80044, m) == 40, "the command FIFO's depth: %u", banshee_reg_readl(0x80044, m));
+        else {
+            fifo_waits = 0;
+            (void) banshee_read_linear_l(0x20010, m);
+            CHECK(fifo_waits == 1, "a linear read with dwords not handed over: %d waits", fifo_waits);
+        }
+        CHECK((m->voodoo->cmdfifo_depth_wr - from == 40) && !m->voodoo->cmdfifo_pending, "command FIFO, case %d: %d of 40 dwords", kind,
+              m->voodoo->cmdfifo_depth_wr - from);
+        m->voodoo->cmdfifo_depth_rd = m->voodoo->cmdfifo_depth_wr;
+    }
+    m->voodoo->cmdfifo_enabled = 0;
 
     /* A linear frame buffer read blocks until the card is done, whatever its size; nothing to
        wait for, or a read of the command FIFO's own memory: it doesn't. */
