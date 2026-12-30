@@ -119,6 +119,7 @@ add_library(dev OBJECT
     mouse_logibus.c
     mouse_serial.c
     mouse_upc.c
+    nand.c
     nec_mate_unk.c
     guest_tools.c
     pc98_board.c

@@ -179,3 +179,16 @@ if(BUILD_TESTING)
     set_property(TARGET device_context_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     add_test(NAME Device.Context COMMAND device_context_tests)
 endif()
+
+if(BUILD_TESTING)
+    # NAND flash backed by a file (nand.c).
+    add_executable(nand_tests nand_test.c)
+    target_compile_definitions(nand_tests PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE=1)
+    target_include_directories(nand_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nand_tests PRIVATE minivhd)
+    add_test(NAME nand COMMAND nand_tests)
+endif()
