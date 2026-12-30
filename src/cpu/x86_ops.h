@@ -88,6 +88,8 @@ extern const OpFn dynarec_ops_386_0f[1024];
 
 extern const OpFn dynarec_ops_486_0f[1024];
 extern const OpFn dynarec_ops_c486_0f[1024];
+extern const OpFn dynarec_ops_cx5x86[1024];
+extern const OpFn dynarec_ops_cx5x86_0f[1024];
 extern const OpFn dynarec_ops_stpc_0f[1024];
 extern const OpFn dynarec_ops_ibm486_0f[1024];
 
@@ -258,6 +260,8 @@ extern const OpFn ops_386_0f[1024];
 
 extern const OpFn ops_486_0f[1024];
 extern const OpFn ops_c486_0f[1024];
+extern const OpFn ops_cx5x86[1024];
+extern const OpFn ops_cx5x86_0f[1024];
 extern const OpFn ops_stpc_0f[1024];
 extern const OpFn ops_ibm486_0f[1024];
 
