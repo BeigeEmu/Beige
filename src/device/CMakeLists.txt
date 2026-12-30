@@ -31,6 +31,7 @@ add_library(dev OBJECT
     dell_jumper.c
     diskonchip.c
     diskonchip_format.c
+    diskonchip_socket.c
     gal16v8.c
     hwm.c
     hwm_gl518sm.c

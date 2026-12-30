@@ -208,3 +208,22 @@ if(BUILD_TESTING)
         add_test(NAME ${DOC_TEST} COMMAND ${DOC_TEST}_tests)
     endforeach()
 endif()
+
+if(BUILD_TESTING)
+    # The ISA ROM cards, with ROM files and DiskOnChips (isarom.c). rom.c has
+    # more in it than the cards need.
+    add_executable(isarom_tests isarom_test.c)
+    target_compile_definitions(isarom_tests PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE=1)
+    target_include_directories(isarom_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(isarom_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(isarom_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
+    )
+    target_link_libraries(isarom_tests PRIVATE minivhd)
+    add_test(NAME isarom COMMAND isarom_tests)
+endif()

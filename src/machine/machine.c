@@ -269,10 +269,12 @@ machine_get_bios_size(int m)
     if ((m < 0) || (machines[m].init == NULL))
         return 0;
 
-    /* A board with a BIOS choice: the chosen (or default) BIOS's size. */
+    /* A board with a BIOS choice: the chosen (or default) BIOS's size. An
+       option with bios_fits is for a part on the board, such as the TS-3x00's
+       DiskOnChip. */
     if ((dev != NULL) && (dev->config != NULL)) {
         for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++) {
-            if (c->type == CONFIG_BIOS) {
+            if ((c->type == CONFIG_BIOS) && (c->bios_fits == NULL)) {
                 const char *sel = config_get_string((char *) dev->name, (char *) c->name, (char *) c->default_string);
                 return device_get_bios_file_size(dev, sel);
             }

@@ -27,16 +27,24 @@
 #include <QSpinBox>
 #include <QCheckBox>
 #include <QFrame>
+#include <QHBoxLayout>
+#include <QIcon>
 #include <QLineEdit>
 #include <QLabel>
 #include <QDir>
 #include <QScreen>
 #include <QSettings>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QStandardItemModel>
+#include <QStyle>
 #include <QTabWidget>
 #include <QStringBuilder>
 #include <QCollator>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
 
 extern "C" {
 #include <beige/beige.h>
@@ -234,6 +242,240 @@ DeviceConfig::GreyOutTakenEisaSlots(QComboBox *cbox, int instance)
     }
 }
 
+/* The widget of the option in a row. */
+static QWidget *
+OptionWidget(const QFormLayout *layout, int row)
+{
+    auto *item = layout->itemAt(row, QFormLayout::FieldRole);
+
+    if (item == nullptr)
+        item = layout->itemAt(row, QFormLayout::SpanningRole);
+
+    return (item != nullptr) ? item->widget() : nullptr;
+}
+
+/* Properties of these widgets. */
+static constexpr char OptionForOther[] = "optionForOther"; /* It has CONFIG_GROUP_OTHER. */
+static constexpr char OptionUnused[]   = "optionUnused";   /* Its switch has greyed it out. */
+static constexpr char OptionAtFirst[]  = "optionAtFirst";  /* The choice shown when the dialog was opened. */
+
+/* While the option in this row is 0, the ones in the rows after it are greyed out,
+   and the ones with CONFIG_GROUP_OTHER while it is not. All of them are while it
+   has a value that is not among its choices. If there are some for either side, they
+   are also hidden, which leaves their rows out. */
+static void
+GreyOutRest(QFormLayout *layout, int row)
+{
+    struct Option {
+        QWidget *field;
+        QWidget *label;
+        bool     fixed; /* One with nothing to choose from is always greyed out. */
+    };
+    QList<Option> rest;
+
+    for (int r = row + 1; r < layout->rowCount(); r++) {
+        if (auto *field = OptionWidget(layout, r))
+            rest.append({ field, layout->labelForField(field), field->testAttribute(Qt::WA_ForceDisabled) });
+    }
+
+    const bool either = std::any_of(rest.cbegin(), rest.cend(), [](const Option &option) {
+        return option.field->property(OptionForOther).toBool();
+    });
+    const auto update = [rest, either](bool known, bool on) {
+        for (const auto &option : rest) {
+            const bool used = known && (on != option.field->property(OptionForOther).toBool());
+
+            option.field->setProperty(OptionUnused, !used);
+            if (either) {
+                option.field->setVisible(used);
+                if (option.label != nullptr)
+                    option.label->setVisible(used);
+            }
+            if (option.fixed)
+                continue;
+            option.field->setEnabled(used);
+            if (option.label != nullptr)
+                option.label->setEnabled(used);
+        }
+    };
+
+    if (auto *check = qobject_cast<QCheckBox *>(OptionWidget(layout, row))) {
+        QObject::connect(check, &QCheckBox::toggled, check, [update](bool on) { update(true, on); });
+        update(true, check->isChecked());
+    } else if (auto *combo = qobject_cast<QComboBox *>(OptionWidget(layout, row))) {
+        const auto updateFromCombo = [combo, update] {
+            update(combo->currentIndex() >= 0, combo->currentData().toInt() != 0);
+        };
+
+        QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), combo, updateFromCombo);
+        updateFromCombo();
+    }
+}
+
+/* Where a switch hides options, the page keeps room for those of either side. */
+static void
+KeepRoomForBoth(QFormLayout *layout, int row)
+{
+    struct Part {
+        QWidget *widget;
+        bool     other;
+        bool     hidden;
+    };
+    QList<Part> parts;
+    bool        either = false;
+    QSize       size;
+
+    for (int r = row + 1; r < layout->rowCount(); r++) {
+        auto *field = OptionWidget(layout, r);
+
+        if (field == nullptr)
+            continue;
+
+        const bool other = field->property(OptionForOther).toBool();
+
+        either |= other;
+        parts.append({ field, other, field->isHidden() });
+        if (auto *label = layout->labelForField(field))
+            parts.append({ label, other, label->isHidden() });
+    }
+    if (!either)
+        return;
+
+    for (const bool other : { false, true }) {
+        for (const auto &part : parts)
+            part.widget->setVisible(part.other == other);
+        layout->invalidate();
+        size = size.expandedTo(layout->parentWidget()->sizeHint());
+    }
+    for (const auto &part : parts)
+        part.widget->setVisible(!part.hidden);
+    layout->invalidate();
+    layout->parentWidget()->setMinimumSize(size);
+}
+
+/* Leaves out the ROMs that do not go with the choice in a switch. If the wanted one
+   is not in the list, for that or for want of its files, the default is shown, or
+   else the first that has files. Another choice in the switch can bring it back. */
+static void
+FilterRoms(QComboBox *selector, QComboBox *list, const _device_config_ *config, const QString &configured)
+{
+    QList<QPair<QString, int>> roms;
+    auto                       wanted = std::make_shared<QString>(configured);
+
+    for (int i = 0; i < list->count(); i++)
+        roms.append({ list->itemText(i), list->itemData(i).toInt() });
+
+    const auto update = [selector, list, config, roms, wanted] {
+        const QSignalBlocker blocker(list); /* This is not a choice. */
+        int                  current   = -1;
+        int                  byDefault = -1;
+        int                  first     = -1;
+
+        list->clear();
+        for (const auto &rom : roms) {
+            const auto &bios = config->bios[rom.second];
+            const int   row  = list->count();
+
+            if ((selector->currentIndex() >= 0) && !config->bios_fits(selector->currentData().toInt(), bios.internal_name))
+                continue;
+            list->addItem(rom.first, rom.second);
+            if (*wanted == bios.internal_name)
+                current = row;
+            if (!strcmp(config->default_string, bios.internal_name))
+                byDefault = row;
+            if ((first == -1) && (bios.files_no > 0))
+                first = row;
+        }
+        if (current == -1)
+            current = (byDefault != -1) ? byDefault : first;
+        list->setCurrentIndex(current);
+    };
+
+    QObject::connect(list, QOverload<int>::of(&QComboBox::currentIndexChanged), list, [list, config, wanted](int index) {
+        if (index >= 0)
+            *wanted = config->bios[list->itemData(index).toInt()].internal_name;
+    });
+    QObject::connect(selector, QOverload<int>::of(&QComboBox::currentIndexChanged), list, update);
+    update();
+    list->setProperty(OptionAtFirst, list->currentData());
+}
+
+/* Choosing a file selects what it is for in a switch, if that shows. */
+static void
+SelectByFile(QComboBox *selector, FileField *field, const _device_config_ *config)
+{
+    auto last = std::make_shared<QString>(field->fileName());
+
+    QObject::connect(field, &FileField::fileSelected, selector, [selector, config, last](const QString &name, bool typed) {
+        /* This also comes when the focus leaves the field. */
+        if (typed && (name == *last))
+            return;
+        *last = name;
+
+        const int value = config->value_of_file(name.toUtf8().constData());
+        const int index = (value >= 0) ? selector->findData(value) : -1;
+
+        if (index >= 0)
+            selector->setCurrentIndex(index);
+    });
+}
+
+/* Below a file, a warning while it does not go with the choice in a switch. */
+static void
+WarnOfFile(QFormLayout *layout, QComboBox *selector, FileField *field, const _device_config_ *config)
+{
+    auto *warning = new QWidget;
+    auto *box     = new QHBoxLayout(warning);
+    auto *icon    = new QLabel;
+    auto *text    = new QLabel;
+    int   size    = warning->style()->pixelMetric(QStyle::PM_SmallIconSize);
+    int   row;
+
+    QFormLayout::ItemRole role;
+
+    icon->setPixmap(QIcon(QStringLiteral(":/misc/qt/icons/warning.ico")).pixmap(size, size));
+    text->setObjectName(QString::fromUtf8(config->name) + QStringLiteral("_warning"));
+    text->setTextFormat(Qt::PlainText);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->addWidget(icon);
+    box->addWidget(text, 1);
+
+    /* It always has its place, so that the dialog has room for it. The form leaves out
+       rows that are hidden, so only what is in this one is. */
+    for (auto *part : { icon, text }) {
+        auto policy = part->sizePolicy();
+
+        policy.setRetainSizeWhenHidden(true);
+        part->setSizePolicy(policy);
+    }
+    layout->getWidgetPosition(field, &row, &role);
+    layout->insertRow(row + 1, warning);
+
+    const auto show = [icon, text](bool bad) {
+        icon->setVisible(bad);
+        text->setVisible(bad);
+    };
+    const auto update = [show, warning, text, selector, field, config] {
+        const auto name = field->fileName().toUtf8();
+        const bool bad  = field->isEnabled() && !config->file_fits(selector->currentData().toInt(), name.constData());
+
+        if (bad) {
+            const int value = (config->value_of_file != nullptr) ? config->value_of_file(name.constData()) : -1;
+            const int index = (value >= 0) ? selector->findData(value) : -1;
+
+            text->setText((index >= 0) ? DeviceConfig::tr("This file is for \"%1\".").arg(selector->itemText(index))
+                                       : DeviceConfig::tr("This file is not for \"%1\".").arg(selector->currentText()));
+        }
+        show(bad);
+        warning->setVisible(!field->isHidden());
+    };
+
+    QObject::connect(selector, QOverload<int>::of(&QComboBox::currentIndexChanged), warning, update);
+    QObject::connect(field, &FileField::fileSelected, warning, update);
+    QObject::connect(field, &FileField::fileTextEntered, warning, [show] { show(false); }); /* Not before the name is complete. */
+    update();
+}
+
 void
 DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
 {
@@ -245,6 +487,18 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
     int           p;
     int           q;
     auto         *formLayout     = ui->formLayout;
+
+    QList<QPair<QFormLayout *, int>> switches;
+
+    struct RomList {
+        QComboBox             *list;
+        const _device_config_ *config;
+        QString                configured;
+    };
+    QList<RomList> filtered;
+
+    QList<QPair<FileField *, const _device_config_ *>> selecting;
+    QList<std::function<void()>>                       warnings;
 
     if (config == NULL)
         return;
@@ -306,7 +560,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                 break;
         }
 
-        switch (config->type) {
+        switch (config->type & ~CONFIG_UI_MASK) {
             default:
                 break;
             case CONFIG_BINARY:
@@ -415,6 +669,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                     auto *model        = cbox->model();
                     int   currentIndex = -1;
                     int   rows         = 0;
+                    bool  withFiles    = false;
 
                     if ((selected != nullptr) && (selected.length() == 1)) {
                         device_migrate_config_bios((const void *) config, device_context->name);
@@ -431,6 +686,7 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                                                     (bios->files_no != 0); ++bios) {
                         p = 0;
                         if (bios->files_no > 0) {
+                            withFiles = true;
                             for (int d = 0; d < bios->files_no; d++)
                                 p += !!rom_present(const_cast<char *>(bios->files[d]));
                         }
@@ -438,7 +694,9 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                             const int row = Models::AddEntry(model, tr(bios->name), q);
                             if (!strcmp(selected.toUtf8().constData(), bios->internal_name))
                                 currentIndex = row;
-                            else if (currentIndex == -1)
+                            /* Another version can stand in for one whose files are missing, but
+                               not a "none" at the end of the list. That has to be chosen. */
+                            else if ((currentIndex == -1) && ((bios->files_no > 0) || !withFiles))
                                 currentIndex = row;
 
                             rows++;
@@ -449,9 +707,12 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                     bios_rows = rows;
                     bios = currentIndex;
                     cbox->setCurrentIndex(currentIndex);
+                    cbox->setProperty(OptionAtFirst, cbox->currentData());
                     if (rows > 0) {
                         formLayout->addRow(tr(config->description).append(colon), cbox);
-                        cbox->setEnabled(rows > 1);
+                        cbox->setEnabled((rows > 1) || (currentIndex < 0));
+                        if (config->bios_fits != nullptr)
+                            filtered.append({ cbox, config, selected });
                     } else {
                         delete cbox;
                         cbox = nullptr;
@@ -492,6 +753,8 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                         extensionList[i] = re.match(extensionList[i]).captured(1);
                     fileField->setFilter(tr(description.toUtf8().constData()) % util::DlgFilter(extensionList) % tr("All files") % util::DlgFilter({ "*" }, true));
                     formLayout->addRow(tr(config->description).append(colon), fileField);
+                    if ((config->value_of_file != nullptr) || (config->file_fits != nullptr))
+                        selecting.append({ fileField, config });
                     break;
                 }
             case CONFIG_STRING:
@@ -588,6 +851,13 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
                     break;
                 }
         }
+
+        if (config->type & CONFIG_GROUP_SWITCH)
+            switches.append({ formLayout, formLayout->rowCount() - 1 });
+        if (config->type & CONFIG_GROUP_OTHER) {
+            if (auto *field = OptionWidget(formLayout, formLayout->rowCount() - 1))
+                field->setProperty(OptionForOther, true);
+        }
     }
 
     if ((cbox_bios != nullptr) && (cfg_bios != nullptr) && (bios != -1) &&
@@ -596,6 +866,36 @@ DeviceConfig::ProcessConfig(void *dc, const void *c, const bool is_dep)
         connect(cbox_bios, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DeviceConfig::on_comboIndexChanged);
 
     on_comboIndexChanged(bios);
+
+    for (const auto &option : switches) {
+        auto      *selector = qobject_cast<QComboBox *>(OptionWidget(option.first, option.second));
+        const auto follows  = [selector, option](QWidget *field) {
+            int                   row;
+            QFormLayout::ItemRole role;
+
+            option.first->getWidgetPosition(field, &row, &role);
+            return (selector != nullptr) && (row > option.second);
+        };
+
+        for (const auto &roms : filtered) {
+            if (follows(roms.list))
+                FilterRoms(selector, roms.list, roms.config, roms.configured);
+        }
+        for (const auto &file : selecting) {
+            if (!follows(file.first))
+                continue;
+            if (file.second->value_of_file != nullptr)
+                SelectByFile(selector, file.first, file.second);
+            if (file.second->file_fits != nullptr)
+                warnings.append([layout = option.first, selector, file] { WarnOfFile(layout, selector, file.first, file.second); });
+        }
+        GreyOutRest(option.first, option.second);
+    }
+    /* These add rows below the switches, and look at what is greyed out. */
+    for (const auto &warn : warnings)
+        warn();
+    for (const auto &option : switches)
+        KeepRoomForBoth(option.first, option.second);
 }
 
 int
@@ -637,6 +937,16 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
     const _device_config_ *config = device->config;
 
     dc.ProcessConfig(&device_context, config, false);
+
+    /* There is no General page if the first option already starts another. */
+    if ((dc.configTabs != nullptr) && (dc.ui->formLayout->rowCount() == 2)) {
+        dc.configTabs->removeTab(dc.configTabs->indexOf(dc.ui->generalPage));
+        dc.ui->generalPage->hide();
+        dc.ui->verticalLayout->insertWidget(0, device_label);
+        dc.ui->verticalLayout->insertWidget(1, line);
+        dc.configTabs->setCurrentIndex(0);
+    }
+
     if (device == &pc98_118_device)
         pc98_118_ui::configure(&dc, tr("PnP assigned"), tr("Not applicable (PnP off)"), tr("Not applicable (machine group)"));
 
@@ -735,7 +1045,7 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
                     break;
             }
 
-            switch (config->type) {
+            switch (config->type & ~CONFIG_UI_MASK) {
                 default:
                     break;
                 case CONFIG_BINARY:
@@ -753,6 +1063,9 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
                 case CONFIG_SELECTION:
                     {
                         auto *cbox = dc.findChild<QComboBox *>(config->name);
+                        /* A switch keeps a value that is not among its choices until one of them is made. */
+                        if ((config->type & CONFIG_GROUP_SWITCH) && (cbox->currentIndex() < 0))
+                            break;
                         value = config_get_int(device_context.name, const_cast<char *>(config->name),
                                                config->default_int);
                         if (value != cbox->currentData().toInt()) {
@@ -765,6 +1078,11 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
                     {
                         if (bios_rows > 0) {
                             auto *cbox = dc.findChild<QComboBox *>(config->name);
+                            /* The list shows another version if the files of the configured one are missing.
+                               If a switch has greyed that out, it is not a choice. */
+                            if (cbox->property(OptionUnused).toBool() &&
+                                (cbox->currentData() == cbox->property(OptionAtFirst)))
+                                break;
                             if (cbox->currentIndex() >= 0) {
                                 int idx = cbox->currentData().toInt();
                                 if (strcmp(selected.toUtf8(), const_cast<char *>(config->bios[idx].internal_name))) {

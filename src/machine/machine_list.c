@@ -89,7 +89,8 @@ bios_choices(const char *tag, const char *owner, const device_t *dev)
     if ((dev == NULL) || (dev->config == NULL))
         return 0;
     for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++) {
-        if (c->type != CONFIG_BIOS)
+        /* Not the firmware of a part in a socket. */
+        if ((c->type != CONFIG_BIOS) || (c->bios_fits != NULL))
             continue;
         for (const device_config_bios_t *b = c->bios; (b->name != NULL) && (b->internal_name != NULL); b++) {
             char name[256];
