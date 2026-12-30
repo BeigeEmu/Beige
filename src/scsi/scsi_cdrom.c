@@ -3885,11 +3885,11 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 4;
                     b += 4;
 
-                    for (uint8_t i = 0; i < max_profiles; i++) {
+                    for (int i = 0; i < max_profiles; i++) {
                         b[0] = (local_profiles[i] >> 8) & 0xff;
                         b[1] = local_profiles[i] & 0xff;
 
-                        if (ret == (int)i)
+                        if (ret == i)
                             b[2] |= 1;
 
                         alloc_length += 4;
