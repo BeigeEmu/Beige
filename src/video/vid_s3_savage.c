@@ -328,6 +328,12 @@ typedef struct {
     };
 } savage2000_job_t;
 
+/* One the GPU lane has, with its state's number (none: a rectangle). */
+typedef struct {
+    int              state;
+    savage2000_job_t job;
+} savage2000_replay_t;
+
 /* Memory with a layout. The render threads share a surface out by its rows, so everything queued has to
    take the same memory as the same surface. Tiles: across, or the bytes a row of a linear one, negative. */
 typedef struct {
@@ -571,6 +577,11 @@ typedef struct savage_t {
     int           gpu_nregs, gpu_regs_cap;
     void         *gpu_rtris; /* savage_gpu_replay_t */
     int           gpu_nrtris, gpu_rtris_cap;
+    /* the Savage2000's: its states in gpu_regs' place, the state in use as
+       the lane has it, and what that reads */
+    savage2000_tri_t      *s2k_rstates;
+    savage2000_gpu_state_t s2k_gstate;
+    savage_gpu_use_t       s2k_use;
     uint8_t      *gpu_vbuf; /* SAVAGE_3D_VERIFY: the GPU's bytes */
     uint64_t      gpu_vbatches, gpu_vbad, gpu_vbytes;
 } savage_t;
@@ -7155,6 +7166,8 @@ savage4_gpu_triangle(savage_t *dev, int i0, int i1, int i2)
 }
 
 /* Draw the queued triangles on the CPU, from their records */
+static void savage2000_gpu_replay(savage_t *dev);
+
 static void
 savage_gpu_replay(savage_t *dev)
 {
@@ -7163,6 +7176,10 @@ savage_gpu_replay(savage_t *dev)
     savage_tex_t tex[2];
     int          zw = dev->s4_z_from_w;
 
+    if (dev->chip == SAVAGE_2000) {
+        savage2000_gpu_replay(dev);
+        return;
+    }
     memcpy(regs, dev->regs3d, sizeof(regs));
     memcpy(vtx, dev->vtx, sizeof(vtx));
     memcpy(tex, dev->tex, sizeof(tex));
@@ -8157,7 +8174,7 @@ savage_bci_exec(savage_t *dev, uint32_t val)
     if ((dev->gpu && savage_gpu_pending(dev->gpu)) || savage4_rt_pending(dev)) {
         int st   = dev->bci.state;
         int keep = (st == BCI_SETREG) || (st == BCI_3DIDX) || (st == BCI_3DVERTS);
-        int s2k  = dev->rt && (dev->chip == SAVAGE_2000);
+        int s2k  = dev->chip == SAVAGE_2000;
 
         /* The Savage2000's rectangles may go through the queue, or wait when they are complete
            (savage2000_rt_rect()). */
@@ -9222,14 +9239,17 @@ s3_savage_init(const device_t *info)
        (Vulkan), 2 on render threads (the Savage3D has none and draws in order) */
     if ((device_get_config_int("gpu_raster") == 2) && (dev->chip >= SAVAGE_4))
         dev->rt = savage4_rt_open(dev, savage4_rt_threads(dev));
-    if ((device_get_config_int("gpu_raster") == 1) && (dev->chip != SAVAGE_2000)) {
+    if (device_get_config_int("gpu_raster") == 1) {
         const char *v = getenv("SAVAGE_3D_VERIFY");
 
-        dev->gpu = savage_gpu_open(vram);
+        dev->gpu = savage_gpu_open(vram, (dev->chip == SAVAGE_2000) ? SAVAGE_GPU_2000 : SAVAGE_GPU_OLD, dev->svga.vram);
         if (dev->gpu) {
             dev->gpu_verify = v && (*v == '1');
             if (dev->gpu_verify)
                 pclog("Savage GPU: SAVAGE_3D_VERIFY: every batch drawn by the CPU too and compared\n");
+        } else if (dev->chip == SAVAGE_2000) {
+            pclog("Savage GPU: no Vulkan, 3D on render threads\n");
+            dev->rt = savage4_rt_open(dev, savage4_rt_threads(dev));
         } else
             pclog("Savage GPU: no Vulkan, 3D stays on the CPU\n");
     }
@@ -9321,6 +9341,7 @@ s3_savage_close(void *priv)
     }
     free(dev->gpu_regs);
     free(dev->gpu_rtris);
+    free(dev->s2k_rstates);
     free(dev->gpu_vbuf);
 
     if (dev->core)
@@ -9638,6 +9659,7 @@ static const device_config_t s3_savage2000_config[] = {
         .selection      = {
             { .description = "One host core",       .value = 0 },
             { .description = "Multiple host cores", .value = 2 },
+            { .description = "Host GPU (Vulkan)",   .value = 1 },
             { .description = ""                              }
         }
     },

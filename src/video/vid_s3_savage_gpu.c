@@ -25,6 +25,11 @@
  *          of different layouts sharing bytes -- either closes the batch
  *          first or, within one triangle, leaves that triangle to the CPU.
  *
+ *          The Savage2000's batches go in parts: while the guest still sends
+ *          triangles, those there are go to the GPU as soon as it has little
+ *          to do, and what they write stays in the GPU's copy of VRAM until
+ *          the flush, which waits for all of them and brings it back.
+ *
  *          Textures and palettes in system (AGP) memory are copied into
  *          the arena when the triangle is queued, so the batch reads them
  *          as the CPU would have then.
@@ -59,6 +64,7 @@
 #ifdef SAVAGE_GPU_HAVE_VULKAN
 #    include <beige/vid_s3_savage_vk.h>
 #    include <beige/savage_gpu_spv.h>
+#    include <beige/savage2000_gpu_spv.h>
 
 /* ------------------------------------------------------------------------ */
 /* log2f exceptions                                                          */
@@ -249,13 +255,28 @@ sg_log2_build(UNUSED(void *p))
 #    define SG_GRID       512 /* tiles a side: 4096 pixels */
 #    define SG_TILES      (SG_GRID * SG_GRID)
 #    define SG_RANGES     64
+#    define SG_ROWS       (1u << 20) /* rows of tiles of all the batch's triangles */
 #    define SG_SYS        256
 #    define SG_ARENA_BASE (SG_LOG2_CAP * 8)
 #    define SG_ARENA      (SG_ARENA_BASE + (40u << 20))
 
+#    define SG_GRAN       10 /* what the batch reads is kept by the KB: every surface starts on one */
+#    define SG_READ_WORDS ((64u << 20 >> SG_GRAN) / 64)
+#    define SG_PAGES      (64u << 20 >> 12)
+#    define SG_SLOTS      3   /* the parts on their way or being made, when a batch goes in parts */
+#    define SG_PART       768 /* triangles before a part goes to a GPU with room for it */
+#    define SG_PARTS      64  /* parts between two flushes */
+
 typedef struct {
-    uint32_t lo, hi, key;
+    uint32_t lo, hi;
+    uint64_t key;
 } sg_range_t;
+
+/* What both kinds of triangle records begin with */
+typedef struct {
+    uint32_t state;
+    int32_t  minx, maxx, miny, maxy;
+} sg_head_t;
 
 static const char *const sg_fb_names[SAVAGE_GPU_FB_COUNT] = {
     "the log2f table is not ready",
@@ -266,21 +287,38 @@ static const char *const sg_fb_names[SAVAGE_GPU_FB_COUNT] = {
     "the triangle's colour and depth surfaces share bytes",
     "its system memory textures do not fit the arena",
     "a batch's records are full with nothing in it",
-    "vkQueueSubmit failed"
+    "vkQueueSubmit failed",
+    "a texture lies in system memory",
+    "it goes below row 4095"
 };
 
 struct savage_gpu_t {
     savage_vk_t vk;
     uint32_t    vram_size;
 
+    /* parts on their way (vram: what they are drawn from; NULL: none) */
+    const uint8_t    *vram;
+    savage_vk_slot_t *sl; /* the part being made has its records here */
+    int               cur, busy[SG_SLOTS];
+    int               nparts, bad;
+    uint64_t          away[SG_PAGES / 64]; /* the pages they write: VRAM's are old */
+    sg_range_t        out[SG_RANGES * 2];  /* ... and the ranges */
+    int               nout;
+
     /* the batch */
     int                nstates, ntris;
     uint32_t           nentries;
-    savage_gpu_state_t last; /* the last state queued */
-    int16_t           *tx0, *tx1, *ty0, *ty1;
+    size_t             state_size, tri_size;
+    uint8_t           *last; /* the last state queued */
+    int16_t           *ty0, *ty1;  /* a triangle's rows of tiles */
+    uint32_t          *row0;       /* ... the first one's place in row[] */
+    int16_t          (*row)[2];    /* ... and the tiles it can touch in each */
+    uint32_t           nrows;
     int                gx0, gx1, gy0, gy1; /* its tiles */
-    sg_range_t         rd[SG_RANGES], wr[SG_RANGES];
-    int                nrd, nwr;
+    uint64_t           rd[SG_READ_WORDS]; /* what it reads, a bit a KB */
+    int                nrd;
+    sg_range_t         wr[SG_RANGES];
+    int                nwr;
     uint32_t           sys_addr[SG_SYS], sys_size[SG_SYS], sys_off[SG_SYS];
     const void        *sys_src[SG_SYS];
     int                nsys;
@@ -289,13 +327,17 @@ struct savage_gpu_t {
     int                log2_up;
 
     /* the last batch drawn: what it wrote */
-    sg_range_t done[SG_RANGES * 2];
+    sg_range_t done[SG_RANGES * 3];
     int        ndone;
 
     uint32_t *cell; /* SG_TILES: a cell's count, then its tile */
-    sg_range_t merge[SG_RANGES * 3];
 
-    uint64_t batches, tris, entries, up_bytes, down_bytes, us;
+    /* the pages of the staging buffer that hold what the GPU's memory does,
+       a bit each: only those that VRAM has changed go up again */
+    uint64_t      up_ok[SG_PAGES / 64];
+    VkBufferCopy *up;
+
+    uint64_t batches, parts, tris, entries, up_bytes, down_bytes, us, us_wait;
     uint64_t fb[SAVAGE_GPU_FB_COUNT];
 };
 
@@ -315,35 +357,46 @@ savage_gpu_fallback(savage_gpu_t *g, int why)
 }
 
 savage_gpu_t *
-savage_gpu_open(uint32_t vram_size)
+savage_gpu_open(uint32_t vram_size, int kind, const uint8_t *vram)
 {
-    savage_gpu_t          *g = (savage_gpu_t *) calloc(1, sizeof(savage_gpu_t));
+    savage_gpu_t          *g   = (savage_gpu_t *) calloc(1, sizeof(savage_gpu_t));
+    int                    s2k = kind == SAVAGE_GPU_2000;
+    size_t                 state_size = s2k ? sizeof(savage2000_gpu_state_t) : sizeof(savage_gpu_state_t);
+    size_t                 tri_size   = s2k ? sizeof(savage2000_gpu_tri_t) : sizeof(savage_gpu_tri_t);
     const savage_vk_desc_t d = {
         .tag       = "Savage GPU",
         .app_name  = "Beige S3 Savage",
         .vram_size = vram_size,
         .tex_arena = SG_ARENA,
-        .rec_size  = { sizeof(savage_gpu_state_t) * SG_STATES, sizeof(savage_gpu_tri_t) * SG_TRIS, 4ull * SG_ENTRIES,
+        .rec_size  = { state_size * SG_STATES, tri_size * SG_TRIS, 4ull * SG_ENTRIES,
                        sizeof(savage_gpu_tile_t) * SG_TILES },
-        .spv       = (const uint32_t *) savage_gpu_spv,
-        .spv_size  = sizeof(savage_gpu_spv),
+        .spv       = (const uint32_t *) (s2k ? savage2000_gpu_spv : savage_gpu_spv),
+        .spv_size  = s2k ? sizeof(savage2000_gpu_spv) : sizeof(savage_gpu_spv),
         .queries   = 0,
-        .slots     = 1,
+        .slots     = s2k ? SG_SLOTS : 1,
         .push_size = sizeof(savage_gpu_push_t),
         .vram      = NULL,
         .int64     = 1,
         .float64   = 1
     };
 
-    if (!g)
+    if (!g || (vram_size > (64u << 20))) {
+        free(g);
         return NULL;
+    }
     if (!savage_vk_open(&g->vk, &d)) {
         free(g);
         return NULL;
     }
-    g->vram_size = vram_size;
-    g->tx0       = (int16_t *) malloc(SG_TRIS * 2);
-    g->tx1       = (int16_t *) malloc(SG_TRIS * 2);
+    g->vram_size  = vram_size;
+    g->vram       = (s2k && (g->vk.nslots >= SG_SLOTS)) ? vram : NULL;
+    g->sl         = &g->vk.slot[0];
+    g->state_size = state_size;
+    g->tri_size   = tri_size;
+    g->last       = (uint8_t *) malloc(state_size);
+    g->up         = (VkBufferCopy *) malloc((SG_PAGES / 2 + 1) * sizeof(VkBufferCopy));
+    g->row0      = (uint32_t *) malloc(SG_TRIS * 4);
+    g->row       = malloc(SG_ROWS * sizeof(*g->row));
     g->ty0       = (int16_t *) malloc(SG_TRIS * 2);
     g->ty1       = (int16_t *) malloc(SG_TRIS * 2);
     g->cell      = (uint32_t *) calloc(SG_TILES, 4);
@@ -364,34 +417,39 @@ savage_gpu_close(savage_gpu_t *g)
 {
     if (!g)
         return;
-    savage_vk_log("Savage GPU: %llu batches, %llu triangles (%llu tile entries) on the GPU in %llu us; %llu KB up, %llu KB down\n",
-               (unsigned long long) g->batches, (unsigned long long) g->tris, (unsigned long long) g->entries,
-               (unsigned long long) g->us, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10));
+    savage_vk_log("Savage GPU: %llu batches in %llu parts, %llu triangles (%llu tile entries) on the GPU in %llu us, %llu us of them waiting; %llu KB up, %llu KB down\n",
+               (unsigned long long) g->batches, (unsigned long long) g->parts, (unsigned long long) g->tris, (unsigned long long) g->entries,
+               (unsigned long long) g->us, (unsigned long long) g->us_wait, (unsigned long long) (g->up_bytes >> 10), (unsigned long long) (g->down_bytes >> 10));
     for (int i = 0; i < SAVAGE_GPU_FB_COUNT; i++)
         if (g->fb[i])
             savage_vk_log("Savage GPU: %llu triangles on the CPU: %s\n", (unsigned long long) g->fb[i], sg_fb_names[i]);
     savage_vk_close(&g->vk);
-    free(g->tx0);
-    free(g->tx1);
+    free(g->row0);
+    free(g->row);
     free(g->ty0);
     free(g->ty1);
     free(g->cell);
+    free(g->last);
+    free(g->up);
     free(g);
 }
 
 int
 savage_gpu_pending(const savage_gpu_t *g)
 {
-    return g && g->ntris;
+    return g && (g->ntris || g->nparts);
 }
 
 int
 savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi)
 {
-    if (!g || !g->ntris)
+    if (!savage_gpu_pending(g))
         return 0;
     for (int i = 0; i < g->nwr; i++)
         if (sg_overlap(lo, hi, g->wr[i].lo, g->wr[i].hi))
+            return 1;
+    for (int i = 0; i < g->nout; i++)
+        if (sg_overlap(lo, hi, g->out[i].lo, g->out[i].hi))
             return 1;
     return 0;
 }
@@ -408,7 +466,7 @@ savage_gpu_done(const savage_gpu_t *g, int i, uint32_t *lo, uint32_t *hi)
 
 /* Add [lo, hi) to a list, joined with any range of the same key it meets */
 static void
-sg_add_range(sg_range_t *list, int *n, uint32_t lo, uint32_t hi, uint32_t key)
+sg_add_range(sg_range_t *list, int *n, uint32_t lo, uint32_t hi, uint64_t key)
 {
     for (int i = 0; i < *n; i++) {
         if ((list[i].key == key) && (lo <= list[i].hi) && (list[i].lo <= hi)) {
@@ -449,16 +507,123 @@ sg_union(sg_range_t *r, int n)
     return m + 1;
 }
 
-int
-savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *t, const savage_gpu_use_t *u)
+/* The bits of units of 2^gran bytes that [lo, hi) meets, a word at a time:
+   whether one is set, or set them all */
+static int
+sg_bits(uint64_t *map, uint32_t lo, uint32_t hi, int gran, int set)
 {
-    uint32_t need = 0, tiles;
-    int      nsys_new = 0;
+    uint32_t a = lo >> gran, b = (hi - 1) >> gran;
+
+    if (hi <= lo)
+        return 0;
+    for (uint32_t w = a >> 6; w <= (b >> 6); w++) {
+        uint64_t m = ~0ull;
+
+        if (w == (a >> 6))
+            m &= ~0ull << (a & 63);
+        if (w == (b >> 6))
+            m &= ~0ull >> (63 - (b & 63));
+        if (set)
+            map[w] |= m;
+        else if (map[w] & m)
+            return 1;
+    }
+    return 0;
+}
+
+/* Whether the batch draws all of [lo, hi) with this layout already */
+static int
+sg_known(const savage_gpu_t *g, uint32_t lo, uint32_t hi, uint64_t key)
+{
+    for (int i = 0; i < g->nwr; i++)
+        if ((g->wr[i].key == key) && (g->wr[i].lo <= lo) && (g->wr[i].hi >= hi))
+            return 1;
+    return 0;
+}
+
+/* The tiles that the Savage2000's triangle t can touch in the row of tiles
+   ty, from *x0 to *x1: where its edges leave the row, a pixel wider than it
+   can be, as savage2000_raster() does for a line. */
+static void
+sg_row(const savage2000_gpu_tri_t *t, int ty, int *x0, int *x1)
+{
+    int ylo = MAX(ty << 3, t->miny), yhi = MIN((ty << 3) + 7, t->maxy);
+    int w   = t->maxx - t->minx;
+    int a = 0, b = w;
+
+    for (int i = 0; i < 3; i++) {
+        double ex, ey, e;
+
+        memcpy(&ex, t->ex[i], 8);
+        memcpy(&ey, t->ey[i], 8);
+        e = ey * ((double) ((ey > 0.0) ? yhi : ylo) - t->ay[i]) + ex * ((double) t->minx - t->ax[i]);
+        if (ex > 0.0) {
+            double n = -e / ex - 1.0;
+
+            if (n > (double) a)
+                a = (n > (double) w) ? (w + 1) : (int) n;
+        } else if (ex < 0.0) {
+            double n = e / -ex + 1.0;
+
+            if (n < (double) b)
+                b = (n < 0.0) ? -1 : (int) n;
+        } else if (e < 0.0)
+            b = -1;
+    }
+    if (a > b) { /* none: an empty run */
+        *x0 = 1;
+        *x1 = 0;
+    } else {
+        *x0 = (t->minx + a) >> 3;
+        *x1 = (t->minx + b) >> 3;
+    }
+}
+
+static int sg_part(savage_gpu_t *g);
+
+/* Whether the GPU still has slot i's part; wait: until it has not. */
+static int
+sg_wait(savage_gpu_t *g, int i, int wait)
+{
+    if (g->busy[i]) {
+        uint64_t t0 = savage_vk_now_us();
+
+        if (g->vk.vkWaitForFences(g->vk.dev, 1, &g->vk.slot[i].fence, VK_TRUE, wait ? UINT64_MAX : 0) == VK_TIMEOUT)
+            return 1;
+        g->busy[i] = 0;
+        g->us_wait += savage_vk_now_us() - t0;
+    }
+    return 0;
+}
+
+static int
+sg_busy(savage_gpu_t *g, int i)
+{
+    return sg_wait(g, i, 0);
+}
+
+int
+savage_gpu_add(savage_gpu_t *g, const void *st, const void *tri, const savage_gpu_use_t *u)
+{
+    const sg_head_t *t    = (const sg_head_t *) tri;
+    uint32_t         need = 0, tiles;
+    int              nsys_new = 0;
+    int              known;
 
     if (u->lod && (sg_log2.state != 2)) {
         savage_gpu_fallback(g, (sg_log2.state < 0) ? SAVAGE_GPU_FB_LOG2_BAD : SAVAGE_GPU_FB_LOG2_WAIT);
         return SAVAGE_GPU_CPU;
     }
+
+    tiles = (uint32_t) ((t->maxx >> 3) - (t->minx >> 3) + 1) * (uint32_t) ((t->maxy >> 3) - (t->miny >> 3) + 1);
+
+    /* mostly nothing is new since the last triangle */
+    known = u->same && g->nstates && (g->ntris < SG_TRIS) && ((g->nentries + tiles) <= SG_ENTRIES)
+        && ((g->nrows + SG_GRID) <= SG_ROWS);
+    for (int w = 0; known && (w < u->nwr); w++)
+        known = sg_known(g, u->wr_lo[w], u->wr_hi[w], u->wr_key[w]);
+    if (known)
+        goto queue;
 
     /* within the triangle */
     for (int w = 0; w < u->nwr; w++) {
@@ -498,26 +663,28 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
         savage_gpu_fallback(g, SAVAGE_GPU_FB_ARENA);
         return SAVAGE_GPU_CPU;
     }
-    tiles = (uint32_t) ((t->maxx >> 3) - (t->minx >> 3) + 1) * (uint32_t) ((t->maxy >> 3) - (t->miny >> 3) + 1);
 
     /* against the batch: close it first if the triangle cannot join it */
     if (g->ntris) {
         int flush = (g->nstates >= SG_STATES) || (g->ntris >= SG_TRIS) || ((g->nentries + tiles) > SG_ENTRIES)
-            || ((g->nrd + u->nrd) > SG_RANGES) || ((g->nwr + u->nwr) > SG_RANGES) || ((g->nsys + nsys_new) > SG_SYS)
+            || ((g->nrows + SG_GRID) > SG_ROWS) || ((g->nwr + u->nwr) > SG_RANGES) || ((g->nsys + nsys_new) > SG_SYS)
             || ((g->arena + need) > (SG_ARENA - SG_ARENA_BASE));
 
         for (int r = 0; !flush && (r < u->nrd); r++)
             for (int i = 0; !flush && (i < g->nwr); i++)
                 flush = sg_overlap(u->rd_lo[r], u->rd_hi[r], g->wr[i].lo, g->wr[i].hi);
         for (int w = 0; !flush && (w < u->nwr); w++) {
-            for (int i = 0; !flush && (i < g->nrd); i++)
-                flush = sg_overlap(u->wr_lo[w], u->wr_hi[w], g->rd[i].lo, g->rd[i].hi);
+            flush = g->nrd && sg_bits(g->rd, u->wr_lo[w], u->wr_hi[w], SG_GRAN, 0);
             for (int i = 0; !flush && (i < g->nwr); i++)
                 flush = (g->wr[i].key != u->wr_key[w]) && sg_overlap(u->wr_lo[w], u->wr_hi[w], g->wr[i].lo, g->wr[i].hi);
         }
-        if (flush)
-            return SAVAGE_GPU_FLUSH;
-    } else if (tiles > SG_ENTRIES) {
+        if (flush) {
+            /* what the GPU has drawn need not come back for the next part to use it */
+            if (!g->vram || !sg_part(g))
+                return SAVAGE_GPU_FLUSH;
+        }
+    }
+    if (!g->ntris && (tiles > SG_ENTRIES)) {
         savage_gpu_fallback(g, SAVAGE_GPU_FB_FULL);
         return SAVAGE_GPU_CPU;
     }
@@ -555,20 +722,42 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
     }
 
     /* the state, unless it is the last one again */
-    if (!g->nstates || memcmp(st, &g->last, sizeof(*st))) {
-        memcpy((savage_gpu_state_t *) g->vk.slot[0].rech[SAVAGE_VK_R_STATES].map + g->nstates, st, sizeof(*st));
-        g->last = *st;
+    if (st && (!g->nstates || memcmp(st, g->last, g->state_size))) {
+        memcpy((uint8_t *) g->sl->rech[SAVAGE_VK_R_STATES].map + g->nstates * g->state_size, st, g->state_size);
+        memcpy(g->last, st, g->state_size);
         g->nstates++;
     }
+    for (int r = 0; r < u->nrd; r++)
+        sg_bits(g->rd, u->rd_lo[r], u->rd_hi[r], SG_GRAN, 1);
+    g->nrd |= u->nrd;
+    for (int w = 0; w < u->nwr; w++)
+        sg_add_range(g->wr, &g->nwr, u->wr_lo[w], u->wr_hi[w], u->wr_key[w]);
+    g->lod |= u->lod;
 
+queue:
     {
-        savage_gpu_tri_t *o = (savage_gpu_tri_t *) g->vk.slot[0].rech[SAVAGE_VK_R_TRIS].map + g->ntris;
-        int               tx0 = t->minx >> 3, tx1 = t->maxx >> 3, ty0 = t->miny >> 3, ty1 = t->maxy >> 3;
+        sg_head_t *o = (sg_head_t *) ((uint8_t *) g->sl->rech[SAVAGE_VK_R_TRIS].map + g->ntris * g->tri_size);
+        int        tx0 = t->minx >> 3, tx1 = t->maxx >> 3, ty0 = t->miny >> 3, ty1 = t->maxy >> 3;
 
-        memcpy(o, t, sizeof(*t));
+        memcpy(o, tri, g->tri_size);
         o->state = g->nstates - 1;
-        g->tx0[g->ntris] = tx0;
-        g->tx1[g->ntris] = tx1;
+        g->row0[g->ntris] = g->nrows;
+        if ((g->tri_size == sizeof(savage2000_gpu_tri_t)) && (tiles > 2) && !(((const savage2000_gpu_tri_t *) tri)->flags & ~7)) {
+            tiles = 0; /* only those that its edges don't leave out */
+            for (int ty = ty0; ty <= ty1; ty++) {
+                int a, b;
+
+                sg_row((const savage2000_gpu_tri_t *) tri, ty, &a, &b);
+                g->row[g->nrows][0]   = a;
+                g->row[g->nrows++][1] = b;
+                tiles += b - a + 1;
+            }
+        } else {
+            for (int ty = ty0; ty <= ty1; ty++) {
+                g->row[g->nrows][0]   = tx0;
+                g->row[g->nrows++][1] = tx1;
+            }
+        }
         g->ty0[g->ntris] = ty0;
         g->ty1[g->ntris] = ty1;
         if (!g->ntris) {
@@ -585,11 +774,8 @@ savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *
         g->ntris++;
         g->nentries += tiles;
     }
-    for (int r = 0; r < u->nrd; r++)
-        sg_add_range(g->rd, &g->nrd, u->rd_lo[r], u->rd_hi[r], 0);
-    for (int w = 0; w < u->nwr; w++)
-        sg_add_range(g->wr, &g->nwr, u->wr_lo[w], u->wr_hi[w], u->wr_key[w]);
-    g->lod |= u->lod;
+    if (g->vram && (g->ntris >= SG_PART) && (g->nparts < SG_PARTS) && !sg_busy(g, (g->cur + 1) % SG_SLOTS))
+        sg_part(g);
     return SAVAGE_GPU_QUEUED;
 }
 
@@ -599,6 +785,9 @@ sg_reset_batch(savage_gpu_t *g)
     g->nstates  = 0;
     g->ntris    = 0;
     g->nentries = 0;
+    g->nrows    = 0;
+    if (g->nrd)
+        memset(g->rd, 0, sizeof(g->rd));
     g->nrd      = 0;
     g->nwr      = 0;
     g->nsys     = 0;
@@ -606,27 +795,26 @@ sg_reset_batch(savage_gpu_t *g)
     g->lod      = 0;
 }
 
-/* Draw the batch: VRAM is read from vram, the bytes it writes go to out
-   (vram itself, or a copy for SAVAGE_3D_VERIFY). 0 if it could not run:
-   out is then untouched and the caller draws the batch's triangles. */
-int
-savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
+/* Send the triangles there are to the GPU: VRAM is read from vram. last:
+   also bring back what they and the parts before them write. 0 if it could
+   not. */
+static int
+sg_submit(savage_gpu_t *g, const uint8_t *vram, int last)
 {
-    savage_vk_slot_t *sl    = &g->vk.slot[0];
-    uint32_t         *E     = (uint32_t *) sl->rech[SAVAGE_VK_R_SPANS].map;
-    savage_gpu_tile_t *TL   = (savage_gpu_tile_t *) sl->rech[SAVAGE_VK_R_ROWS].map;
-    uint8_t          *stage = (uint8_t *) g->vk.b[SAVAGE_VK_B_VSTAGE].map;
-    int               gw, gh, nup, ndown;
-    uint32_t          ntiles = 0, at = 0;
-    VkBufferCopy      up[SG_RANGES * 2], down[SG_RANGES], rc[4], ac[2];
-    int               nac = 0;
-    uint64_t          t0 = savage_vk_now_us();
-    VkCommandBuffer   cb = sl->cb;
-    savage_gpu_push_t pc;
+    savage_vk_slot_t  *sl    = g->sl;
+    uint32_t          *E     = (uint32_t *) sl->rech[SAVAGE_VK_R_SPANS].map;
+    savage_gpu_tile_t *TL    = (savage_gpu_tile_t *) sl->rech[SAVAGE_VK_R_ROWS].map;
+    uint8_t           *stage = (uint8_t *) g->vk.b[SAVAGE_VK_B_VSTAGE].map;
+    int                gw, gh, nup, ndown = 0;
+    uint32_t           ntiles = 0, at = 0;
+    VkBufferCopy      *up = g->up, down[SG_RANGES * 3], rc[4], ac[2];
+    int                nac = 0;
+    VkCommandBuffer    cb = sl->cb;
+    savage_gpu_push_t  pc;
 
-    g->ndone = 0;
+    gw = gh = 0;
     if (!g->ntris)
-        return 1;
+        goto tiled;
 
     /* tiles: count, place, fill (each in the triangles' order) */
     gw = g->gx1 - g->gx0 + 1;
@@ -634,7 +822,7 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
     memset(g->cell, 0, (size_t) gw * gh * 4);
     for (int i = 0; i < g->ntris; i++)
         for (int ty = g->ty0[i]; ty <= g->ty1[i]; ty++)
-            for (int tx = g->tx0[i]; tx <= g->tx1[i]; tx++)
+            for (int tx = g->row[g->row0[i] + ty - g->ty0[i]][0]; tx <= g->row[g->row0[i] + ty - g->ty0[i]][1]; tx++)
                 g->cell[(ty - g->gy0) * gw + (tx - g->gx0)]++;
     for (int c = 0; c < gw * gh; c++) {
         if (!g->cell[c])
@@ -648,29 +836,51 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
     }
     for (int i = 0; i < g->ntris; i++)
         for (int ty = g->ty0[i]; ty <= g->ty1[i]; ty++)
-            for (int tx = g->tx0[i]; tx <= g->tx1[i]; tx++) {
+            for (int tx = g->row[g->row0[i] + ty - g->ty0[i]][0]; tx <= g->row[g->row0[i] + ty - g->ty0[i]][1]; tx++) {
                 savage_gpu_tile_t *tl = &TL[g->cell[(ty - g->gy0) * gw + (tx - g->gx0)]];
 
                 E[tl->first + tl->count++] = i;
             }
 
-    /* VRAM in: everything the batch reads or writes */
+tiled:
+    /* VRAM in: the pages the batch reads or writes that changed since they
+       were last the same here, on the GPU and in the staging buffer. Not
+       those that parts on their way write: the GPU's are newer. */
     nup = 0;
-    for (int i = 0; i < g->nrd; i++)
-        g->merge[nup++] = g->rd[i];
     for (int i = 0; i < g->nwr; i++)
-        g->merge[nup++] = g->wr[i];
-    nup = sg_union(g->merge, nup);
-    for (int i = 0; i < nup; i++) {
-        memcpy(stage + g->merge[i].lo, vram + g->merge[i].lo, g->merge[i].hi - g->merge[i].lo);
-        up[i].srcOffset = up[i].dstOffset = g->merge[i].lo;
-        up[i].size                        = g->merge[i].hi - g->merge[i].lo;
-        g->up_bytes += up[i].size;
+        sg_bits(g->rd, g->wr[i].lo, g->wr[i].hi, SG_GRAN, 1);
+    g->nrd = 1;
+    for (uint32_t pg = 0; pg < (g->vram_size >> 12); pg++) {
+        uint32_t lo = pg << 12;
+
+        if (!(pg & 15) && !g->rd[pg >> 4]) {
+            pg += 15;
+            continue;
+        }
+        if (!(g->rd[pg >> 4] & (0xfull << ((pg & 15) << 2))))
+            continue;
+        if (g->away[pg >> 6] & (1ull << (pg & 63)))
+            continue;
+        if (g->up_ok[pg >> 6] & (1ull << (pg & 63))) {
+            if (!memcmp(stage + lo, vram + lo, 4096))
+                continue;
+            for (int i = 0; g->vram && (i < SG_SLOTS); i++) /* the copy before may still be read */
+                sg_wait(g, i, 1);
+        }
+        memcpy(stage + lo, vram + lo, 4096);
+        g->up_ok[pg >> 6] |= 1ull << (pg & 63);
+        if (nup && ((up[nup - 1].srcOffset + up[nup - 1].size) == lo))
+            up[nup - 1].size += 4096;
+        else
+            up[nup++] = (VkBufferCopy) { lo, lo, 4096 };
+        g->up_bytes += 4096;
     }
-    /* and out: what it writes */
-    for (int i = 0; i < g->nwr; i++)
-        g->done[i] = g->wr[i];
-    ndown = sg_union(g->done, g->nwr);
+    /* and out: what it writes, and the parts before it */
+    if (last) {
+        memcpy(g->done, g->out, g->nout * sizeof(sg_range_t));
+        memcpy(g->done + g->nout, g->wr, g->nwr * sizeof(sg_range_t));
+        ndown = sg_union(g->done, g->nout + g->nwr);
+    }
     for (int i = 0; i < ndown; i++) {
         down[i].srcOffset = down[i].dstOffset = g->done[i].lo;
         down[i].size                          = g->done[i].hi - g->done[i].lo;
@@ -695,8 +905,8 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
     pc.log2_keys = 0;
     pc.log2_vals = SG_LOG2_CAP;
 
-    rc[0] = (VkBufferCopy) { 0, 0, sizeof(savage_gpu_state_t) * g->nstates };
-    rc[1] = (VkBufferCopy) { 0, 0, sizeof(savage_gpu_tri_t) * g->ntris };
+    rc[0] = (VkBufferCopy) { 0, 0, g->state_size * g->nstates };
+    rc[1] = (VkBufferCopy) { 0, 0, g->tri_size * g->ntris };
     rc[2] = (VkBufferCopy) { 0, 0, 4ull * g->nentries };
     rc[3] = (VkBufferCopy) { 0, 0, sizeof(savage_gpu_tile_t) * ntiles };
     {
@@ -707,6 +917,12 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         g->vk.vkResetCommandBuffer(cb, 0);
         g->vk.vkBeginCommandBuffer(cb, &bi);
+        if (g->nparts) /* after the parts before */
+            savage_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                              VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT
+                                  | VK_ACCESS_TRANSFER_WRITE_BIT);
         if (nup)
             g->vk.vkCmdCopyBuffer(cb, g->vk.b[SAVAGE_VK_B_VSTAGE].buf, g->vk.b[SAVAGE_VK_B_VRAM].buf, nup, up);
         if (nac)
@@ -722,7 +938,8 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
         g->vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pl, 0, 1, &sl->dset, 0, NULL);
         g->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->vk.pipe);
         g->vk.vkCmdPushConstants(cb, g->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        g->vk.vkCmdDispatch(cb, MIN(ntiles, 32768u), (ntiles + 32767) / 32768, 1);
+        if (ntiles)
+            g->vk.vkCmdDispatch(cb, MIN(ntiles, 32768u), (ntiles + 32767) / 32768, 1);
         savage_vk_barrier(&g->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
         if (ndown)
@@ -737,21 +954,76 @@ savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
             g->fb[SAVAGE_GPU_FB_SUBMIT] += g->ntris;
             if (g->fb[SAVAGE_GPU_FB_SUBMIT] == (uint64_t) g->ntris)
                 savage_vk_log("Savage GPU: a batch drawn on the CPU: %s\n", sg_fb_names[SAVAGE_GPU_FB_SUBMIT]);
-            g->ndone = 0;
+            g->bad = 1;
             return 0;
         }
-        g->vk.vkWaitForFences(g->vk.dev, 1, &sl->fence, VK_TRUE, UINT64_MAX);
     }
-    for (int i = 0; i < ndown; i++) {
+    g->busy[sl - g->vk.slot] = 1;
+    g->ndone                 = ndown;
+    g->parts++;
+    g->tris += g->ntris;
+    g->entries += g->nentries;
+    return 1;
+}
+
+/* The triangles there are to the GPU, while the batch goes on in the next
+   slot. 0: a flush is needed. */
+static int
+sg_part(savage_gpu_t *g)
+{
+    uint64_t t0 = savage_vk_now_us();
+
+    if (g->bad || (g->nparts >= SG_PARTS) || ((g->nout + g->nwr) > (SG_RANGES * 2)) || !sg_submit(g, g->vram, 0))
+        return 0;
+    for (int i = 0; i < g->nwr; i++) {
+        sg_bits(g->away, g->wr[i].lo, g->wr[i].hi, 12, 1);
+        g->out[g->nout++] = g->wr[i];
+    }
+    g->nout = sg_union(g->out, g->nout);
+    g->nparts++;
+    sg_reset_batch(g);
+    g->cur = (g->cur + 1) % SG_SLOTS;
+    sg_wait(g, g->cur, 1);
+    g->sl = &g->vk.slot[g->cur];
+    g->us += savage_vk_now_us() - t0;
+    return 1;
+}
+
+static void
+sg_all_done(savage_gpu_t *g)
+{
+    for (int i = 0; i < SG_SLOTS; i++)
+        sg_wait(g, i, 1);
+    if (g->nparts)
+        memset(g->away, 0, sizeof(g->away));
+    g->nparts = g->nout = g->bad = 0;
+    sg_reset_batch(g);
+}
+
+/* Draw the batch: VRAM is read from vram, the bytes it writes go to out
+   (vram itself, or a copy for SAVAGE_3D_VERIFY). 0 if it could not run:
+   out is then untouched and the caller draws the batch's triangles. */
+int
+savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out)
+{
+    const uint8_t *stage = (const uint8_t *) g->vk.b[SAVAGE_VK_B_VSTAGE].map;
+    uint64_t       t0    = savage_vk_now_us();
+
+    g->ndone = 0;
+    if (!savage_gpu_pending(g))
+        return 1;
+    if (g->bad || !sg_submit(g, vram, 1)) {
+        memset(g->up_ok, 0, sizeof(g->up_ok));
+        g->ndone = 0;
+        return 0;
+    }
+    sg_all_done(g);
+    for (int i = 0; i < g->ndone; i++) {
         memcpy(out + g->done[i].lo, stage + g->done[i].lo, g->done[i].hi - g->done[i].lo);
         g->down_bytes += g->done[i].hi - g->done[i].lo;
     }
-    g->ndone = ndown;
     g->batches++;
-    g->tris += g->ntris;
-    g->entries += g->nentries;
     g->us += savage_vk_now_us() - t0;
-    sg_reset_batch(g);
     return 1;
 }
 
@@ -760,13 +1032,13 @@ void
 savage_gpu_drop(savage_gpu_t *g)
 {
     if (g)
-        sg_reset_batch(g);
+        sg_all_done(g);
 }
 
 #else /* no Vulkan headers: the CPU renderer only */
 
 savage_gpu_t *
-savage_gpu_open(UNUSED(uint32_t vram_size))
+savage_gpu_open(UNUSED(uint32_t vram_size), UNUSED(int kind), UNUSED(const uint8_t *vram))
 {
     pclog("Savage GPU: built without Vulkan headers, 3D stays on the CPU\n");
     return NULL;
@@ -796,7 +1068,7 @@ savage_gpu_done(UNUSED(const savage_gpu_t *g), UNUSED(int i), UNUSED(uint32_t *l
 }
 
 int
-savage_gpu_add(UNUSED(savage_gpu_t *g), UNUSED(savage_gpu_state_t *st), UNUSED(const savage_gpu_tri_t *t),
+savage_gpu_add(UNUSED(savage_gpu_t *g), UNUSED(const void *st), UNUSED(const void *t),
                UNUSED(const savage_gpu_use_t *u))
 {
     return SAVAGE_GPU_CPU;

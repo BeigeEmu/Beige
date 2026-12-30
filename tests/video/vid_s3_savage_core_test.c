@@ -204,11 +204,11 @@ int saa711x_output_ready(void *priv) { (void) priv; return 0; }
 void debug_cmd_set_device_hook(void (*hook)(const char *args)) { (void) hook; }
 
 /* The GPU lane: never opened ("gpu_raster" is 0). */
-savage_gpu_t *savage_gpu_open(uint32_t vram_size) { (void) vram_size; return NULL; }
+savage_gpu_t *savage_gpu_open(uint32_t vram_size, int kind, const uint8_t *vram) { (void) vram_size; (void) kind; (void) vram; return NULL; }
 void savage_gpu_close(savage_gpu_t *g) { (void) g; }
 int savage_gpu_pending(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi) { (void) g; (void) lo; (void) hi; return 0; }
-int savage_gpu_add(savage_gpu_t *g, savage_gpu_state_t *st, const savage_gpu_tri_t *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
+int savage_gpu_add(savage_gpu_t *g, const void *st, const void *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
 int savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out) { (void) g; (void) vram; (void) out; return 0; }
 int savage_gpu_done(const savage_gpu_t *g, int i, uint32_t *lo, uint32_t *hi) { (void) g; (void) i; (void) lo; (void) hi; return 0; }
 void savage_gpu_drop(savage_gpu_t *g) { (void) g; }
