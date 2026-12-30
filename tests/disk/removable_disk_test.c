@@ -44,7 +44,7 @@ const device_t lpt_zip250_device;
 
 FILE *plat_fopen(const char *path, const char *mode) { return fopen(path, mode); }
 char *path_get_extension(char *s) { char *dot = strrchr(s, '.'); return dot ? dot + 1 : s + strlen(s); }
-char *nvr_path(char *s) { return s; }
+char *nvr_path(const char *s) { return (char *) s; }
 void *log_open(const char *name) { (void) name; return NULL; }
 void log_close(void *priv) { (void) priv; }
 void log_fatal(void *priv, const char *fmt, ...) { va_list ap; (void) priv; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); abort(); }

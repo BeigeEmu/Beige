@@ -37,7 +37,7 @@ close_failed(void)
 #define OOB       16
 #define FULL_PAGE (DATA + OOB)
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 int         cpu_use_dynarec;
 

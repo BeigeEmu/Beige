@@ -3,7 +3,13 @@
  * configuration file replaced by stubs. The numbers in here are those of the
  * configuration files and of the chips, not the names that the code has
  * for them, so that a change of one is noticed. */
-#include <sys/stat.h>
+#ifdef _WIN32
+#    include <direct.h>
+#    define path_mkdir(path) _mkdir(path)
+#else
+#    include <sys/stat.h>
+#    define path_mkdir(path) mkdir(path, 0700)
+#endif
 #include <unistd.h>
 #include "../../src/device/nand.c"
 #include "../../src/disk/hdd_file_io.c"
@@ -43,7 +49,7 @@ count_close(nand_t *nand)
 #define MAX_SETTINGS 64
 #define CARDS        4
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 int         cpu_use_dynarec;
 char        usr_path[1024] = ".";
@@ -110,12 +116,14 @@ void update_tsc_write(UNUSED(uint64_t new_tsc)) { }
 void plat_remove(char *path) { remove(path); }
 int plat_dir_check(UNUSED(char *path)) { return 0; }
 int plat_getcwd(UNUSED(char *bufp), UNUSED(int max)) { return 0; }
-int path_abs(char *path) { return path[0] == '/'; }
+int path_abs(char *path) { return (path[0] == '/') || ((path[0] != 0) && (path[1] == ':')); }
 void path_normalize(UNUSED(char *path)) { }
+void path_slash(char *path) { size_t len = strlen(path); if ((len > 0) && (path[len - 1] != '/')) strcat(path, "/"); }
+void path_append_filename(char *dest, const char *s1, const char *s2) { strcpy(dest, s1); path_slash(dest); strcat(dest, s2); }
 int device_get_instance(void) { return instance; }
 const char *device_get_internal_name(const device_t *dev) { return (dev != NULL) ? dev->internal_name : ""; }
 uint8_t random_generate(void) { return 1; }
-FILE *nvr_fopen(char *str, char *mode) { return fopen(str, mode); }
+FILE *nvr_fopen(const char *str, const char *mode) { return fopen(str, mode); }
 void mem_set_access(UNUSED(uint8_t bitmap), UNUSED(int mode), UNUSED(uint32_t base), UNUSED(uint32_t size), UNUSED(uint16_t access)) { }
 void mem_mapping_set_exec(mem_mapping_t *map, uint8_t *exec) { map->exec = exec; }
 /* clang-format on */
@@ -1222,11 +1230,12 @@ test_firmware(void)
     CHECK((num_mappings == 0) && (warnings == 1) && (strstr(warned, "d04.img cannot be used") != NULL));
     stop();
     remove("diskonchip_1_1_md2200_d04.img");
-    mkdir("isarom_test.dir", 0700);
+    path_mkdir("isarom_test.dir");
     set(1, "doc_firmware", "none");
     set(1, "doc_image", "isarom_test.dir");
     start();
-    CHECK((num_mappings == 0) && (warnings == 2) && (strstr(warned, "isarom_test.dir cannot be used") != NULL));
+    /* "used", or "made" with the reason: Windows does not say that a directory exists. */
+    CHECK((num_mappings == 0) && (warnings == 2) && (strstr(warned, "isarom_test.dir cannot be ") != NULL));
     stop();
     rmdir("isarom_test.dir");
     forget_warnings();
@@ -1287,9 +1296,9 @@ test_long_paths(void)
 
 #ifndef _WIN32
     snprintf(dir, sizeof(dir), "isarom_test_%0230d", 0);
-    mkdir(dir, 0700);
+    path_mkdir(dir);
     snprintf(path, sizeof(path), "%s/%0230d", dir, 0);
-    mkdir(path, 0700);
+    path_mkdir(path);
     strcpy(usr_path, path);
     configure("isarom_dual", NULL, NULL, NULL);
     set_doc(1, "chip", "4", "bios_addr", "d0000", "doc_firmware");

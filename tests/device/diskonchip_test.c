@@ -25,7 +25,7 @@
 #define LAST    0x101f
 #define LOAD    0x103f
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 int         cpu_use_dynarec;
 

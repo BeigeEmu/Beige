@@ -20,7 +20,7 @@ static void *test_malloc(size_t size) { return no_memory ? NULL : malloc(size); 
 #define IMAGE    "diskonchip_format_test.img"
 #define FIRMWARE "diskonchip_format_test.bin"
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 int         cpu_use_dynarec;
 

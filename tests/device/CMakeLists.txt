@@ -189,6 +189,7 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/src/cpu
         ${PROJECT_BINARY_DIR}/src/include
     )
+    beige_test_cpu_shim(nand_tests)
     target_link_libraries(nand_tests PRIVATE minivhd)
     add_test(NAME nand COMMAND nand_tests)
 endif()
@@ -204,6 +205,7 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/cpu
             ${PROJECT_BINARY_DIR}/src/include
         )
+        beige_test_cpu_shim(${DOC_TEST}_tests)
         target_link_libraries(${DOC_TEST}_tests PRIVATE minivhd)
         add_test(NAME ${DOC_TEST} COMMAND ${DOC_TEST}_tests)
     endforeach()
@@ -212,7 +214,7 @@ endif()
 if(BUILD_TESTING)
     # The ISA ROM cards, with ROM files and DiskOnChips (isarom.c). rom.c has
     # more in it than the cards need.
-    add_executable(isarom_tests isarom_test.c)
+    add_executable(isarom_tests isarom_test.c ${PROJECT_SOURCE_DIR}/src/mem/bios_override.c)
     target_compile_definitions(isarom_tests PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE=1)
     target_include_directories(isarom_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
@@ -224,6 +226,7 @@ if(BUILD_TESTING)
         $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
         $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
     )
+    beige_test_cpu_shim(isarom_tests)
     target_link_libraries(isarom_tests PRIVATE minivhd)
     add_test(NAME isarom COMMAND isarom_tests)
 endif()

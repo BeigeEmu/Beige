@@ -50,9 +50,11 @@ static const doc_model_t *test_get_model(int id);
 #define RAM_SIZE (2048 * 1024)
 #define GRANULE  MEM_GRANULARITY_SIZE
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 int         cpu_use_dynarec;
+void      (*cpu_smm_change_hook)(void *priv);
+void       *cpu_smm_change_priv;
 
 /* The machine. */
 int             bios_only;
@@ -110,7 +112,7 @@ FILE *plat_fopen(const char *path, const char *mode) { return fopen(path, mode);
 void plat_remove(char *path) { remove(path); }
 uint8_t random_generate(void) { return 0x00; }
 void rivatimer_init(void) { }
-int path_abs(char *path) { return path[0] == '/'; }
+int path_abs(char *path) { return (path[0] == '/') || ((path[0] != 0) && (path[1] == ':')); }
 int plat_file_check(const char *path) { FILE *fp = fopen(path, "rb"); if (fp != NULL) fclose(fp); return fp != NULL; }
 int rom_present(UNUSED(const char *fn)) { return 0; }
 void warning(UNUSED(const char *fmt), ...) { warnings++; }
