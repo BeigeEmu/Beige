@@ -86,6 +86,11 @@ static void *codegen_link_rout;
    (codegen_backend_fx_update()). */
 static void *codegen_link_rout_one;
 static void *codegen_link_rout_smp;
+#        ifdef CODEGEN_BACKEND_HAS_LINK_JCACHE
+codegen_link_slot_t codegen_link_jcache[CODEGEN_LINK_JCACHE] __attribute__((aligned(64)));
+/* BEIGE_LINK_JCACHE=0 leaves it out */
+int                 codegen_link_jcache_on = 1;
+#        endif
 /*Exits emitted so far for the block being compiled; each gets its own slot*/
 static int link_site;
 #    endif
@@ -1551,6 +1556,8 @@ build_link_routine(codeblock_t *block, const int one)
     void    *xlat_2_done;
     void    *miss_dest;
     int32_t *key_miss[2];
+    int32_t *jc_miss[2];
+    int      nr_jc_miss = 0;
     void    *key_done;
 
     /*Start in a fresh chunk, so the hit path has no chunk-linking jumps*/
@@ -1971,7 +1978,10 @@ build_link_routine(codeblock_t *block, const int one)
     rx_rr(block, 0, 0, 0x89, REG_R9, REG_R10); /*MOV R10D, R9D*/
     rx_alu_ri(block, 0, 5, REG_R10, 1);
     rx_alu_ri(block, 0, 7, REG_R10, CODEGEN_LINK_SETS - 2);
-    miss[nr_miss++] = rx_jcc(block, RX_CC_A);
+    if (codegen_link_jcache_on)
+        jc_miss[nr_jc_miss++] = rx_jcc(block, RX_CC_A);
+    else
+        miss[nr_miss++] = rx_jcc(block, RX_CC_A);
     /*RDI = the set*/
     rx_mov_ri(block, REG_R10, sizeof(codegen_link_set_t));
     rx_rr(block, 0, 0, 0x0faf, REG_R9, REG_R10); /*IMUL R9D, R10D*/
@@ -1989,7 +1999,10 @@ build_link_routine(codeblock_t *block, const int one)
     rx_rm(block, 0, 1, 0x3b, REG_R8, REG_RDI, LINK_SET_E(2) + LINK_SLOT(exit_pc));
     rx_rr(block, 0, 0, 0x0f44, REG_RCX, REG_R14); /*CMOVE ECX, R14D*/
     rx_alu_ri(block, 0, 7, REG_RCX, 3);
-    miss[nr_miss++] = rx_jcc(block, RX_CC_Z);
+    if (codegen_link_jcache_on)
+        jc_miss[nr_jc_miss++] = rx_jcc(block, RX_CC_Z);
+    else
+        miss[nr_miss++] = rx_jcc(block, RX_CC_Z);
     /*order = codegen_link_set_mtf[order][ECX]*/
     rx_rm(block, 0, 0, 0x0fb6, REG_RDX, REG_RDI, offsetof(codegen_link_set_t, order));
     rx_shift_ri(block, 4, REG_RDX, 2);
@@ -2026,6 +2039,26 @@ build_link_routine(codeblock_t *block, const int one)
                 rx_rm(block, 0, 1, 0x89, slot_regs[c], REG_R12, LINK_SET_E(0) + k + c * 8);
         }
         rx_rr(block, 0, 1, 0x89, REG_RBX, REG_RAX); /*MOV RAX, RBX*/
+        rx_patch(rx_jmp(block), key_done);
+    }
+
+    /*Beige: an exit with more targets than its set holds (a RET, an indirect
+      jump): the record the last exit to go there left in the jump cache,
+      whichever exit that was. The checks go on with it in place, as with a
+      set's entry*/
+    if (nr_jc_miss) {
+        for (int c = 0; c < nr_jc_miss; c++)
+            rx_patch(jc_miss[c], rx_here());
+        rx_rr(block, 0, 0, 0x89, REG_R8, REG_R9); /*MOV R9D, R8D*/
+        rx_mov_ri(block, REG_R10, CODEGEN_LINK_JCACHE_MUL);
+        rx_rr(block, 0, 0, 0x0faf, REG_R9, REG_R10); /*IMUL R9D, R10D*/
+        rx_shift_ri(block, 5, REG_R9, 32 - CODEGEN_LINK_JCACHE_BITS);
+        rx_mov_ri(block, REG_R10, sizeof(codegen_link_slot_t));
+        rx_rr(block, 0, 0, 0x0faf, REG_R9, REG_R10); /*IMUL R9D, R10D*/
+        rx_mov_ri64(block, REG_RBX, (uint64_t) (uintptr_t) codegen_link_jcache);
+        rx_rr(block, 0, 1, 0x01, REG_R9, REG_RBX); /*ADD RBX, R9*/
+        rx_rm(block, 0, 1, 0x3b, REG_R8, REG_RBX, LINK_SLOT(exit_pc)); /*and exit_cs*/
+        miss[nr_miss++] = rx_jcc(block, RX_CC_NZ);
         rx_patch(rx_jmp(block), key_done);
     }
 
@@ -2070,15 +2103,16 @@ codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
         const uint16_t set  = codegen_link_site_set[site];
         int            n;
 
-        if (codegen_link_set_trade || !set || (set >= CODEGEN_LINK_SETS))
-            return JSTAT_MISS_KEY;
-        for (n = 0; n < 3; n++) {
+        for (n = (codegen_link_set_trade || !set || (set >= CODEGEN_LINK_SETS)) ? 3 : 0; n < 3; n++) {
             if ((codegen_link_sets[set].e[n].exit_pc == cpu_state.pc) && (codegen_link_sets[set].e[n].exit_cs == cs))
                 break;
         }
-        if (n == 3)
-            return JSTAT_MISS_KEY;
-        slot = &codegen_link_sets[set].e[n];
+        if (n == 3) {
+            slot = &codegen_link_jcache[CODEGEN_LINK_JCACHE_HASH(cpu_state.pc)];
+            if (!codegen_link_jcache_on || (slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs))
+                return JSTAT_MISS_KEY;
+        } else
+            slot = &codegen_link_sets[set].e[n];
     }
     if (slot->entry == NULL)
         return JSTAT_MISS_EMPTY;
