@@ -545,11 +545,11 @@ savage2000_state(savage_t *dev, savage2000_tri_t *t)
 
     for (int n = 0; n < 4; n++)
         savage2000_tex_setup(dev, n, &t->tex[n]);
-    /* A texture on both units of a pair is looked up with the first one's coordinates. The drivers
-       always do that with two textures, and leave the second unit pointing at a pair the vertices
-       do not have. */
+    /* With a texture on both units of a pair, for trilinear filtering, the drivers leave the second
+       one pointing at a coordinate set the vertices do not have: it takes the first one's. If they
+       have it, the two are meant to differ (an embossed texture less itself, moved a little). */
     for (int n = 1; n < 4; n += 2) {
-        if (t->tex[n].on && t->tex[n - 1].on && (t->tex[n].addr[0] == t->tex[n - 1].addr[0]))
+        if (t->tex[n].on && t->tex[n - 1].on && (t->tex[n].addr[0] == t->tex[n - 1].addr[0]) && !(dev->s2k_sets & (1 << t->tex[n].set)))
             t->tex[n].set = t->tex[n - 1].set;
     }
 
@@ -832,6 +832,10 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
     dev->bci.skip_count       = count;
     if (!(cmd & 0x01000000))
         dev->nvtx = 0;
+    if (dev->s2k_sets != ((~cmd >> 7) & 0xf)) {
+        dev->s2k_sets     = (~cmd >> 7) & 0xf;
+        dev->s2k_3d_dirty = 1;
+    }
     if (count)
         dev->bci.state = BCI_3DVERTS;
 }

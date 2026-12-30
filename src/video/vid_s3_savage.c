@@ -431,6 +431,7 @@ typedef struct savage_t {
     int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
     int              s2k_3d_dirty; /* a 3D register was written since s2k_tri was made */
+    int              s2k_sets;     /* the coordinate sets the vertices have, a bit each */
     savage2000_tri_t s2k_tri;
     savage2000_vtx_t s2k_vtx[3];
     uint32_t         s2k_vbuf[20];

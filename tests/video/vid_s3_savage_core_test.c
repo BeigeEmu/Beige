@@ -3230,6 +3230,18 @@ test_savage2000_3d(void)
         s3d_draw(2, q, 4);
         CHECK((s3d_get(20, 30) & 0xffffff) == 0x800000u && (s3d_get(44, 30) & 0xffffff) == 0x00ff00u, "two textures: %08x %08x",
               s3d_get(20, 30), s3d_get(44, 30));
+        /* One texture on both units, the second at coordinates of its own that the vertices do have
+           (embossing): each is looked up at its own. */
+        s3d_clear(0, 0);
+        s3d_reg(0x4164, 0xe4004e40u);
+        s3d_tex(0, 0x00000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_tex(1, 0x01000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_reg(0x4181, 0x1001u);
+        s3d_reg(0x41b3, 0x40600001u);
+        s3d_reg(0x41b4, 0x00206001u);
+        s3d_draw(2, q, 4);
+        CHECK((s3d_get(20, 30) & 0xffffff) == 0xff0000u && (s3d_get(44, 30) & 0xffffff) == 0x00ff00u, "a texture twice: %08x %08x",
+              s3d_get(20, 30), s3d_get(44, 30));
     }
 
     /* The combiners, as S3's drivers set them for Direct3D's operations. */
