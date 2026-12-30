@@ -37,6 +37,7 @@
 #include <beige/ini.h>
 #include <beige/config.h>
 #include <beige/machine.h>
+#include <beige/m_pc98.h>
 #include <beige/io.h>
 #include "x86_ops.h"
 #include "x86seg_common.h"
@@ -492,25 +493,24 @@ static ATOMIC_INT cpu_turbo_button  = 1;  /* state of the turbo button, set by t
 static CPU cpu_bus_entry;
 static int cpu_bus_active;
 
-/* The DA has no second CPU. Approximate the V30-compatible position
-   with an 8 MHz board clock; the installed processor keeps its multiplier. */
 static int
-cpu_da_panel_clock(int machine_id)
+cpu_da_panel_mode(int machine_id)
 {
     if (machines[machine_id].init != machine_pc9801da_init)
         return 0;
 
-    const int mhz = config_get_int(machines[machine_id].device->name, "cpu_clock", 20);
-    return (mhz == 8 || mhz == 16) ? mhz : 20;
+    const int mode = config_get_int(machines[machine_id].device->name, "cpu_clock", PC98_DA_MODE_20);
+    return (mode == PC98_DA_MODE_16 || mode == PC98_DA_MODE_V) ? mode : PC98_DA_MODE_20;
 }
 
-/* The DA front switch selects the bus clock, not the core clock. */
 uint32_t
 cpu_board_speed(int machine_id, const cpu_family_t *family, const CPU *c)
 {
-    const int mhz = cpu_da_panel_clock(machine_id);
-    if (mhz)
-        return (uint32_t) (mhz * 1000000 * c->multi);
+    /* V keeps the installed CPU. Use the 16 MHz bus as an approximation
+       until the extra slowdown in this mode is better understood. */
+    const int mode = cpu_da_panel_mode(machine_id);
+    if (mode)
+        return (uint32_t) (pc98_da_board_mhz(mode) * 1000000 * c->multi);
 
     const uint32_t board = machine_pc98_cpu_board_speed(machine_id, family->internal_name, c->rspeed, c->multi);
 
@@ -2138,7 +2138,7 @@ cpu_set(void)
             timing_jmp_pm_gate        = 45;
 
             if (cpu_s->cpu_type == CPU_386DX)
-                cpu_cache_ext_enabled = cpu_da_panel_clock(machine) != 8;
+                cpu_cache_ext_enabled = cpu_da_panel_mode(machine) != PC98_DA_MODE_V;
             break;
 
         case CPU_486SLC:
@@ -2229,7 +2229,7 @@ cpu_set(void)
 
             timing_misaligned = 3;
 
-            cpu_cache_ext_enabled = cpu_da_panel_clock(machine) != 8;
+            cpu_cache_ext_enabled = cpu_da_panel_mode(machine) != PC98_DA_MODE_V;
             break;
 
         case CPU_i486SX_SLENH:
@@ -6812,7 +6812,7 @@ cpu_update_waitstates_of(cpu_state_t *st)
         st->pc_prefetch_width = cpu_16bitbus ? 2 : 4;
 
     /* The DA's V position inhibits cache timing even after RESET or a guest CR0 write. */
-    if (cpu_da_panel_clock(machine) == 8) {
+    if (cpu_da_panel_mode(machine) == PC98_DA_MODE_V) {
         st->pc_cache_int_enabled = 0;
         cpu_cache_ext_enabled    = 0;
     }
