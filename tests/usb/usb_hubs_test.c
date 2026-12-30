@@ -12,6 +12,7 @@
 #include <string.h>
 #include <beige/beige.h>
 #include <beige/device.h>
+#include <beige/mem.h>
 #include <beige/usb.h>
 #include <beige/usb_next.h>
 #include "usb_test_fakes.h"

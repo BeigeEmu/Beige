@@ -76,7 +76,8 @@ main(void)
     snprintf(usbn_port_cfg[0], sizeof(usbn_port_cfg[0]), "hub");   /* Settings > Ports > USB */
     void *hub  = usb_hub_4port_device.init(&usb_hub_4port_device);
 
-    CHECK(usbn_port_exists(USBN_HUB_BASE) && usbn_port_exists(USBN_PORTS - 1), "the hub's four ports are bus slots");
+    CHECK(usbn_port_exists(USBN_HUB_BASE) && usbn_port_exists(USBN_HUB_BASE + USBN_HUB_PORTS - 1), "the hub's four ports are bus slots");
+    CHECK(!usbn_port_exists(USBN_HUB_BASE + USBN_HUB_PORTS), "no second hub, no ports of its");
     CHECK(!usbn_port_exists(2), "a UHCI has two ports");
     CHECK(usbn_port_busy(0) && !usbn_port_busy(1), "the hub is on the port it is assigned");
     fake_frames(1);

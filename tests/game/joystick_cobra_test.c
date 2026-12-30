@@ -9,6 +9,8 @@ uint64_t TIMER_USEC;
 /* The Cobra 2 USB descriptor shares the gameport implementation's source file. */
 const device_t gamepad_cobra2_usb_device   = { 0 };
 const device_t gamepad_cobra2_usb_2_device = { 0 };
+const device_t gamepad_cobra2_usb_3_device = { 0 };
+const device_t gamepad_cobra2_usb_4_device = { 0 };
 void   *joystick_usb_init(UNUSED(uint8_t gp)) { return NULL; }
 void    joystick_usb_close(UNUSED(void *priv)) {}
 uint8_t joystick_usb_read(UNUSED(void *priv)) { return 0xff; }
