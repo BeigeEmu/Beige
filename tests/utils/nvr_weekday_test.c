@@ -20,6 +20,7 @@ FILE *plat_fopen(const char *path, const char *mode) { (void) path; (void) mode;
 FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return NULL; }
 void  timer_enable(pc_timer_t *t) { (void) t; }
 void  timer_add(pc_timer_t *t, void (*cb)(void *), void *priv, int start) { (void) t; (void) cb; (void) priv; (void) start; }
+void  path_slash(char *path) { (void) path; }
 
 static int failed;
 

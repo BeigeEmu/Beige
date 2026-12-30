@@ -1267,7 +1267,7 @@ test_ap2_ems_select(void)
 static void
 test_e_plane_window(const device_t *dev)
 {
-    pc98_86box_t *d = open_video(dev);
+    pc98_beige_t *d = open_video(dev);
     if (!d)
         return;
 

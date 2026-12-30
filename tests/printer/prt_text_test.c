@@ -12,7 +12,7 @@ char        usr_path[1024];
 uint64_t    TIMER_USEC = 1;
 uint64_t    tsc;
 uint64_t    ISACONST;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1];
 
 void  fatal(UNUSED(const char *fmt), ...) { abort(); }
 void  timer_add(UNUSED(pc_timer_t *t), UNUSED(void (*cb)(void *)), UNUSED(void *p), UNUSED(int s)) { }
@@ -24,6 +24,7 @@ void  lpt_irq(UNUSED(void *p), UNUSED(int r)) { }
 int   device_get_instance(void) { return 1; }
 void  path_append_filename(char *d, UNUSED(const char *a), const char *b) { strcpy(d, b); }
 void  path_slash(UNUSED(char *p)) { }
+int   device_get_config_int(UNUSED(const char *n)) { return 0; }
 int   plat_dir_check(UNUSED(char *p)) { return 1; }
 int   plat_dir_create(UNUSED(char *p)) { return 0; }
 void  plat_tempfile(char *d, UNUSED(char *p), char *s) { strcpy(d, s); }
