@@ -160,8 +160,9 @@ add_library(dev OBJECT
     lightpen_pxl380.c
 )
 
-if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
-    # Not every GCC ships libatomic (NetBSD's has the atomics built in).
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC AND (NOT WIN32 OR STATIC_BUILD))
+    # Not every GCC ships libatomic (NetBSD's has the atomics built in), and a
+    # dynamic Windows build would need its DLL for nothing.
     include(CheckCSourceCompiles)
     set(CMAKE_REQUIRED_LIBRARIES atomic)
     check_c_source_compiles("int main(void) { return 0; }" HAVE_LIBATOMIC)

@@ -96,7 +96,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
 endif()
 target_link_libraries(Beige PkgConfig::SNDFILE)
 
-if (WIN32)
+if (WIN32 AND STATIC_BUILD)
     # MSYS2
     target_link_libraries(Beige -static ${SNDFILE_STATIC_LIBRARIES})
 endif()
