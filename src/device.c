@@ -1067,9 +1067,19 @@ device_get_name(const device_t *dev, int bus, char *name)
             fbus = strstr(dev->name, pbus);
             if (fbus == dev->name)
                 strcat(tname, dev->name + strlen(pbus) + 1);
-            else if (fbus == NULL)
-                strcat(tname, dev->name);
-            else {
+            else if (fbus == NULL) {
+                /* The bus may share its parentheses, as in "(ISA, VxP202)":
+                   keep the rest of them. */
+                char lbus[16] = { 0 };
+
+                snprintf(lbus, sizeof(lbus), "(%s, ", sbus);
+                fbus = strstr(dev->name, lbus);
+                if (fbus != NULL) {
+                    strncat(tname, dev->name, fbus - dev->name + 1);
+                    strcat(tname, fbus + strlen(lbus));
+                } else
+                    strcat(tname, dev->name);
+            } else {
                 strncat(tname, dev->name, fbus - dev->name - 1);
                 strcat(tname, fbus + strlen(pbus));
             }
