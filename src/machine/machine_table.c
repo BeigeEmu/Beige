@@ -3238,6 +3238,9 @@ const machine_t machines[] = {
             .min_multi   = 0,
             .max_multi   = 0
         },
+        /* No PC bus and none of the wait states of the turbo XTs: the interrupt
+           test of its ROM counts loops against the timer. */
+        .cpu_io_cycles = 4,
         .bus_flags = MACHINE_PC,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_FDC | MACHINE_KEYBOARD | MACHINE_MOUSE | MACHINE_JAPANESE | MACHINE_UART_PRI,
         .ram       = {
