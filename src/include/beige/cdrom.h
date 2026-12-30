@@ -374,6 +374,7 @@ typedef struct cdrom {
     uint32_t          audio_failed;  /* audio_gen + 1 of a sector the thread could not read, or 0. */
     uint8_t           audio_raw[4096];  /* The audio thread's sector buffer. */
     uint8_t           audio_q_lock;  /* Spinlock over audio_q*, taken with __atomic builtins. */
+    uint8_t           disc_lock;     /* Spinlock over the image's read_sector(), the same way. */
     uint8_t           audio_q[10];   /* Raw Q of the last ADR 1 frame the audio thread played, */
     uint32_t          audio_q_lba;   /* its sector */
     uint32_t          audio_q_gen;   /* and audio_gen. */

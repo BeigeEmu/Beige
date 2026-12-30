@@ -478,6 +478,22 @@ add_edc_ecc(cdrom_t *dev)
     }
 }
 
+/* The emulation reads the disc while the audio thread does, when a guest asks
+   for the sub-channel of the sector being played: one read at a time, as an
+   image has one file position. */
+static int
+cdrom_read_disc(cdrom_t *dev, uint8_t *buffer, const uint32_t lba)
+{
+    while (__atomic_test_and_set(&dev->disc_lock, __ATOMIC_ACQUIRE))
+        ;
+
+    const int ret = dev->ops->read_sector(dev->local, buffer, lba);
+
+    __atomic_clear(&dev->disc_lock, __ATOMIC_RELEASE);
+
+    return ret;
+}
+
 static int
 read_data(cdrom_t *dev, const uint32_t lba, int check)
 {
@@ -495,8 +511,7 @@ read_data(cdrom_t *dev, const uint32_t lba, int check)
         dev->formed_mode2  = 0;
 
         if ((dev->ops != NULL) && (dev->ops->read_sector != NULL))
-            ret = dev->ops->read_sector(dev->local,
-                                        dev->raw_buffer[dev->cur_buf ^ 1], lba);
+            ret = cdrom_read_disc(dev, dev->raw_buffer[dev->cur_buf ^ 1], lba);
         else
             ret = 0;
 
@@ -1152,13 +1167,15 @@ track_type_is_valid(UNUSED(const cdrom_t *dev), const int type, const int flags,
 }
 
 static int
-read_audio(cdrom_t *dev, const uint32_t lba, uint8_t *b)
+read_audio(cdrom_t *dev, const uint32_t lba, const int cdrom_sector_flags, uint8_t *b)
 {
     const int ret = read_data(dev, lba, 0);
 
-    memcpy(b, dev->raw_buffer[dev->cur_buf], 2352);
-
-    dev->cdrom_sector_size = 2352;
+    if ((cdrom_sector_flags & 0xf8) != 0) {
+        memcpy(b, dev->raw_buffer[dev->cur_buf], 2352);
+        dev->cdrom_sector_size = 2352;
+    } else
+        dev->cdrom_sector_size = 0;
 
     return ret;
 }
@@ -2340,7 +2357,7 @@ cdrom_audio_render(cdrom_t *dev, const int32_t lba, const uint32_t gen, int16_t 
         return 0;
     }
 
-    const int ret = dev->ops->read_sector(dev->local, raw, (uint32_t) lba);
+    const int ret = cdrom_read_disc(dev, raw, (uint32_t) lba);
 
     if (ret <= 0) {
         cdrom_log(dev->log, "Read LBA %08X failed\n", lba);
@@ -3640,7 +3657,7 @@ cdrom_readsector_raw(cdrom_t *dev, uint8_t *buffer, const int sector, const int 
                                          cdrom_sector_flags, 1, 0x00))
                     ret = 0;
                 else
-                    ret = read_audio(dev, lba, temp_b);
+                    ret = read_audio(dev, lba, cdrom_sector_flags, temp_b);
             } else {
                 ret = read_data(dev, lba, 1);
 
