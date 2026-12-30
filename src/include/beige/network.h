@@ -207,6 +207,7 @@ extern void       network_init(void);
 extern netcard_t *network_attach(void *card_drv, uint8_t *mac, NETRXCB rx, NETSETLINKSTATE set_link_state);
 extern void       netcard_close(netcard_t *card);
 extern void       network_close(void);
+extern void       network_pre_reset(void);
 extern void       network_reset(void);
 extern int        network_available(void);
 extern void       network_tx(netcard_t *card, uint8_t *, int);

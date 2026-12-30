@@ -133,6 +133,15 @@ protection, user permissions, large pages and preservation of prior aborts.
 changed value always, an unchanged one only while a block is being compiled.
 These are translation/state checks, not host-performance measurements.
 
+# Network cards
+
+Build `net_3c501_tests`, `net_3c503_tests`, `net_cs8900_tests`,
+`net_i8255x_tests` and `network_reset_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^net_(3c501|3c503|cs8900|i8255x)$|^network_reset$' --output-on-failure`.
+The first four drive a card through its registers; the last checks the number
+each card is attached under after a hard reset, with a controller on the board
+too. None of them needs a guest or a network.
+
 # Network packet buffering
 
 Build `network_queue_tests` with `BUILD_TESTING=ON`, then run
