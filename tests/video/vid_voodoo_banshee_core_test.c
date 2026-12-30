@@ -1158,6 +1158,29 @@ test_overlay_unscaled(void)
         CHECK(near565(pixel(10, cy + 1), 0xf81f) && near565(pixel(11, cy + 1), 0), "a window past the edge, case %d: %06X %06X at the left",
               kind, pixel(10, cy + 1), pixel(11, cy + 1));
     }
+    /* A line across the memory's end goes on at its start (the desktop's first line: the key in every other dot). */
+    for (int x = 0; x < 20; x++)
+        *(uint16_t *) &sv->vram[sv->vram_mask + 1 - 40 + x * 2] = 0x07e0;
+    memset(&sv->vram[sv->vram_mask + 1], 0x5a, 4096);
+    for (int kind = 0; kind < 2; kind++) {
+        int bad = 0;
+
+        ext(0x9c, (cy << 12) | cx);
+        ext(0xa0, ((cy + h - 1) << 12) | (cx + w - 1));
+        ext(0xa4, 0x100000);
+        ext(0xa8, (uint32_t) (w * 2) << 19);
+        ext(0xe0, 0);
+        ext(0x5c, base | (kind ? VIDPROCCFG_FILTER_MODE_BILINEAR : 0));
+        sv->overlay.addr = sv->vram_mask + 1 - 40;
+        run_frames(2);
+        for (int x = 0; x < w; x++) {
+            const uint16_t v = (x < 20) ? 0x07e0 : ((x & 1) ? 0 : 0xf81f);
+
+            if (!near565(pixel(cx + x, cy), v) && !bad++)
+                CHECK(0, "overlay across the memory's end, case %d: dot %d is %06X, want %04X", kind, x, pixel(cx + x, cy), v);
+        }
+        CHECK(!bad, "overlay across the memory's end, case %d: %d dots wrong", kind, bad);
+    }
     ext(0x5c, VIDPROCCFG_VIDPROC_ENABLE | (1 << 18));
     fill_vram();
 }

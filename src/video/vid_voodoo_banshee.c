@@ -4071,6 +4071,25 @@ banshee_overlay_line_end(banshee_t *banshee)
     }
 }
 
+/* The bytes of an overlay line at addr. A line that runs past the end of the video
+   memory is read from a copy that goes on at its start: at up to 8 KB, it can be
+   longer than the padding behind the memory. */
+static const uint8_t *
+banshee_overlay_src(const svga_t *svga, const uint32_t addr, uint8_t *copy)
+{
+    const banshee_t *banshee = (const banshee_t *) svga->priv;
+    const uint32_t   bytes   = (banshee->voodoo->overlay.overlay_bytes + 3) & ~3;
+    const uint32_t   start   = addr & svga->vram_mask;
+    const uint32_t   room    = svga->vram_mask + 1 - start;
+
+    if (bytes <= room)
+        return &svga->vram[start];
+
+    memcpy(copy, &svga->vram[start], room);
+    memcpy(&copy[room], svga->vram, bytes - room);
+    return copy;
+}
+
 /* One line of the overlay into p (its first pixel, with room for that many up to the end of the
    picture's line), keyed against desktop line ky. last: the window's bottom line (of the field).
    With skip_same, a line the old core shows unchanged is passed over. */
@@ -4083,7 +4102,8 @@ banshee_overlay_line(svga_t *svga, uint32_t *p, int room, int ky, int last, int 
     int             y         = voodoo->overlay.src_y >> 20;
     uint32_t        src_addr  = svga->overlay_latch.addr + ((banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) ? ((y & 31) * 128 + (y >> 5) * svga->overlay_latch.pitch) : y * svga->overlay_latch.pitch);
     uint32_t        src_addr2 = svga->overlay_latch.addr + ((banshee->vidProcCfg & VIDPROCCFG_OVERLAY_TILE) ? (((y + 1) & 31) * 128 + ((y + 1) >> 5) * svga->overlay_latch.pitch) : (y + 1) * svga->overlay_latch.pitch);
-    uint8_t        *src       = &svga->vram[src_addr & svga->vram_mask];
+    uint8_t         src_copy[2][8192];
+    const uint8_t  *src       = banshee_overlay_src(svga, src_addr, src_copy[0]);
     uint32_t        src_x     = 0;
     unsigned int    y_coeff   = (voodoo->overlay.src_y & 0xfffff) >> 4;
     uint32_t        out[4096];
@@ -4102,14 +4122,14 @@ banshee_overlay_line(svga_t *svga, uint32_t *p, int room, int ky, int last, int 
     if (src_addr >= 0x800000)
         fatal("overlay out of range!\n");
 #endif
-    if ((kept = banshee_overlay_kept_line(banshee, src, &svga->vram[src_addr2 & svga->vram_mask], y_coeff, banshee->core ? banshee->desktop_y : ky)) != NULL) {
+    if ((kept = banshee_overlay_kept_line(banshee, src, banshee_overlay_src(svga, src_addr2, src_copy[1]), y_coeff, banshee->core ? banshee->desktop_y : ky)) != NULL) {
         banshee_overlay_put_line(svga, p, kept, room, ky);
     } else {
         OVERLAY_SAMPLE(banshee->overlay_buffer[0], src_addr);
 
         switch (banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) {
             case VIDPROCCFG_FILTER_MODE_BILINEAR:
-                src = &svga->vram[src_addr2 & svga->vram_mask];
+                src = banshee_overlay_src(svga, src_addr2, src_copy[1]);
                 OVERLAY_SAMPLE(banshee->overlay_buffer[1], src_addr2);
                 banshee_overlay_line_end(banshee);
                 if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
@@ -4216,7 +4236,7 @@ banshee_overlay_line(svga_t *svga, uint32_t *p, int room, int ky, int last, int 
                     if (last)
                         src_addr2 = src_addr;
 
-                    src = &svga->vram[src_addr2 & svga->vram_mask];
+                    src = banshee_overlay_src(svga, src_addr2, src_copy[1]);
                     OVERLAY_SAMPLE(banshee->overlay_buffer[1], src_addr2);
                     banshee_overlay_line_end(banshee);
                     for (int i = 0; i < 2; i++)
