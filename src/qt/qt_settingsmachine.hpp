@@ -57,6 +57,7 @@ private slots:
 
 private:
     void updateProcessorThreads();
+    void updateDebugRegisterControl();
     /* Beige: the custom BIOS file row (Machine tab). */
     void    setupCustomBios();
     void    updateBiosLine(int machineId);

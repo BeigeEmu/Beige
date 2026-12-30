@@ -83,6 +83,7 @@ enum : uint32 {
     MSG_SOFTFLOAT      = 'smsf',
     MSG_DYNAREC        = 'smdy',
     MSG_DEBUG_REGS     = 'smdr',
+    MSG_OVERRIDE_INT   = 'smoi',
     MSG_TIME_SYNC      = 'smts',
     MSG_DATE_MODE      = 'smdm',
     MSG_YEARS_OFFSET   = 'smyo',
@@ -212,7 +213,7 @@ public:
         , softfloat_warning(new BStringView("softfloat_warning", "High performance impact"))
         , override_interpreter(new BCheckBox("override_interpreter",
                                              "Use the 486 interpreter for 286 and 386 processors",
-                                             new BMessage(MSG_SETTINGS_IGNORE)))
+                                             new BMessage(MSG_OVERRIDE_INT)))
         , legacy_808x(new BCheckBox("legacy_808x", "Use the legacy 8088/8086/V20/V30 cores",
                                     new BMessage(MSG_SETTINGS_IGNORE)))
         , pentium_f00f(new BCheckBox("pentium_f00f", "Pentium F00F erratum", new BMessage(MSG_SETTINGS_IGNORE)))
@@ -325,6 +326,7 @@ public:
         pentium_f00f->SetValue(cpu_pentium_f00f ? B_CONTROL_ON : B_CONTROL_OFF);
         weitek->SetValue(weitek_fpu ? B_CONTROL_ON : B_CONTROL_OFF);
         debug_regs->SetValue(cpu_debug_regs_486 ? B_CONTROL_ON : B_CONTROL_OFF);
+        UpdateDebugRegs();
 
         set_shown(softfloat_warning, false);
         set_shown(debug_regs_warning, cpu_debug_regs_486 != 0);
@@ -454,11 +456,15 @@ public:
             case MSG_DEBUG_REGS:
                 set_shown(debug_regs_warning, debug_regs->Value() == B_CONTROL_ON);
                 return true;
+            case MSG_OVERRIDE_INT:
+                UpdateDebugRegs();
+                return true;
             case MSG_DYNAREC:
 #ifdef USE_DYNAREC
                 want_dynarec = dynarec->Value() == B_CONTROL_ON;
                 accurate_fpu->SetEnabled(dynarec->Value() == B_CONTROL_ON);
                 block_link->SetEnabled(dynarec->Value() == B_CONTROL_ON);
+                UpdateDebugRegs();
 #endif
                 return true;
             case MSG_TIME_SYNC:
@@ -802,6 +808,19 @@ private:
         CpuSpeedChanged();
     }
 
+    /* The 386 interpreter always checks the debug registers; only the 486
+       interpreter and the recompiler make the checks optional. */
+    void UpdateDebugRegs()
+    {
+        const uint32_t type   = cpu_families[cpu_family->Value(0)].cpus[cpu_speed->Value(0)].cpu_type;
+        bool           use486 = !override_interpreter->IsEnabled() || (override_interpreter->Value() == B_CONTROL_ON);
+
+#if defined(USE_DYNAREC) && !defined(USE_GDBSTUB)
+        use486 = use486 || (dynarec->Value() == B_CONTROL_ON);
+#endif
+        debug_regs->SetEnabled((type >= CPU_386SX) && use486);
+    }
+
     void CpuSpeedChanged()
     {
         const int           m      = SelectedMachine();
@@ -839,6 +858,7 @@ private:
         override_interpreter->SetEnabled(!((type < CPU_286) || (type == CPU_IBM486SLC) || (type == CPU_IBM486BL)
                                            || !strcmp(family->manufacturer, "Cyrix")
                                            || !strcmp(family->manufacturer, "ST") || (type > CPU_486DLC)));
+        UpdateDebugRegs();
 
         /* More processors where the board has the sockets and the processor
            can share a bus; the count chosen is kept while they change. */

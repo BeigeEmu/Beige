@@ -230,6 +230,8 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
     connect(ui->comboBoxProcessorThreads, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
     connect(ui->checkBoxDynamicRecompiler, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
+    connect(ui->checkBoxOverrideInterpreter, &QCheckBox::toggled, this, &SettingsMachine::updateDebugRegisterControl);
+    updateDebugRegisterControl();
     connect(ui->checkBoxFPUSoftfloat, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
 
 #ifndef USE_DYNAREC
@@ -678,6 +680,8 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
         else
             ui->checkBoxOverrideInterpreter->setEnabled(true);
 
+        updateDebugRegisterControl();
+
         if (cpuType >= CPU_286)
             ui->checkBoxLegacy808x->setEnabled(false);
         else
@@ -814,11 +818,30 @@ SettingsMachine::updateProcessorThreads()
     ui->labelProcessorThreads->setEnabled(two);
 }
 
+/* The 386 interpreter always checks the debug registers; only the 486
+   interpreter and the recompiler make the checks optional. A processor below
+   the 386 has none. The box keeps its choice while greyed out. */
+void
+SettingsMachine::updateDebugRegisterControl()
+{
+    const auto &family = cpu_families[ui->comboBoxCPU->currentData().toInt()];
+    const auto  type   = family.cpus[ui->comboBoxSpeed->currentData().toInt()].cpu_type;
+
+    /* A greyed out override box above a 286: this processor always runs on
+       the 486 interpreter. */
+    bool use486 = !ui->checkBoxOverrideInterpreter->isEnabledTo(this) || ui->checkBoxOverrideInterpreter->isChecked();
+#if defined(USE_DYNAREC) && !defined(USE_GDBSTUB)
+    use486 = use486 || ui->checkBoxDynamicRecompiler->isChecked();
+#endif
+    ui->checkBoxDebugRegs486->setEnabled((type >= CPU_386SX) && use486);
+}
+
 void
 SettingsMachine::on_checkBoxDynamicRecompiler_stateChanged(int state)
 {
 #ifdef USE_DYNAREC
     ui->checkBoxAccurateFPUEnvironment->setEnabled(state);
+    updateDebugRegisterControl();
 #endif
 }
 
