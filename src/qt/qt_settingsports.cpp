@@ -32,6 +32,9 @@ extern "C" {
 #include <beige/serial.h>
 #include <beige/char.h>
 #include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -57,6 +60,50 @@ extern "C" {
 #include <QTimer>
 
 #include <QStandardItem>
+
+/* The "port" a COM/LPT network card, mouse or tablet is configured for. */
+static int
+configured_port(const device_t *device, int instance)
+{
+    if (instance > 0)
+        device_context_inst(device, instance);
+    else
+        device_context(device);
+
+    const int port = device_get_config_int("port");
+    device_context_restore();
+    return port;
+}
+
+/* A port taken by a serial or parallel network card, mouse or tablet, as the
+   dialog's pages have them now: nothing can be attached to it. */
+bool
+SettingsPorts::portUsedByNetworkOrMouse(bool parallel, int port) const
+{
+    const Settings *s        = Settings::settings;
+    const uint32_t  bus_flag = parallel ? DEVICE_LPT : DEVICE_COM;
+
+    for (int i = 0; i < NET_CARD_MAX; i++) {
+        const int       card   = s ? s->currentNetCard(i) : net_cards_conf[i].device_num;
+        const device_t *device = (card == NET_INTERNAL) ? machine_get_net_device(machineId) : network_card_getdevice(card);
+
+        if (device && (device->flags & bus_flag) && (configured_port(device, i + 1) == port))
+            return true;
+    }
+
+    const int       mouse     = s ? s->currentMouse() : mouse_type;
+    const int       tablet    = s ? s->currentTablet() : tablet_type;
+    const device_t *devices[] = {
+        (mouse == MOUSE_TYPE_INTERNAL) ? machine_get_mouse_device(machineId) : mouse_get_device(mouse),
+        (tablet == TABLET_TYPE_INTERNAL) ? machine_get_tablet_device(machineId) : tablet_get_device(tablet)
+    };
+    for (const device_t *device : devices) {
+        if (device && (device->flags & bus_flag) && (configured_port(device, 0) == port))
+            return true;
+    }
+
+    return false;
+}
 
 SettingsPorts::SettingsPorts(QWidget *parent)
     : QWidget(parent)
@@ -218,6 +265,33 @@ SettingsPorts::updateLptPortTracking(int i)
 }
 
 void
+SettingsPorts::updateLptPortControls(int i)
+{
+    auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(i + 1));
+    auto *comboBox  = findChild<QComboBox *>(QString("comboBoxLpt%1").arg(i + 1));
+    auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureLpt%1").arg(i + 1));
+    if (!checkBox || !comboBox)
+        return;
+
+    /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
+    const bool enabled   = checkBox->isChecked();
+    const bool available = !machine_has_bus(machineId, MACHINE_PC98) || (i == 0);
+
+    comboBox->setEnabled(available && enabled && !portUsedByNetworkOrMouse(true, i));
+    if (buttonCfg)
+        buttonCfg->setEnabled(enabled && device_has_config(char_get_device(comboBox->currentData().toInt())));
+}
+
+void
+SettingsPorts::updateDevicePortControls()
+{
+    for (int i = 0; i < PARALLEL_MAX; i++)
+        updateLptPortControls(i);
+    for (int i = 0; i < SERIAL_MAX_UI; i++)
+        updateComPortControls(i);
+}
+
+void
 SettingsPorts::updateSerialBoardControls()
 {
     const QVariant data  = ui->comboBoxSerialBoard->currentData();
@@ -245,7 +319,8 @@ SettingsPorts::updateComPortControls(int i)
     const QSignalBlocker blocker(checkBox);
     checkBox->setChecked(available && enabled);
     checkBox->setEnabled(available);
-    comboBox->setEnabled(available && enabled && (comboBox->model()->rowCount() > 1));
+    comboBox->setEnabled(available && enabled && (comboBox->model()->rowCount() > 1)
+                         && !portUsedByNetworkOrMouse(false, i));
     if (buttonCfg)
         buttonCfg->setEnabled(available && enabled && device_has_config(char_get_device(comboBox->currentData().toInt())));
     comChanged(i); /* Beige: the note under the port, and the Modems page. */
@@ -658,17 +733,7 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         cbox[i]->setCurrentIndex(-1);
         cbox[i]->setCurrentIndex(selectedRows[i]);
 
-        auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(i + 1));
-        auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureLpt%1").arg(i + 1));
-        if (cbox[i] != NULL) {
-            /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && (!machine_has_bus(machineId, MACHINE_PC98) || (i == 0)));
-            if (buttonCfg != NULL) {
-                int lptDevice = cbox[i]->currentData().toInt();
-                buttonCfg->setEnabled(device_has_config(char_get_device(lptDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
-            }
-        }
-
+        updateLptPortControls(i);
         updateLptPortTracking(i);
     }
 
@@ -745,10 +810,8 @@ SettingsPorts::on_comboBoxLpt1_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt1->currentData().toInt();
-
     updateLptPortTracking(0);
-    ui->pushButtonConfigureLpt1->setEnabled(ui->comboBoxLpt1->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(0);
 }
 
 void
@@ -766,10 +829,8 @@ SettingsPorts::on_comboBoxLpt2_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt2->currentData().toInt();
-
     updateLptPortTracking(1);
-    ui->pushButtonConfigureLpt2->setEnabled(ui->comboBoxLpt2->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(1);
 }
 
 void
@@ -787,10 +848,8 @@ SettingsPorts::on_comboBoxLpt3_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt3->currentData().toInt();
-
     updateLptPortTracking(2);
-    ui->pushButtonConfigureLpt3->setEnabled(ui->comboBoxLpt3->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(2);
 }
 
 void
@@ -808,10 +867,8 @@ SettingsPorts::on_comboBoxLpt4_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt4->currentData().toInt();
-
     updateLptPortTracking(3);
-    ui->pushButtonConfigureLpt4->setEnabled(ui->comboBoxLpt4->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(3);
 }
 
 void
@@ -826,29 +883,29 @@ SettingsPorts::on_pushButtonConfigureLpt4_clicked()
 void
 SettingsPorts::on_checkBoxParallel1_stateChanged(int state)
 {
-    ui->comboBoxLpt1->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt1_currentIndexChanged(0);
+    updateLptPortTracking(0);
+    updateLptPortControls(0);
 }
 
 void
 SettingsPorts::on_checkBoxParallel2_stateChanged(int state)
 {
-    ui->comboBoxLpt2->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt2_currentIndexChanged(0);
+    updateLptPortTracking(1);
+    updateLptPortControls(1);
 }
 
 void
 SettingsPorts::on_checkBoxParallel3_stateChanged(int state)
 {
-    ui->comboBoxLpt3->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt3_currentIndexChanged(0);
+    updateLptPortTracking(2);
+    updateLptPortControls(2);
 }
 
 void
 SettingsPorts::on_checkBoxParallel4_stateChanged(int state)
 {
-    ui->comboBoxLpt4->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt4_currentIndexChanged(0);
+    updateLptPortTracking(3);
+    updateLptPortControls(3);
 }
 
 void
@@ -857,10 +914,7 @@ SettingsPorts::on_comboBoxCom1_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom1->currentData().toInt();
-
-    ui->pushButtonConfigureCom1->setEnabled(ui->comboBoxCom1->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(0);
+    updateComPortControls(0);
 }
 
 void
@@ -884,10 +938,7 @@ SettingsPorts::on_comboBoxCom2_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom2->currentData().toInt();
-
-    ui->pushButtonConfigureCom2->setEnabled(ui->comboBoxCom2->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(1);
+    updateComPortControls(1);
 }
 
 void
@@ -911,10 +962,7 @@ SettingsPorts::on_comboBoxCom3_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom3->currentData().toInt();
-
-    ui->pushButtonConfigureCom3->setEnabled(ui->comboBoxCom3->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(2);
+    updateComPortControls(2);
 }
 
 void
@@ -938,10 +986,7 @@ SettingsPorts::on_comboBoxCom4_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom4->currentData().toInt();
-
-    ui->pushButtonConfigureCom4->setEnabled(ui->comboBoxCom4->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(3);
+    updateComPortControls(3);
 }
 
 void

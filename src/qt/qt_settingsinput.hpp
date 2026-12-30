@@ -42,6 +42,8 @@ public:
     bool usbKeyboard() const;
     bool usbMouse() const;
     int  usbGamepads() const;
+    int  currentMouse() const { return mouseType; }
+    int  currentTablet() const { return tabletType; }
 
 private slots:
     void on_comboBoxKeyboard_currentIndexChanged(int index);

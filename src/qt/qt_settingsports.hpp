@@ -45,6 +45,8 @@ public:
      * @param port Port number, 0 for LPT1.
      */
     bool lptEnabled(int port) const;
+    /* Beige: the network cards, mouse or tablet chosen on the other pages changed. */
+    void updateDevicePortControls();
 
 public slots:
     void onCurrentMachineChanged(int machineId);
@@ -85,7 +87,9 @@ private:
 
     void updateLptPortTracking(int i);
     void updateSerialBoardControls();
+    void updateLptPortControls(int i);
     void updateComPortControls(int i);
+    bool portUsedByNetworkOrMouse(bool parallel, int port) const;
     void buildUsbTab();
     void comChanged(int i);
     QLabel *comNote[SERIAL_MAX_UI] {};

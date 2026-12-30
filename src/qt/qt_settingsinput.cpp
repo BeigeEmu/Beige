@@ -443,8 +443,10 @@ SettingsInput::on_comboBoxMouse_currentIndexChanged(int index)
     const device_t *dev     = mouse_config_device(mouseId, machineId);
     ui->pushButtonConfigureMouse->setEnabled((dev != nullptr) && (dev->config != nullptr));
     mouseType = mouseId;
-    if (Settings::settings)
+    if (Settings::settings) {
         Settings::settings->usbStateChanged();
+        Settings::settings->portDevicesChanged();
+    }
 }
 
 bool
@@ -493,6 +495,8 @@ SettingsInput::on_comboBoxTablet_currentIndexChanged(int index)
     int tabletId = ui->comboBoxTablet->currentData().toInt();
     ui->pushButtonConfigureTablet->setEnabled(tablet_has_config(tabletId) > 0);
     tabletType = tabletId;
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -523,6 +527,8 @@ SettingsInput::on_pushButtonConfigureMouse_clicked()
 {
     int mouseId = ui->comboBoxMouse->currentData().toInt();
     mouse_config_changed |= DeviceConfig::ConfigureDevice(mouse_config_device(mouseId, machineId));
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -530,6 +536,8 @@ SettingsInput::on_pushButtonConfigureTablet_clicked()
 {
     int tabletId = ui->comboBoxTablet->currentData().toInt();
     tablet_config_changed |= DeviceConfig::ConfigureDevice(tablet_get_device(tabletId));
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 static void

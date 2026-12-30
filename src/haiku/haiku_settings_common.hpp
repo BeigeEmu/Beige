@@ -182,6 +182,8 @@ std::string settings_modem_summary(int chardev, int inst);
 int  settings_usb_card(int i);
 bool settings_usb_keyboard();
 bool settings_usb_mouse();
+int  settings_current_mouse();
+int  settings_current_tablet();
 int  settings_usb_gamepads(); /* how many the joystick type can have, 0: not a USB one */
 
 /* Page factories, in the order of the page list (as in Qt). */

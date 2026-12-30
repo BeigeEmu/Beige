@@ -87,21 +87,28 @@ configured_port(const device_t *device, int instance)
     return port;
 }
 
-/* A port taken by a serial/parallel network card or mouse (as saved). */
+/* A port taken by a serial or parallel network card, mouse or tablet, as the
+   pages have them now. */
 static bool
-port_used_by_network_or_mouse(bool parallel, int port)
+port_used_by_network_or_mouse(int machine_id, bool parallel, int port)
 {
     const uint32_t bus_flag = parallel ? DEVICE_LPT : DEVICE_COM;
 
+    if (machine_id < 0)
+        machine_id = machine;
+
     for (int i = 0; i < NET_CARD_MAX; i++) {
-        const device_t *device = network_card_getdevice(net_cards_conf[i].device_num);
+        const int       card   = settings_current_net_card(i);
+        const device_t *device = (card == NET_INTERNAL) ? machine_get_net_device(machine_id) : network_card_getdevice(card);
         if (device && (device->flags & bus_flag) && (configured_port(device, i + 1) == port))
             return true;
     }
 
+    const int       mouse           = settings_current_mouse();
+    const int       tablet          = settings_current_tablet();
     const device_t *mouse_devices[] = {
-        mouse_get_device(mouse_type),
-        tablet_get_device(tablet_type)
+        (mouse == MOUSE_TYPE_INTERNAL) ? machine_get_mouse_device(machine_id) : mouse_get_device(mouse),
+        (tablet == TABLET_TYPE_INTERNAL) ? machine_get_tablet_device(machine_id) : tablet_get_device(tablet)
     };
     for (const device_t *device : mouse_devices) {
         if (device && (device->flags & bus_flag) && (configured_port(device, 0) == port))
@@ -233,9 +240,14 @@ public:
             delete c;
     }
 
-    /* The other pages' USB cards, keyboard and mouse may have changed. */
+    /* The other pages' network cards, USB cards, keyboard and mouse may have
+       changed. */
     void Show() override
     {
+        for (int i = 0; i < PARALLEL_MAX; i++)
+            UpdatePort(lpt[i], true, i);
+        for (int i = 0; i < SERIAL_MAX_UI; i++)
+            UpdatePort(com[i], false, i);
         RefreshUsb();
         SettingsPage::Show();
     }
@@ -488,7 +500,7 @@ private:
 
         const bool enabled = (port.enable->Value() == B_CONTROL_ON);
 
-        port.device->SetEnabled(enabled && (port.device->Count() > 1) && !port_used_by_network_or_mouse(parallel, i));
+        port.device->SetEnabled(enabled && (port.device->Count() > 1) && !port_used_by_network_or_mouse(machine_id, parallel, i));
         port.configure->SetEnabled(enabled && haiku_device_has_config(char_get_device(port.device->Value(0))));
         if (!parallel)
             UpdateNote(i);

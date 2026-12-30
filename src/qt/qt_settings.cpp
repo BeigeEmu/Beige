@@ -421,6 +421,25 @@ Settings::currentScsiCard(int i) const
 
 /* Beige: the network card in slot i (the PCnet-SCSI takes a SCSI bus). */
 int
+Settings::currentMouse() const
+{
+    return (input != nullptr) ? input->currentMouse() : mouse_type;
+}
+
+int
+Settings::currentTablet() const
+{
+    return (input != nullptr) ? input->currentTablet() : tablet_type;
+}
+
+void
+Settings::portDevicesChanged()
+{
+    if (ports != nullptr)
+        ports->updateDevicePortControls();
+}
+
+int
 Settings::currentNetCard(int i) const
 {
     return (network != nullptr) ? network->netCard(i) : net_cards_conf[i].device_num;

@@ -43,6 +43,9 @@ public:
     QString currentUsbAssignment(int slot) const;
     bool    currentUsbPortExists(int slot) const;
     void    usbStateChanged();   /* a page changed it: the others follow */
+    int     currentMouse() const;
+    int     currentTablet() const;
+    void    portDevicesChanged();   /* a network card, mouse or tablet that may be on a COM or LPT port */
     void    modemsChanged();     /* a COM port or the internal modem changed */
     void    showModemsPage(int com);   /* Ports' Configure on a modem: Modems, and its Configure */
     class SettingsPorts            *portsPage() const { return ports; }
