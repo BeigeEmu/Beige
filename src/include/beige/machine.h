@@ -586,10 +586,11 @@ extern uint32_t        machine_handle_gpio_acpi(uint8_t write, uint32_t val);
 
 /* Initialization functions for boards and systems. */
 
-/* machine_common_init_ex() and machine_at_common_init_ex() flags: the ways a board isn't a standard PC or AT, whose parts it sets up itself. */
+/* machine_common_init_ex() and machine_at_common_init_ex() flags: the ways a board isn't a standard PC or AT. The MACHINE_NONSTANDARD_* parts it sets up itself. */
 enum {
     MACHINE_NONSTANDARD_DMA = 0x01, /* no 8237A DMA controllers or page registers, only the DMA core: its DMA unit registers itself with dma_set_controller() */
-    MACHINE_NONSTANDARD_PIT = 0x02  /* no standard 8253/8254 PIT: the board sets its timer up, refresh included */
+    MACHINE_NONSTANDARD_PIT = 0x02, /* no standard 8253/8254 PIT: the board sets its timer up, refresh included */
+    MACHINE_COMPAQ_386      = 0x04  /* AT only: port 61h with the fail-safe timer of Compaq's 386 boards */
 };
 
 extern void            machine_common_init(const machine_t *);
@@ -1046,6 +1047,7 @@ extern int             machine_at_abpb4_init(const machine_t *);
 extern int             machine_at_arb1476_init(const machine_t *);
 extern int             machine_at_tf486_init(const machine_t *);
 extern int             machine_at_ms4145_init(const machine_t *);
+extern int             machine_at_m918i_init(const machine_t *);
 extern int             machine_at_win486pci_init(const machine_t *);
 
 /* OPTi 802G */
@@ -1088,6 +1090,7 @@ extern int             machine_at_pci400cb_init(const machine_t *);
 /* SiS 496 */
 extern int             machine_at_acerp3_init(const machine_t *);
 extern int             machine_at_486sp3c_init(const machine_t *);
+extern int             machine_at_gxa486spm_init(const machine_t *);
 extern int             machine_at_ls486e_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  m4li_device;
@@ -1104,11 +1107,16 @@ extern int             machine_at_4dps_init(const machine_t *);
 /* UMC 8881 */
 extern int             machine_at_atc1415_init(const machine_t *);
 extern int             machine_at_84xxuuda_init(const machine_t *);
+extern int             machine_at_ch880c_init(const machine_t *);
 extern int             machine_at_pl4600c_init(const machine_t *);
 extern int             machine_at_ecs486_init(const machine_t *);
 extern int             machine_at_actionpc2600_init(const machine_t *);
 extern int             machine_at_actiontower8400_init(const machine_t *);
 extern int             machine_at_m919_init(const machine_t *);
+extern int             machine_at_m91934_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  m91934_device;
+#endif
 extern int             machine_at_m915i_init(const machine_t *);
 extern int             machine_at_spc7700plw_init(const machine_t *);
 #ifdef EMU_DEVICE_H
@@ -1321,8 +1329,10 @@ extern int             machine_at_ap53_init(const machine_t *);
 extern int             machine_at_8500tuc_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  d943_device;
+extern const device_t  s1562s_device;
 #endif
 extern int             machine_at_d943_init(const machine_t *);
+extern int             machine_at_s1562s_init(const machine_t *);
 extern int             machine_at_op47_init(const machine_t *);
 
 /* i430VX */
@@ -1945,6 +1955,7 @@ extern int             machine_europc_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  m19_vid_device;
 extern const device_t  m24_kbd_device;
+extern const device_t  m24_device;
 #endif
 extern int             machine_xt_m19_init(const machine_t *);
 extern int             machine_xt_m24_init(const machine_t *);
@@ -2038,6 +2049,7 @@ extern const device_t  mindset_sound_device;
 extern const device_t  keyboard_mindset_device;
 #endif
 extern int             machine_mindset_init(const machine_t *);
+extern int             machine_is_mindset(int m);
 
 /* m_tandy2k.c */
 #ifdef EMU_DEVICE_H

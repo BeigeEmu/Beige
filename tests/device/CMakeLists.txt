@@ -1,8 +1,21 @@
 if(BUILD_TESTING)
+    add_executable(port_6x_failsafe_tests port_6x_failsafe_test.c)
+    target_include_directories(port_6x_failsafe_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME port_6x_failsafe COMMAND port_6x_failsafe_tests)
+endif()
+
+if(BUILD_TESTING)
     add_subdirectory(pc98)
     add_executable(cartridge_tests
         cartridge_test.cpp
-        ../../src/device/cartridge.c
+        ../../src/device/cart_media.c
+        ../../src/device/cart_mindset.c
+        ../../src/device/cart_pcjr.c
+        ../../src/device/cart_teradrive.c
     )
 
     target_include_directories(cartridge_tests PRIVATE
@@ -49,6 +62,16 @@ if(BUILD_TESTING)
     target_link_libraries(kbc_vectra_tests PRIVATE GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(kbc_vectra_tests)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(isamem_sixpak286_tests isamem_sixpak286_test.c)
+    target_include_directories(isamem_sixpak286_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME isamem_sixpak286 COMMAND isamem_sixpak286_tests)
 endif()
 
 if(BUILD_TESTING)

@@ -176,7 +176,7 @@ imageFilter(media_kind_t kind)
         case MEDIA_CASSETTE:
             return MediaMenu::tr("Cassette images") % util::DlgFilter({ "pcm", "raw", "wav", "cas" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         case MEDIA_CARTRIDGE:
-            return MediaMenu::tr("Cartridge images") % util::DlgFilter(machine_is_teradrive(machine) ? QStringList({ "md", "gen", "bin", "smd" }) : QStringList({ "a", "b", "jrc" })) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+            return MediaMenu::tr("Cartridge images") % util::DlgFilter(machine_is_teradrive(machine) ? QStringList({ "md", "gen", "bin", "smd" }) : (machine_is_mindset(machine) ? QStringList({ "bin", "rom" }) : QStringList({ "a", "b", "jrc" }))) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         case MEDIA_FLOPPY:
             return MediaMenu::tr("All images") %
                 util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","pfi","pri","psi","raw","scp","td0","*fd?","mfm","xdf" }) + archive_extensions) %
@@ -546,11 +546,11 @@ MediaMenu::refresh(QMenu *parentMenu)
             addPlaylistActions(menu, MEDIA_CARTRIDGE, i, img_icon);
             menu->addSeparator();
             for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
-                cartridgeImageHistoryPos[slot] = menu->children().count();
+                cartridgeImageHistoryPos[i][slot] = menu->children().count();
                 menu->addAction(img_icon, tr("Image %1").arg(slot), [this, i, slot]() { cartridgeMenuSelect(i, slot); })->setCheckable(false);
             }
             menu->addSeparator();
-            cartridgeEjectPos = menu->children().count();
+            cartridgeEjectPos[i] = menu->children().count();
             menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Eject), tr("E&ject"), [this, i]() { cartridgeEject(i); });
             cartridgeMenus[i] = menu;
             cartridgeUpdateMenu(i);
@@ -1319,7 +1319,10 @@ MediaMenu::cassetteUpdateMenu()
 void
 MediaMenu::cartridgeMount(int i, const QString &filename)
 {
-    media_mount(MEDIA_CARTRIDGE, i, filename.toUtf8().constData(), 0, nullptr);
+    const QByteArray path = filename.toUtf8();
+    if (media_mount(MEDIA_CARTRIDGE, i, path.constData(), 0, nullptr) == MEDIA_ERR_LOAD)
+        QMessageBox::critical(parentWidget, tr("Unable to load cartridge"),
+                              tr("The cartridge image could not be loaded. Check the file format, ROM checksum, or the matching ROM files are in the same folder."));
 }
 
 void
@@ -1327,7 +1330,7 @@ MediaMenu::cartridgeSelectImage(int i)
 {
     const auto filename = QFileDialog::getOpenFileName(
         parentWidget,
-        QString(),
+        tr("Select cartridge image"),
         getMediaOpenDirectory(),
         imageFilter(MEDIA_CARTRIDGE));
 
@@ -1357,12 +1360,20 @@ MediaMenu::cartridgeUpdateMenu(int i)
     QFileInfo     fi(cart_fns[i]);
     auto         *menu      = cartridgeMenus[i];
     auto          childs    = menu->children();
-    auto         *ejectMenu = dynamic_cast<QAction *>(childs[cartridgeEjectPos]);
+    auto         *ejectMenu = dynamic_cast<QAction *>(childs[cartridgeEjectPos[i]]);
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
     menu->setIcon(submenuIcon(QStringLiteral("cartridge"), name.isEmpty()));
-    menu->setTitle(tr("Car&tridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
-    menu->setToolTip(tr("Cartridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
+    const QString shown     = name.isEmpty() ? tr("(empty)") : name;
+    const QString slot_name = !machine_is_mindset(machine) ? QString()
+                                                          : ((i == 0) ? tr("Hard Disk ROM") : tr("Video Titler ROM"));
+    if (slot_name.isEmpty()) {
+        menu->setTitle(tr("Car&tridge %1: %2").arg(QString::number(i + 1), shown));
+        menu->setToolTip(tr("Cartridge %1: %2").arg(QString::number(i + 1), shown));
+    } else {
+        menu->setTitle(tr("Car&tridge %1 (%2): %3").arg(QString::number(i + 1), slot_name, shown));
+        menu->setToolTip(tr("Cartridge %1 (%2): %3").arg(QString::number(i + 1), slot_name, shown));
+    }
 
     for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
         updateImageHistory(i, slot, ui::MediaType::Cartridge);
@@ -1621,7 +1632,7 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
                 return;
             menu                  = cartridgeMenus[index];
             children              = menu->children();
-            imageHistoryUpdatePos = dynamic_cast<QAction *>(children[cartridgeImageHistoryPos[slot]]);
+            imageHistoryUpdatePos = dynamic_cast<QAction *>(children[cartridgeImageHistoryPos[index][slot]]);
             fi.setFile(fn);
             menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
             break;

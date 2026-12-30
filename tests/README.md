@@ -273,7 +273,7 @@ The same fixture checks zero-step SEEK completion with `FDC_FLAG_IRQ_ON_NOOP_SEE
 
 # Cartridges
 
-The cartridge tests compile `src/device/cartridge.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
+The cartridge tests compile `src/device/cart_media.c` and `src/device/cart_pcjr.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
 
 Build the `cartridge_tests` target with `BUILD_TESTING=ON`, then run:
 
@@ -356,7 +356,7 @@ A 50×50 native square occupied 100×100 host pixels at 2× scale, with a 1280×
 
 # Cartridges
 
-The cartridge tests compile `src/device/cartridge.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
+The cartridge tests compile `src/device/cart_media.c` and `src/device/cart_pcjr.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
 
 Build the `cartridge_tests` target with `BUILD_TESTING=ON`, then run:
 

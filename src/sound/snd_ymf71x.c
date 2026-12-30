@@ -934,7 +934,7 @@ ymf71x_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     /* Don't play audio if the WSS Playback analog or digital sections are powered down */
     if ( (!(ymf71x->regs[0x01] & 0x23)) && (!(ymf71x->regs[0x12] & 0x04)) && (!(ymf71x->regs[0x13] & 0x04)) ) {
         ad1848_update(&ymf71x->ad1848);
-        for (uint16_t c = 0; c < len * 2; c += 2) {
+        for (int c = 0; c < len * 2; c += 2) {
             double out_l = 0.0;
             double out_r = 0.0;
 
@@ -972,7 +972,7 @@ ymf71x_get_sbpro_buffer(int32_t *buffer, uint16_t len, void *priv)
         /* The SB DAC output is mixed with the other sources ahead of the 3D
            enhanced control and the master volume, as are WSS, FM and CD
            audio. */
-        for (uint16_t c = 0; c < len * 2; c += 2) {
+        for (int c = 0; c < len * 2; c += 2) {
             const double out_l = ymf71x_tone(ymf71x, YMF71X_TONE_SB, 0, (double) ymf71x->sb_buffer[c]);
             const double out_r = ymf71x_tone(ymf71x, YMF71X_TONE_SB, 1, (double) ymf71x->sb_buffer[c + 1]);
 

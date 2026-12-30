@@ -38,6 +38,10 @@ const device_t lpt_bpck_device = { 0 };
 const device_t lpt_frpw_device = { 0 };
 const device_t lpt_friq_device = { 0 };
 
+/* Nor is any machine here a Mindset. */
+int machine_is_mindset(int m) { (void) m; return 0; }
+int mindset_sasi_find_cartridge(char *fn, int size) { (void) fn; (void) size; return 0; }
+
 /* config.c warns about a hard disk over its bus's geometry limits. */
 void
 pclog(const char *fmt, ...)

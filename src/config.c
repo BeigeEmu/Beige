@@ -77,6 +77,7 @@
 #include <beige/gameport.h>
 #include <beige/keyboard.h>
 #include <beige/machine.h>
+#include <beige/m_mindset.h>
 #include <beige/mouse.h>
 #include <beige/mem.h>
 #include <beige/thread.h>
@@ -2266,6 +2267,27 @@ load_storage_controllers(void)
     }
 }
 
+/* Beige: the Mindset's hard disk module used to load its BIOS cartridge by
+   itself. The cartridge goes in slot 1 now, so a machine saved before that with
+   a SASI disk gets it there, once: "mindset_cartridges" says that the slots have
+   been saved, also empty ones. */
+static void
+load_mindset_cartridge(void)
+{
+    ini_section_t cat = ini_find_section(config, "Storage controllers");
+
+    if (!machine_is_mindset(machine) || (hdc_current[0] != HDC_INTERNAL) || (cart_fns[0][0] != 0) ||
+        ini_section_get_int(cat, "mindset_cartridges", 0))
+        return;
+
+    for (int i = 0; i < HDD_NUM; i++) {
+        if (hdd[i].bus_type == HDD_BUS_SASI) {
+            mindset_sasi_find_cartridge(cart_fns[0], sizeof(cart_fns[0]));
+            return;
+        }
+    }
+}
+
 /* Load "Hard Disks" section. */
 static void
 load_hard_disks(void)
@@ -4027,6 +4049,7 @@ config_load(void)
         load_hard_disks();              /* Hard disks */
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
+        load_mindset_cartridge();       /* needs the hard disks and the slots */
         load_media_playlists();         /* Media playlists */
         load_other_peripherals();       /* Other peripherals */
 #ifndef USE_SDL_UI
@@ -5473,6 +5496,11 @@ save_storage_controllers(void)
                 save_image_file(cat, temp, cart_image_history[c][i]);
         }
     }
+
+    if (machine_is_mindset(machine))
+        ini_section_set_int(cat, "mindset_cartridges", 1);
+    else
+        ini_section_delete_var(cat, "mindset_cartridges");
 
     /* Downgrade compatibility for standalone LBA Enhancer from v4.2 and older. */
     int card_id = isarom_get_from_internal_name("lba_enhancer");
