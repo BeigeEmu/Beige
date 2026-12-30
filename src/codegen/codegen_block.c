@@ -1864,7 +1864,7 @@ typedef struct prof_block_t {
     uint64_t key;    /* phys << 32 | pc; 0 = empty, 1 = shared routines */
     uint32_t cs_base;
     uint16_t cpu_status;
-    uint16_t block_nr; /* the block's number at its last sample */
+    uint32_t block_nr; /* the block's number at its last sample */
     uint32_t samples;
 } prof_block_t;
 
@@ -1934,7 +1934,7 @@ codegen_profile_sample(uint64_t rip)
             p->cpu_status = b->status;
         } else if ((p->key != key) || (p->cs_base != b->_cs) || (p->cpu_status != b->status))
             continue;
-        p->block_nr = (uint16_t) nr;
+        p->block_nr = nr;
         p->samples++;
         return 1;
     }

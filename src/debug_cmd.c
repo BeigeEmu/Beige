@@ -747,6 +747,10 @@ debug_cmd_run(char *line)
         cpu_profile_reset();
         always_log("debug_cmd: profile reset\n");
     }
+    else if (!strcmp(line, "profile") && !strcmp(arg, "write")) {
+        cpu_profile_write_now();
+        always_log("debug_cmd: profile written\n");
+    }
     else if (!strcmp(line, "wpr")) {
         debug_cmd_wp_raw = 1;
         debug_cmd_wp(arg, 0);
