@@ -45,6 +45,7 @@ extern "C" {
 
 #include "qt_settings_completer.hpp"
 
+#include "qt_settings.hpp"
 #include "qt_settingsnetwork.hpp"
 #include "ui_qt_settingsnetwork.h"
 
@@ -672,6 +673,8 @@ SettingsNetwork::on_comboIndexChanged(int index)
         return;
 
     enableElements(ui);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -687,6 +690,8 @@ SettingsNetwork::on_pushButtonConf1_clicked()
         }
     }
     net_card_cfg_changed[0] |= DeviceConfig::ConfigureDevice(device, 1);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -697,6 +702,8 @@ SettingsNetwork::on_pushButtonConf2_clicked()
     if (netCard == NET_INTERNAL)
         device = machine_get_net_device(machineId);
     net_card_cfg_changed[1] |= DeviceConfig::ConfigureDevice(device, 2);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -705,6 +712,8 @@ SettingsNetwork::on_pushButtonConf3_clicked()
     int   netCard = ui->comboBoxNIC3->currentData().toInt();
     auto *device  = network_card_getdevice(netCard);
     net_card_cfg_changed[2] |= DeviceConfig::ConfigureDevice(device, 3);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -713,6 +722,8 @@ SettingsNetwork::on_pushButtonConf4_clicked()
     int   netCard = ui->comboBoxNIC4->currentData().toInt();
     auto *device  = network_card_getdevice(netCard);
     net_card_cfg_changed[3] |= DeviceConfig::ConfigureDevice(device, 4);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 /* The dialog's accepted rules are kept here and written to the

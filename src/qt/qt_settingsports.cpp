@@ -32,6 +32,9 @@ extern "C" {
 #include <beige/serial.h>
 #include <beige/char.h>
 #include <beige/keyboard.h>
+#include <beige/mouse.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -57,6 +60,50 @@ extern "C" {
 #include <QTimer>
 
 #include <QStandardItem>
+
+/* The "port" a COM/LPT network card, mouse or tablet is configured for. */
+static int
+configured_port(const device_t *device, int instance)
+{
+    if (instance > 0)
+        device_context_inst(device, instance);
+    else
+        device_context(device);
+
+    const int port = device_get_config_int("port");
+    device_context_restore();
+    return port;
+}
+
+/* A port taken by a serial or parallel network card, mouse or tablet, as the
+   dialog's pages have them now: nothing can be attached to it. */
+bool
+SettingsPorts::portUsedByNetworkOrMouse(bool parallel, int port) const
+{
+    const Settings *s        = Settings::settings;
+    const uint32_t  bus_flag = parallel ? DEVICE_LPT : DEVICE_COM;
+
+    for (int i = 0; i < NET_CARD_MAX; i++) {
+        const int       card   = s ? s->currentNetCard(i) : net_cards_conf[i].device_num;
+        const device_t *device = (card == NET_INTERNAL) ? machine_get_net_device(machineId) : network_card_getdevice(card);
+
+        if (device && (device->flags & bus_flag) && (configured_port(device, i + 1) == port))
+            return true;
+    }
+
+    const int       mouse     = s ? s->currentMouse() : mouse_type;
+    const int       tablet    = s ? s->currentTablet() : tablet_type;
+    const device_t *devices[] = {
+        (mouse == MOUSE_TYPE_INTERNAL) ? machine_get_mouse_device(machineId) : mouse_get_device(mouse),
+        (tablet == TABLET_TYPE_INTERNAL) ? machine_get_tablet_device(machineId) : tablet_get_device(tablet)
+    };
+    for (const device_t *device : devices) {
+        if (device && (device->flags & bus_flag) && (configured_port(device, 0) == port))
+            return true;
+    }
+
+    return false;
+}
 
 SettingsPorts::SettingsPorts(QWidget *parent)
     : QWidget(parent)
@@ -218,6 +265,33 @@ SettingsPorts::updateLptPortTracking(int i)
 }
 
 void
+SettingsPorts::updateLptPortControls(int i)
+{
+    auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(i + 1));
+    auto *comboBox  = findChild<QComboBox *>(QString("comboBoxLpt%1").arg(i + 1));
+    auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureLpt%1").arg(i + 1));
+    if (!checkBox || !comboBox)
+        return;
+
+    /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
+    const bool enabled   = checkBox->isChecked();
+    const bool available = !machine_has_bus(machineId, MACHINE_PC98) || (i == 0);
+
+    comboBox->setEnabled(available && enabled && !portUsedByNetworkOrMouse(true, i));
+    if (buttonCfg)
+        buttonCfg->setEnabled(enabled && device_has_config(char_get_device(comboBox->currentData().toInt())));
+}
+
+void
+SettingsPorts::updateDevicePortControls()
+{
+    for (int i = 0; i < PARALLEL_MAX; i++)
+        updateLptPortControls(i);
+    for (int i = 0; i < SERIAL_MAX_UI; i++)
+        updateComPortControls(i);
+}
+
+void
 SettingsPorts::updateSerialBoardControls()
 {
     const QVariant data  = ui->comboBoxSerialBoard->currentData();
@@ -245,7 +319,8 @@ SettingsPorts::updateComPortControls(int i)
     const QSignalBlocker blocker(checkBox);
     checkBox->setChecked(available && enabled);
     checkBox->setEnabled(available);
-    comboBox->setEnabled(available && enabled && (comboBox->model()->rowCount() > 1));
+    comboBox->setEnabled(available && enabled && (comboBox->model()->rowCount() > 1)
+                         && !portUsedByNetworkOrMouse(false, i));
     if (buttonCfg)
         buttonCfg->setEnabled(available && enabled && device_has_config(char_get_device(comboBox->currentData().toInt())));
     comChanged(i); /* Beige: the note under the port, and the Modems page. */
@@ -310,7 +385,8 @@ SettingsPorts::changed()
         else
             has_changed = 1;
     }
-    has_changed |= (usbHub() != usbn_hub_type);
+    for (int h = 0; h < USBN_HUBS; h++)
+        has_changed |= (usbHub(h) != usbn_hub_type[h]);
 
     return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) :
                          ((soft_changed ? SETTINGS_CHANGED : 0) | (live_changed ? SETTINGS_LIVE : 0));
@@ -340,10 +416,11 @@ SettingsPorts::save(int soft)
         com_ports[i].enabled = (requestedComPorts >> i) & 1;
     }
 
+    for (int h = 0; h < USBN_HUBS; h++)
+        usbn_hub_type[h] = usbHub(h);
     for (int p = 0; p < USBN_PORTS; p++)
         snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%s", usbCfg[p].toUtf8().constData());
-    usbn_layout   = 2;   /* assignments by port name from now on */
-    usbn_hub_type = usbHub();
+    usbn_layout = 2;   /* assignments by port name from now on */
 
     if (soft)
         return;
@@ -356,7 +433,7 @@ SettingsPorts::save(int soft)
 
 /* Beige: the USB tab -- the USB controllers the machine will have (the
    motherboard's, a second one on the VIA 686 boards, the card), each with its
-   ports, and under the port with the hub the hub's ports; on each, what is
+   ports, and under a port with a hub the hub's ports; on each, what is
    plugged in: the USB keyboard, the USB mouse, a USB 1.1 or 2.0 hub (on a
    controller's port), or a host device connected from the USB menu. */
 void
@@ -373,7 +450,8 @@ SettingsPorts::buildUsbTab()
     layout->addStretch(1);
     for (int p = 0; p < USBN_PORTS; p++)
         usbCfg[p] = QString(usbn_port_cfg[p]);
-    usbHubType = usbn_hub_type;
+    for (int h = 0; h < USBN_HUBS; h++)
+        usbHubType[h] = usbn_hub_type[h];
     ui->tabWidgetPorts->addTab(usbTab, QIcon(":/settings/qt/icons/usb.ico"), tr("USB"));
 }
 
@@ -383,19 +461,37 @@ SettingsPorts::usbAssignment(int slot) const
     return ((slot >= 0) && (slot < USBN_PORTS)) ? usbCfg[slot] : QString();
 }
 
-/* The hub, when it is on a port the machine has. */
+/* What a port with hub h on it is assigned. */
+static QString
+usbHubName(int h)
+{
+    return h ? QString("hub%1").arg(h + 1) : QString("hub");
+}
+
+/* The hub on a port, -1 for none. */
+static int
+usbHubOn(const QString &assigned)
+{
+    for (int h = 0; h < USBN_HUBS; h++) {
+        if (assigned == usbHubName(h))
+            return h;
+    }
+    return -1;
+}
+
+/* Hub h's type, when it is on a port the machine has. */
 int
-SettingsPorts::usbHub() const
+SettingsPorts::usbHub(int h) const
 {
     int cards[USBN_CARDS];
 
     for (int i = 0; i < USBN_CARDS; i++)
         cards[i] = Settings::settings ? Settings::settings->currentUsbCard(i) : usbn_card_get(i);
-    if (usbHubType <= 0)
+    if (usbHubType[h] <= 0)
         return 0;
     for (int p = 0; p < USBN_HUB_BASE; p++) {
-        if ((usbCfg[p] == "hub") && UsbManager::portExistsFor(machineId, cards, usbHubType, p))
-            return usbHubType;
+        if ((usbCfg[p] == usbHubName(h)) && UsbManager::portExistsFor(machineId, cards, usbHubType[h], p))
+            return usbHubType[h];
     }
     return 0;
 }
@@ -410,7 +506,7 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
     const int  pads     = s ? s->currentUsbGamepads() : 0;
     auto      *row      = new QHBoxLayout();
     auto      *label    = new QLabel(controllerPort ? tr("Port %1:").arg((slot % USBN_ROOT_PORTS) + 1)
-                                                    : tr("Hub port %1:").arg(slot - USBN_HUB_BASE + 1));
+                                                    : tr("Hub port %1:").arg(((slot - USBN_HUB_BASE) % USBN_HUB_PORTS) + 1));
     auto      *combo    = new QComboBox();
     QString    cur      = usbCfg[slot];
     unsigned   vid, pid;
@@ -423,10 +519,18 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
     for (int i = 0; i < pads; i++)
         combo->addItem(tr("USB game controller %1").arg(i + 1), QString("gamepad%1").arg(i + 1));
     if (controllerPort) {
-        combo->addItem(tr("USB 1.1 hub (4 ports)"), QString("hub1"));
-        combo->addItem(tr("USB 2.0 hub (4 ports)"), QString("hub2"));
-        if (cur == "hub")
-            cur = QString("hub%1").arg(usbHubType);
+        const int hub  = usbHubOn(cur);
+        bool      free = (hub >= 0);
+
+        /* A hub here, while there is one that is on no other port. */
+        for (int h = 0; h < USBN_HUBS; h++)
+            free |= (usbHub(h) == 0);
+        if (free) {
+            combo->addItem(tr("USB 1.1 hub (4 ports)"), QString("type1"));
+            combo->addItem(tr("USB 2.0 hub (4 ports)"), QString("type2"));
+        }
+        if (hub >= 0)
+            cur = QString("type%1").arg(usbHubType[hub]);
     }
     if (sscanf(usbCfg[slot].toUtf8().constData(), "%x:%x", &vid, &pid) == 2)
         combo->addItem(tr("Host device %1 (from the USB menu)").arg(usbCfg[slot]), usbCfg[slot]);
@@ -490,9 +594,10 @@ SettingsPorts::refreshUsb()
         for (int i = 0; i < n; i++) {
             const int slot = r * USBN_ROOT_PORTS + i;
             usbRow(tree, slot, 16, true);
-            if ((usbCfg[slot] == "hub") && (usbHubType > 0)) {
+            const int hub = usbHubOn(usbCfg[slot]);
+            if ((hub >= 0) && (usbHubType[hub] > 0)) {
                 for (int h = 0; h < USBN_HUB_PORTS; h++)
-                    usbRow(tree, USBN_HUB_BASE + h, 48, false);
+                    usbRow(tree, USBN_HUB_BASE + (hub * USBN_HUB_PORTS) + h, 48, false);
             }
         }
         tree->addSpacing(6);
@@ -506,22 +611,30 @@ SettingsPorts::refreshUsb()
     usbFilling = false;
 }
 
-/* One port's choice.  The keyboard, mouse, game controllers and hub are on one port each, so
+/* One port's choice.  The keyboard, mouse, game controllers and hubs are on one port each, so
    choosing one here takes it off any other; the tree is rebuilt once the
    dropdown is done with its signal. */
 void
 SettingsPorts::usbChoiceChanged(int slot, const QString &what)
 {
-    if (what.startsWith("hub")) {
-        usbHubType = what.mid(3).toInt();
-        usbCfg[slot] = "hub";
+    int hub = usbHubOn(usbCfg[slot]);
+    if (what.startsWith("type")) {
+        /* Another type of the hub that is here, or the first one that is on no port. */
+        for (int h = 0; (h < USBN_HUBS) && (hub < 0); h++) {
+            if (usbHub(h) == 0)
+                hub = h;
+        }
+        if (hub < 0)
+            return;
+        usbHubType[hub] = what.mid(4).toInt();
+        usbCfg[slot]    = usbHubName(hub);
     } else {
-        if (usbCfg[slot] == "hub")
-            usbHubType = 0;   /* the hub unplugged: its ports go with it */
+        if (hub >= 0)
+            usbHubType[hub] = 0;   /* the hub unplugged: its ports go with it */
         usbCfg[slot] = what;
     }
     const QString one = usbCfg[slot];
-    if ((one == "keyboard") || (one == "mouse") || (one == "hub") || one.startsWith("gamepad")) {
+    if ((one == "keyboard") || (one == "mouse") || (usbHubOn(one) >= 0) || one.startsWith("gamepad")) {
         for (int p = 0; p < USBN_PORTS; p++) {
             if ((p != slot) && (usbCfg[p] == one))
                 usbCfg[p].clear();
@@ -658,17 +771,7 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
         cbox[i]->setCurrentIndex(-1);
         cbox[i]->setCurrentIndex(selectedRows[i]);
 
-        auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(i + 1));
-        auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureLpt%1").arg(i + 1));
-        if (cbox[i] != NULL) {
-            /* PC-98: only the first printer port; the native 8251 has no host connection yet. */
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && (!machine_has_bus(machineId, MACHINE_PC98) || (i == 0)));
-            if (buttonCfg != NULL) {
-                int lptDevice = cbox[i]->currentData().toInt();
-                buttonCfg->setEnabled(device_has_config(char_get_device(lptDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
-            }
-        }
-
+        updateLptPortControls(i);
         updateLptPortTracking(i);
     }
 
@@ -745,10 +848,8 @@ SettingsPorts::on_comboBoxLpt1_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt1->currentData().toInt();
-
     updateLptPortTracking(0);
-    ui->pushButtonConfigureLpt1->setEnabled(ui->comboBoxLpt1->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(0);
 }
 
 void
@@ -766,10 +867,8 @@ SettingsPorts::on_comboBoxLpt2_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt2->currentData().toInt();
-
     updateLptPortTracking(1);
-    ui->pushButtonConfigureLpt2->setEnabled(ui->comboBoxLpt2->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(1);
 }
 
 void
@@ -787,10 +886,8 @@ SettingsPorts::on_comboBoxLpt3_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt3->currentData().toInt();
-
     updateLptPortTracking(2);
-    ui->pushButtonConfigureLpt3->setEnabled(ui->comboBoxLpt3->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(2);
 }
 
 void
@@ -808,10 +905,8 @@ SettingsPorts::on_comboBoxLpt4_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int lptDevice = ui->comboBoxLpt4->currentData().toInt();
-
     updateLptPortTracking(3);
-    ui->pushButtonConfigureLpt4->setEnabled(ui->comboBoxLpt4->isEnabled() && device_has_config(char_get_device(lptDevice)));
+    updateLptPortControls(3);
 }
 
 void
@@ -826,29 +921,29 @@ SettingsPorts::on_pushButtonConfigureLpt4_clicked()
 void
 SettingsPorts::on_checkBoxParallel1_stateChanged(int state)
 {
-    ui->comboBoxLpt1->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt1_currentIndexChanged(0);
+    updateLptPortTracking(0);
+    updateLptPortControls(0);
 }
 
 void
 SettingsPorts::on_checkBoxParallel2_stateChanged(int state)
 {
-    ui->comboBoxLpt2->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt2_currentIndexChanged(0);
+    updateLptPortTracking(1);
+    updateLptPortControls(1);
 }
 
 void
 SettingsPorts::on_checkBoxParallel3_stateChanged(int state)
 {
-    ui->comboBoxLpt3->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt3_currentIndexChanged(0);
+    updateLptPortTracking(2);
+    updateLptPortControls(2);
 }
 
 void
 SettingsPorts::on_checkBoxParallel4_stateChanged(int state)
 {
-    ui->comboBoxLpt4->setEnabled(state == Qt::Checked);
-    on_comboBoxLpt4_currentIndexChanged(0);
+    updateLptPortTracking(3);
+    updateLptPortControls(3);
 }
 
 void
@@ -857,10 +952,7 @@ SettingsPorts::on_comboBoxCom1_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom1->currentData().toInt();
-
-    ui->pushButtonConfigureCom1->setEnabled(ui->comboBoxCom1->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(0);
+    updateComPortControls(0);
 }
 
 void
@@ -884,10 +976,7 @@ SettingsPorts::on_comboBoxCom2_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom2->currentData().toInt();
-
-    ui->pushButtonConfigureCom2->setEnabled(ui->comboBoxCom2->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(1);
+    updateComPortControls(1);
 }
 
 void
@@ -911,10 +1000,7 @@ SettingsPorts::on_comboBoxCom3_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom3->currentData().toInt();
-
-    ui->pushButtonConfigureCom3->setEnabled(ui->comboBoxCom3->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(2);
+    updateComPortControls(2);
 }
 
 void
@@ -938,10 +1024,7 @@ SettingsPorts::on_comboBoxCom4_currentIndexChanged(int index)
     if (index < 0)
         return;
 
-    int comDevice = ui->comboBoxCom4->currentData().toInt();
-
-    ui->pushButtonConfigureCom4->setEnabled(ui->comboBoxCom4->isEnabled() && device_has_config(char_get_device(comDevice)));
-    comChanged(3);
+    updateComPortControls(3);
 }
 
 void

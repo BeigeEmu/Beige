@@ -31,6 +31,19 @@
 #          Copyright 2026 skiretic.
 #
 
+# What the sources compiled in here reach of the rest of the emulator: the
+# unit tests' stand-ins (tests/common) and a few more. A library, so that a
+# test takes only what it lacks.
+add_library(timing_stand_ins STATIC
+    timing_stand_ins.c
+    ${PROJECT_SOURCE_DIR}/tests/common/cpu_lock_shim.c
+)
+if(NOT WIN32)
+    # The thread-local processor pointer of the hosts without a TEB slot for it.
+    target_sources(timing_stand_ins PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/cpu_cur_tls.c)
+endif()
+link_libraries(timing_stand_ins)
+
 # The shared dependency tables plus every model that reads them. Three
 # instruments cover all of them at once, so they are built once here.
 set(TIMING_MODEL_SOURCES

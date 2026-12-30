@@ -99,7 +99,7 @@ UsbManager::toolTip() const
         if (!usbn_port_exists(p))
             continue;   /* a hub's ports, without the hub */
         usbn_port_name(p, name, sizeof(name));
-        tip += "\n" + tr("%1: %2").arg(portLabel(p), name[0] ? QString::fromUtf8(name) : tr("empty"));
+        tip += "\n" + tr("%1: %2").arg(portLabel(p), name[0] ? tr(name) : tr("empty"));
     }
     return tip;
 }
@@ -153,7 +153,7 @@ UsbManager::portExistsFor(int machineId, const int *cards, int hub, int slot)
 QString
 UsbManager::portLabel(int slot)
 {
-    const int n    = (usbn_port_role(slot) == -1) ? (slot - USBN_HUB_BASE + 1) : ((slot % USBN_ROOT_PORTS) + 1);
+    const int n    = (usbn_port_role(slot) == -1) ? (((slot - USBN_HUB_BASE) % USBN_HUB_PORTS) + 1) : ((slot % USBN_ROOT_PORTS) + 1);
     const int role = usbn_port_role(slot);
 
     if (role > USBN_ROLE_CARD)
@@ -166,6 +166,8 @@ UsbManager::portLabel(int slot)
         case USBN_ROLE_CARD:
             return tr("USB card port %1").arg(n);
         case -1:
+            if (usbn_port_hub(slot) > 0)
+                return tr("Hub %1 port %2").arg(usbn_port_hub(slot) + 1).arg(n);
             return tr("Hub port %1").arg(n);
         default:
             return QString();
@@ -249,7 +251,7 @@ UsbManager::poll()
         const QString choice = remembered(rememberKey(d.vid, d.pid));
         if (choice == "vm")
             connectToVm(d, true);
-        else if ((choice != "host") && config_get_int((char *) "USB", (char *) "ask_on_plug", 1))
+        else if (!headless && (choice != "host") && config_get_int((char *) "USB", (char *) "ask_on_plug", 1))
             ask(d);
     }
 }

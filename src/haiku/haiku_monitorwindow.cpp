@@ -243,6 +243,14 @@ MonitorWindow::ShowRemembered()
             ResizeTo(((ms.mon_window_w > 2048) ? 2048 : ms.mon_window_w) - 1,
                      ((ms.mon_window_h > 2048) ? 2048 : ms.mon_window_h) - 1);
     }
+    if (headless) {
+        /* Only its thread is started, as the main window's. */
+        if (Thread() < B_OK) {
+            Hide();
+            Show();
+        }
+        return;
+    }
     if (IsHidden())
         Show();
 }

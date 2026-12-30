@@ -96,6 +96,7 @@ private:
     void SetFormat(int fmt);
     int    Format() const;
     uint32 SectorSize() const;
+    void   ShowSectorSize();
     uint32 ShownMiB() const;
     void CreationDone(BMessage *message);
     void SetBusy(bool busy);
@@ -111,6 +112,7 @@ private:
     BTextControl *heads_text;
     BTextControl *sectors_text;
     BTextControl *size_text;
+    BTextControl *sector_size_text; /* shown, not chosen */
     Choice       *type;
     Choice       *bus;
     Choice       *channel;

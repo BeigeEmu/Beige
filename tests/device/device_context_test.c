@@ -46,6 +46,25 @@ ini_section_get_int(ini_section_t section, UNUSED(const char *name), int def)
     return def;
 }
 
+/* device_set_context() looks for a renamed BIOS: these devices have none. */
+ini_section_t
+ini_find_or_create_section(ini_t ini, const char *name)
+{
+    return ini_find_section(ini, name);
+}
+
+char *
+ini_section_get_string(UNUSED(ini_section_t section), UNUSED(const char *name), char *def)
+{
+    return def;
+}
+
+void
+ini_section_set_string(UNUSED(ini_section_t section), UNUSED(const char *name), UNUSED(const char *val))
+{
+    abort();
+}
+
 void
 pclog(UNUSED(const char *fmt), ...)
 {

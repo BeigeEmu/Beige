@@ -23,6 +23,7 @@
 #include <MessageRunner.h>
 
 #include <clocale>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -87,6 +88,16 @@ emu_thread_fn()
     be_app->PostMessage(B_QUIT_REQUESTED);
 }
 
+/* Headless, a signal is how Beige is told to exit, as in Qt: the handler only
+   sets a flag, which the speed tick looks at. */
+static volatile sig_atomic_t headless_stop_signal = 0;
+
+static void
+headless_signal_handler(int sig)
+{
+    headless_stop_signal = sig;
+}
+
 void
 EmuApplication::ReadyToRun()
 {
@@ -110,6 +121,14 @@ EmuApplication::ReadyToRun()
     }
 
     MainWindow *window = new MainWindow();
+    if (headless) {
+        /* Hidden once more, so that Show() only starts the window's thread:
+           it answers messages and never appears. */
+        window->Hide();
+        signal(SIGINT, headless_signal_handler);
+        signal(SIGTERM, headless_signal_handler);
+        signal(SIGHUP, headless_signal_handler);
+    }
     window->Show();
 
     /* In a machine started by the VM manager, connect to it. */
@@ -130,6 +149,15 @@ EmuApplication::MessageReceived(BMessage *message)
     switch (message->what) {
         case MSG_SPEED_TICK:
             pc_speed_tick();
+            if (headless_stop_signal) {
+                fprintf(stderr, "Signal %d received, exiting.\n", (int) headless_stop_signal);
+                headless_stop_signal = 0;
+                /* A second signal while closing kills. */
+                signal(SIGINT, SIG_DFL);
+                signal(SIGTERM, SIG_DFL);
+                signal(SIGHUP, SIG_DFL);
+                PostMessage(B_QUIT_REQUESTED);
+            }
             break;
         default:
             BApplication::MessageReceived(message);
@@ -194,7 +222,7 @@ main(int argc, char *argv[])
     fs_codepage_init();
 
     if (!pc_init(argc, argv))
-        return 0;
+        return headless ? 1 : 0;
 
     if (!pc_init_roms()) {
         ui_msgbox_header(MBX_FATAL, (char *) "No ROMs found",
@@ -211,7 +239,7 @@ main(int argc, char *argv[])
     }
 
     if (!pc_init_modules()) /* the user refused a fallback for missing ROMs */
-        return 0;
+        return headless ? 1 : 0;
 
     for (int i = 0; i < argc; i++) {
         if (!strcasecmp(argv[i], "--assume_copied_vm")) {
@@ -226,7 +254,11 @@ main(int argc, char *argv[])
     }
 
     /* UUID / copy / move detection, as in Qt. */
-    if (!haiku_compare_uuid()) {
+    if (headless) {
+        if (!haiku_compare_uuid())
+            fprintf(stderr, "This machine might have been moved or copied; leaving its MAC addresses as they are. "
+                            "Pass --assume_copied_vm or --assume_moved_vm to say which.\n");
+    } else if (!haiku_compare_uuid()) {
         const int32 choice = ask(EMU_NAME,
                                  "This machine might have been moved or copied.\n\n"
                                  "In order to ensure proper networking functionality, " EMU_NAME
@@ -247,7 +279,9 @@ main(int argc, char *argv[])
     }
 
     /* Warn about unsupported configs. */
-    if (cpu_override) {
+    if (cpu_override && headless)
+        fprintf(stderr, "Warning: CPU type filtering is disabled for this machine (unsupported configuration).\n");
+    else if (cpu_override) {
         const int32 choice = ask("You are loading an unsupported configuration",
                                  "CPU type filtering based on selected machine is disabled for this emulated machine.\n\n"
                                  "This makes it possible to choose a CPU that is otherwise incompatible with the selected "

@@ -329,7 +329,7 @@ RendererStack::updateWindowTitle()
 bool
 RendererStack::wantsWindowShown() const
 {
-    return (m_monitor_index != 0) && show_second_monitors && m_settings && !m_settings->mon_window_hidden;
+    return (m_monitor_index != 0) && !headless && show_second_monitors && m_settings && !m_settings->mon_window_hidden;
 }
 
 bool

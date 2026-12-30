@@ -93,6 +93,24 @@ if(BUILD_TESTING)
     )
     add_test(NAME Usb.hub COMMAND usb_hub_tests)
 
+    # Two hubs in one machine.
+    add_executable(usb_hubs_tests
+        usb_hubs_test.c
+        usb_test_fakes.c
+        ../../src/usb/usb_uhci.c
+        ../../src/usb/usb_bus.c
+        ../../src/usb/usb_devbridge.c
+        ../../src/usb/usb_hub2.c
+        ../../src/usb_dev.c
+        ../../src/usb_hub.c
+        ${USB_OHCI_SOURCES}
+    )
+    target_include_directories(usb_hubs_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Usb.hubs COMMAND usb_hubs_tests)
+
     # The USB 2.0 hub and the EHCI's split transactions.
     add_executable(usb_hub2_tests
         usb_hub2_test.c

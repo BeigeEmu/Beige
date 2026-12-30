@@ -230,6 +230,8 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
     connect(ui->comboBoxProcessorThreads, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
     connect(ui->checkBoxDynamicRecompiler, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
+    connect(ui->checkBoxOverrideInterpreter, &QCheckBox::toggled, this, &SettingsMachine::updateDebugRegisterControl);
+    updateDebugRegisterControl();
     connect(ui->checkBoxFPUSoftfloat, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
 
 #ifndef USE_DYNAREC
@@ -535,19 +537,30 @@ SettingsMachine::updateCpuChoices(int machineId)
     int   removeRows = modelCpu->rowCount();
     QSignalBlocker cpuSignals(ui->comboBoxCPU);
 
-    int i                    = 0;
-    int eligibleRows         = 0;
-    int selectedCpuFamilyRow = 0;
+    int  i                    = 0;
+    int  eligibleRows         = 0;
+    int  selectedCpuFamilyRow = 0;
+    int  baseCpuFamilyRow     = -1;
+    bool preferredFound       = false;
     Models::Batch cpuRows(modelCpu);
     while (cpu_families[i].package != 0) {
         if (cpu_family_is_eligible(&cpu_families[i], machineId)) {
             cpuRows.add(QString("%1 %2").arg(cpu_families[i].manufacturer, cpu_families[i].name), i);
-            if (&cpu_families[i] == preferredFamily)
+            if ((baseCpuFamilyRow < 0) && cpu_family_is_base(&cpu_families[i], machineId))
+                baseCpuFamilyRow = eligibleRows;
+            if (&cpu_families[i] == preferredFamily) {
                 selectedCpuFamilyRow = eligibleRows;
+                preferredFound       = true;
+            }
             ++eligibleRows;
         }
         ++i;
     }
+    /* Prefer the machine's base CPU series when the previous selection does
+       not carry over; extra families (such as V30 on a 286 machine) stay
+       available in the list without becoming the default. */
+    if (!preferredFound && (baseCpuFamilyRow >= 0))
+        selectedCpuFamilyRow = baseCpuFamilyRow;
     cpuRows.commit();
     modelCpu->removeRows(0, removeRows);
     ui->comboBoxCPU->setEnabled(eligibleRows > 1);
@@ -677,6 +690,8 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
             ui->checkBoxOverrideInterpreter->setEnabled(false);
         else
             ui->checkBoxOverrideInterpreter->setEnabled(true);
+
+        updateDebugRegisterControl();
 
         if (cpuType >= CPU_286)
             ui->checkBoxLegacy808x->setEnabled(false);
@@ -814,11 +829,30 @@ SettingsMachine::updateProcessorThreads()
     ui->labelProcessorThreads->setEnabled(two);
 }
 
+/* The 386 interpreter always checks the debug registers; only the 486
+   interpreter and the recompiler make the checks optional. A processor below
+   the 386 has none. The box keeps its choice while greyed out. */
+void
+SettingsMachine::updateDebugRegisterControl()
+{
+    const auto &family = cpu_families[ui->comboBoxCPU->currentData().toInt()];
+    const auto  type   = family.cpus[ui->comboBoxSpeed->currentData().toInt()].cpu_type;
+
+    /* A greyed out override box above a 286: this processor always runs on
+       the 486 interpreter. */
+    bool use486 = !ui->checkBoxOverrideInterpreter->isEnabledTo(this) || ui->checkBoxOverrideInterpreter->isChecked();
+#if defined(USE_DYNAREC) && !defined(USE_GDBSTUB)
+    use486 = use486 || ui->checkBoxDynamicRecompiler->isChecked();
+#endif
+    ui->checkBoxDebugRegs486->setEnabled((type >= CPU_386SX) && use486);
+}
+
 void
 SettingsMachine::on_checkBoxDynamicRecompiler_stateChanged(int state)
 {
 #ifdef USE_DYNAREC
     ui->checkBoxAccurateFPUEnvironment->setEnabled(state);
+    updateDebugRegisterControl();
 #endif
 }
 

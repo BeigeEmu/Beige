@@ -39,6 +39,7 @@ void haiku_media_changed(); /* haiku_mediamenu.cpp */
 
 extern "C" {
 #include <beige/beige.h>
+#include <beige/automation.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
 #include <beige/mouse.h>
@@ -215,9 +216,32 @@ ui_update_force_interpreter(void)
 
 /* --------------------------------------------------------- message boxes */
 
+/* Headless, messages go to stderr and to the automation log. */
+void
+ui_headless_message(int flags, const char *text)
+{
+    const char *kind = (flags & MBX_FATAL) ? "Fatal error" : (flags & MBX_ERROR) ? "Error" : (flags & MBX_WARNING) ? "Warning" : "Message";
+    char        line[4096];
+
+    snprintf(line, sizeof(line), "%s: %s", kind, text);
+    fprintf(stderr, "%s\n", line);
+    fflush(stderr);
+    automation_log_text(line, 1);
+}
+
 int
 ui_msgbox_header(int flags, char *header, char *message)
 {
+    /* Nobody can answer: a question gets its default answer, No. */
+    if (headless) {
+        char text[4000];
+
+        snprintf(text, sizeof(text), "%s%s%s%s", header ? header : "", (header && header[0]) ? ": " : "",
+                 message ? message : "", (flags & MBX_QUESTION_YN) ? " (headless: answered No)" : "");
+        ui_headless_message(flags, text);
+        return 0;
+    }
+
     const char *title = header;
     if ((title == nullptr) || (title[0] == '\0')) {
         if (flags & MBX_FATAL)

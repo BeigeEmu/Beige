@@ -69,9 +69,12 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/isartc.h>
 #include <beige/isamem.h>
 #include <beige/isarom.h>
+#include <beige/pcmcia.h>
+#include <beige/vid_capture.h>
 #include <beige/char.h>
 #include "../cpu/cpu.h"
 }
@@ -724,6 +727,7 @@ VmmSystem::SetupVars()
     std::vector<std::string> rdisks;
     std::vector<std::string> mos;
     std::vector<std::string> tapes;
+    std::vector<std::string> mds;
     for (const auto &pair : removable_config) {
         const std::string &key = pair.first;
         const bool         zip = key_matches(key, "zip_\\d\\d_parameters"); /* legacy ZIP entries */
@@ -758,10 +762,20 @@ VmmSystem::SetupVars()
                 tapes.push_back(std::string(tape_drive_types[type].vendor) + " " + tape_drive_types[type].model + bus);
             }
         }
+        if (key_matches(key, "md_\\d\\d_parameters")) {
+            const int   type = atoi(field(pair.second, 0).c_str());
+            std::string bus  = upper(field(pair.second, 1));
+            if ((type >= 0) && (type < KNOWN_MD_DRIVE_TYPES)) {
+                if (!bus.empty())
+                    bus = " (" + bus + ")";
+                mds.push_back(std::string(md_drive_types[type].vendor) + " " + md_drive_types[type].model + bus);
+            }
+        }
     }
     display[DISPLAY_RDISK] = join(rdisks, VMM_SECTION_SEPARATOR);
     display[DISPLAY_MO]    = join(mos, VMM_SECTION_SEPARATOR);
     display[DISPLAY_TAPE]  = join(tapes, VMM_SECTION_SEPARATOR);
+    display[DISPLAY_MD]    = join(mds, VMM_SECTION_SEPARATOR);
 
     /* SCSI controllers */
     std::vector<std::string> scsi;
@@ -963,6 +977,47 @@ VmmSystem::SetupVars()
     }
     display[DISPLAY_ISA_MEM] = join(mem_cards, VMM_SECTION_SEPARATOR);
     display[DISPLAY_ISA_ROM] = join(rom_cards, VMM_SECTION_SEPARATOR);
+
+    /* Video capture card */
+    if (has(other_config, "capture_card")) {
+        const int card                 = capture_card_get_from_internal_name(get(other_config, "capture_card").c_str());
+        display[DISPLAY_VIDEO_CAPTURE] = device_name(capture_card_get_device(card), capture_card_get_internal_name(card), 1);
+    }
+
+    /* PC Cards. The controller key says whether one is fitted,
+       controller_type which; a machine with its own has that one unless the
+       key says otherwise (config.c). */
+    const auto      pcmcia_config = category("PCMCIA");
+    const device_t *pcmcia_own    = (ci != -1) ? machine_get_pcmcia_device(ci) : nullptr;
+    const int       pcmcia_fitted = has(pcmcia_config, "controller") ? atoi(get(pcmcia_config, "controller").c_str()) : -1;
+    int             pcmcia_type   = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_fitted > 0)
+        pcmcia_type = pcmcia_controller_get_from_internal_name(
+            has(pcmcia_config, "controller_type") ? get(pcmcia_config, "controller_type").c_str() : "pcic_pd6722");
+    else if ((pcmcia_fitted < 0) && (pcmcia_own != nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_INTERNAL;
+    if ((pcmcia_type == PCMCIA_CONTROLLER_INTERNAL) && (pcmcia_own == nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_type != PCMCIA_CONTROLLER_NONE) {
+        std::vector<std::string> cards;
+        if (pcmcia_type == PCMCIA_CONTROLLER_INTERNAL)
+            cards.push_back("Internal device (" + device_name(pcmcia_own, pcmcia_own->internal_name, 0) + ")");
+        else
+            cards.push_back(pcmcia_controller_get_name(pcmcia_type));
+        for (int s = 0; s < pcmcia_controller_sockets(pcmcia_type); s++) {
+            const std::string key  = std::string("socket_") + (char) ('a' + s);
+            const int         card = has(pcmcia_config, key) ? pcmcia_card_get_from_internal_name(get(pcmcia_config, key).c_str()) : 0;
+            if (card <= 0)
+                continue;
+            std::string name = device_name(pcmcia_card_get_device(card), pcmcia_card_get_internal_name(card), 0);
+            if (pcmcia_card_is_network(card)) {
+                const std::string net = get(pcmcia_config, key + "_net_type");
+                name += (net == "pcap") ? " (PCap)" : ((net == "none") ? " (None)" : " (SLiRP)");
+            }
+            cards.push_back(name);
+        }
+        display[DISPLAY_PCMCIA] = join(cards, VMM_SECTION_SEPARATOR);
+    }
 }
 
 /* --------------------------------------------------------------- server */

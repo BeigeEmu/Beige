@@ -130,6 +130,7 @@ pillColors(WbPill *pill, const QString &bus)
         { "EISA",    0x4A2A22, 0xF2A08A },
         { "VLB",     0x24402F, 0x9ADBB4 },
         { "MCA",     0x3A2440, 0xE0A8F0 },
+        { "PC Card", 0x1F3F42, 0x8FD8DC },
         { "Onboard", 0x3A3226, 0xD9B98C },
     };
     QColor bg(0x30, 0x32, 0x38);
@@ -643,11 +644,13 @@ VMManagerDetails::updateCards()
     auto video = parts(value(N::Video));
     if (!value(N::Voodoo).isEmpty())
         video << value(N::Voodoo);
+    if (!value(N::VideoCapture).isEmpty())
+        video << value(N::VideoCapture);
     cards << Info { "display", tr("Display"), video.value(0, tr("None")), video.mid(1) };
 
     auto storage = parts(value(N::StorageController)) + parts(value(N::SCSIController));
     QStringList storageSub = parts(value(N::Disks));
-    storageSub << parts(value(N::CD));
+    storageSub << parts(value(N::CD)) << parts(value(N::MD));
     cards << Info { "hard_disk", tr("Storage"), storage.isEmpty() ? tr("On-board controllers") : storage.first(),
                     storage.mid(1) + storageSub };
 
@@ -791,6 +794,7 @@ VMManagerDetails::updateHardware()
     if (!value(N::Voodoo).isEmpty())
         video << value(N::Voodoo);
     addComponent(tr("Video"), video.value(0), video.mid(1));
+    addComponent(tr("Video capture"), value(N::VideoCapture), {});
     auto audio = parts(value(N::Audio));
     addComponent(tr("Sound"), audio.value(0), audio.mid(1));
     addComponent(tr("MIDI out"), value(N::MidiOut), {});
@@ -802,6 +806,7 @@ VMManagerDetails::updateHardware()
         diskSub.prepend(tr("%1 in all").arg(Workbench::size(sysconfig->diskBytes)));
     addComponent(tr("Hard disks"), sysconfig->diskCount ? parts(value(N::Disks)).join("\n") : tr("None"), diskSub);
     addComponent(tr("CD-ROM"), parts(value(N::CD)).join("\n"), {});
+    addComponent(tr("MD DATA"), parts(value(N::MD)).join("\n"), {});
     addComponent(tr("Floppy"), parts(value(N::Floppy)).join("\n"), {});
     QStringList input;
     input << value(N::Mouse);
@@ -809,6 +814,8 @@ VMManagerDetails::updateHardware()
         input << value(N::Joystick);
     addComponent(tr("Input"), value(N::Keyboard), input);
     addComponent(tr("Ports"), QString("%1\n%2").arg(value(N::Serial), value(N::Parallel)).trimmed(), {});
+    const auto pcmcia = parts(value(N::PCMCIA));
+    addComponent(tr("PCMCIA"), pcmcia.value(0), pcmcia.mid(1));
 
     /* ---- Slots ---- */
     struct Row {
@@ -895,6 +902,8 @@ VMManagerDetails::updateHardware()
             bus = "EISA";
         else if (c.flags & (DEVICE_MCA | DEVICE_MCA32))
             bus = "MCA";
+        else if (c.flags & DEVICE_PCMCIA)
+            bus = "PC Card";
         else if (c.flags & (DEVICE_ISA | DEVICE_ISA16))
             bus = "ISA";
         else

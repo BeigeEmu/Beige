@@ -160,14 +160,16 @@ uint32_t fake_mmio_rl(uint32_t off) { return mm_rl(fake_mmio_base + off, mm_priv
 void     fake_mmio_wl(uint32_t off, uint32_t val) { mm_wl(fake_mmio_base + off, val, mm_priv); }
 
 /* ---- timers ---- */
-static void (*timer_cb[16])(void *);
-static void *timer_priv[16];
+static void (*timer_cb[64])(void *);
+static void *timer_priv[64];
 static int   ntimers;
 
 void
 timer_add(pc_timer_t *t, void (*cb)(void *), void *p, int start)
 {
     (void) t; (void) start;
+    if (ntimers >= (int) (sizeof(timer_cb) / sizeof(timer_cb[0])))
+        abort();
     timer_cb[ntimers]   = cb;
     timer_priv[ntimers] = p;
     ntimers++;
@@ -199,7 +201,19 @@ void     pclog(const char *fmt, ...) { (void) fmt; }
 const device_t device_none = { .name = "None", .internal_name = "none" };
 const char *device_get_internal_name(const device_t *d) { return d ? d->internal_name : ""; }
 void *device_add(const device_t *d) { (void) d; return NULL; }
-void *device_add_inst(const device_t *d, int inst) { (void) inst; return d->init ? d->init(d) : NULL; }
+static int fake_instance;
+int   device_get_instance(void) { return fake_instance; }
+void *
+device_add_inst(const device_t *d, int inst)
+{
+    const int outer = fake_instance;
+    void     *priv;
+
+    fake_instance = inst;
+    priv          = d->init ? d->init(d) : NULL;
+    fake_instance = outer;
+    return priv;
+}
 usbn_device_t *usbn_host_open(uint16_t v, uint16_t p, char *e, int n) { (void) v; (void) p; snprintf(e, n, "test"); return NULL; }
 
 /* ---- the fake device ----

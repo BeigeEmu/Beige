@@ -265,6 +265,8 @@ public:
         const int type = joystick->Value(joystick_type[0]);
         return joystick_get_usb_device(type) ? joystick_get_max_joysticks(type) : 0;
     }
+    int  CurrentMouse() const { return mouse->Value(mouse_type); }
+    int  CurrentTablet() const { return tablet->Value(tablet_type); }
     bool UsbMouse() const { return mouse_get_device(mouse->Value(mouse_type)) == &mouse_usb_device; }
 
     bool Changed() override
@@ -387,6 +389,18 @@ bool
 settings_usb_mouse()
 {
     return (input_page != nullptr) ? input_page->UsbMouse() : (mouse_get_device(mouse_type) == &mouse_usb_device);
+}
+
+int
+settings_current_mouse()
+{
+    return (input_page != nullptr) ? input_page->CurrentMouse() : mouse_type;
+}
+
+int
+settings_current_tablet()
+{
+    return (input_page != nullptr) ? input_page->CurrentTablet() : tablet_type;
 }
 
 int

@@ -399,6 +399,23 @@ ctest --test-dir build --output-on-failure -R '^Ini'
 
 Build with AddressSanitizer to check the long-name cases for memory errors.
 
+# Automation I/O log
+
+`Io.Handlers` checks what `src/io.c` tells the log of each port access: the
+size, the ports asked for, reads only on request, and the big lock held, since
+several processors can log.
+
+The optional `automation/iolog_smoke.py` runs an emulator build with
+`AUTOMATION=ON` headless against a UNIX socket (so not on Windows) and checks
+the `iolog` command: the port filter, the 24-byte record layout,
+`read`/`clear`/`off`, the `reads` keyword and, with `--wrap`, the ring's
+wrap-around. It needs no guest OS: the `iow`/`ior` commands make the port
+accesses themselves. Run:
+
+```sh
+python3 tests/automation/iolog_smoke.py --emulator <build>/src/Beige --roms <roms>
+```
+
 # Mach64 BIOS monitor detection
 
 `Mach64.Display` checks the on-chip DAC comparator used by ATI BIOS CRT

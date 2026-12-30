@@ -61,10 +61,12 @@ typedef int sock_t;
 #include <beige/beige.h>
 #include "cpu.h"
 #include "cpu_smp.h"
+#include <beige/cpu_lock.h>
 #include "x86.h"
 #include "x87_sf.h"
 #include "x87.h"
 #include "x87_ops_conv.h"
+#include <beige/config.h>
 #include <beige/device.h>
 #include <beige/timer.h>
 #include <beige/fdd.h>
@@ -76,12 +78,13 @@ typedef int sock_t;
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/mouse.h>
+#include <beige/thread.h>
+#include <beige/network.h>
 #include <beige/gameport.h>
 #include <beige/path.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
 #include <beige/runctl.h>
-#include <beige/thread.h>
 #include <beige/ui.h>
 #include <beige/video.h>
 #include <beige/rom.h>
@@ -98,6 +101,7 @@ typedef int sock_t;
 #include <beige/dolphin_io.h>
 #include <beige/fat_image.h>
 #include <beige/scsi_device.h>
+#include <beige/scsi_tape.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/postcard.h>
@@ -107,6 +111,7 @@ typedef int sock_t;
 #include <beige/vid_svga.h>
 #include <beige/vid_vga_core.h>
 #include <beige/pcmcia.h>
+#include <cJSON.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -938,87 +943,479 @@ cmd_serial_lines(char **argv)
 
 /* ---- Machine information ---- */
 
+/* One value of `info`, or one item of a list in it. */
+static void
+info_version(strbuf_t *sb)
+{
+    sb_json_string(sb, EMU_VERSION_FULL);
+}
+
+static void
+info_machine(strbuf_t *sb)
+{
+    sb_json_string(sb, machine_get_internal_name());
+}
+
+static void
+info_machine_name(strbuf_t *sb)
+{
+    sb_json_string(sb, machine_getname(machine));
+}
+
+static void
+info_cpu_family(strbuf_t *sb)
+{
+    sb_json_string(sb, cpu_f->name);
+}
+
+static void
+info_cpu(strbuf_t *sb)
+{
+    sb_json_string(sb, cpu_s->name);
+}
+
+static void
+info_video(strbuf_t *sb)
+{
+    sb_json_string(sb, video_get_internal_name(gfxcard[0]));
+}
+
+static void
+info_sound(strbuf_t *sb)
+{
+    sb_json_string(sb, sound_card_get_internal_name(sound_card_current[0]));
+}
+
+static void
+info_power_button(strbuf_t *sb)
+{
+    static const char *buttons[] = {
+        [POWER_BUTTON_ACPI]                = "\"acpi\"",
+        [POWER_BUTTON_CONVERTIBLE_SUSPEND] = "\"suspend\"",
+    };
+    const int button = machine_power_button_type();
+    sb_printf(sb, "%s", (button >= 0) ? buttons[button] : "null");
+}
+
+#define INFO_NUMBER(name, value)                                    \
+    static void info_##name(strbuf_t *sb)                           \
+    {                                                               \
+        sb_printf(sb, "%lld", (long long) (value));                 \
+    }
+#define INFO_BOOL(name, value)                                      \
+    static void info_##name(strbuf_t *sb)                           \
+    {                                                               \
+        sb_printf(sb, "%s", (value) ? "true" : "false");            \
+    }
+
+INFO_NUMBER(protocol, AUTOMATION_PROTOCOL)
+INFO_NUMBER(cpu_hz, cpu_s->rspeed)
+INFO_NUMBER(mem_kb, mem_size)
+#ifdef USE_GDBSTUB
+INFO_NUMBER(gdbstub_port, gdbstub_port)
+#endif
+INFO_NUMBER(hard_resets, hard_resets)
+INFO_NUMBER(soft_resets, soft_resets)
+INFO_NUMBER(last_reset_ms, last_reset_ms)
+INFO_NUMBER(speed_percent, speed_percent)
+INFO_NUMBER(ms, emu_ms)
+INFO_NUMBER(frames, frame_count)
+INFO_BOOL(held, is_held())
+INFO_BOOL(paused, dopause)
+INFO_NUMBER(w, frame_w)
+INFO_NUMBER(h, frame_h)
+
+static int
+info_has_hdd(int i)
+{
+    return hdd[i].bus_type != HDD_BUS_DISABLED;
+}
+
+static void
+info_hdd(strbuf_t *sb, int i)
+{
+    sb_printf(sb, "{\"index\":%d,\"file\":", i);
+    sb_json_string(sb, hdd[i].fn);
+    sb_printf(sb, ",\"cylinders\":%u,\"heads\":%u,\"sectors\":%u}", hdd[i].tracks, hdd[i].hpc, hdd[i].spt);
+}
+
+static void
+info_drive(strbuf_t *sb, int i, const char *image_path)
+{
+    sb_printf(sb, "{\"drive\":%d,\"file\":", i);
+    sb_json_string(sb, image_path);
+    sb_printf(sb, "}");
+}
+
+static int
+info_has_floppy(int i)
+{
+    return drives[i].image_path[0] != '\0';
+}
+
+static void
+info_floppy(strbuf_t *sb, int i)
+{
+    info_drive(sb, i, drives[i].image_path);
+}
+
+static int
+info_has_cdrom(int i)
+{
+    return (cdrom[i].bus_type != CDROM_BUS_DISABLED) && cdrom[i].image_path[0];
+}
+
+static void
+info_cdrom(strbuf_t *sb, int i)
+{
+    info_drive(sb, i, cdrom[i].image_path);
+}
+
+static int
+info_has_rdisk(int i)
+{
+    return (rdisk_drives[i].bus_type != RDISK_BUS_DISABLED) && rdisk_drives[i].image_path[0];
+}
+
+static void
+info_rdisk(strbuf_t *sb, int i)
+{
+    info_drive(sb, i, rdisk_drives[i].image_path);
+}
+
+static int
+info_has_mo(int i)
+{
+    return (mo_drives[i].bus_type != MO_BUS_DISABLED) && mo_drives[i].image_path[0];
+}
+
+static void
+info_mo(strbuf_t *sb, int i)
+{
+    info_drive(sb, i, mo_drives[i].image_path);
+}
+
+static int
+info_has_tape(int i)
+{
+    return (tape_drives[i].bus_type != TAPE_BUS_DISABLED) && tape_drives[i].image_path[0];
+}
+
+static void
+info_tape(strbuf_t *sb, int i)
+{
+    info_drive(sb, i, tape_drives[i].image_path);
+}
+
+static void
+info_removable_kind(strbuf_t *sb, const char *kind)
+{
+    /* sb always has the { of the object, or a kind before this one. */
+    sb_printf(sb, "%s\"%s\":{", (sb->buf[sb->len - 1] == '{') ? "" : ",", kind);
+}
+
+static void
+info_removable_type(strbuf_t *sb, int i, const char *vendor, const char *type)
+{
+    char name[64];
+
+    snprintf(name, sizeof(name), "%s%s%s", vendor, vendor[0] ? " " : "", type);
+    sb_printf(sb, "%s\"%d\":", (sb->buf[sb->len - 1] == '{') ? "" : ",", i);
+    sb_json_string(sb, name);
+}
+
+/* The type of each drive that `fdd`, `cd`, `rdisk`, `mo` and `tape` can use,
+   with a disk or tape in it or not. Removable disk, M.O. and tape drives have
+   no internal names. */
+static void
+info_removable_drives(strbuf_t *sb)
+{
+    sb_printf(sb, "{");
+    info_removable_kind(sb, "floppy");
+    for (int i = 0; i < FDD_NUM; i++) {
+        if (fdd_get_type(&drives[i]) != 0)
+            info_removable_type(sb, i, "", fdd_get_internal_name(fdd_get_type(&drives[i])));
+    }
+    sb_printf(sb, "}");
+    info_removable_kind(sb, "cdrom");
+    for (int i = 0; i < CDROM_NUM; i++) {
+        if (cdrom[i].bus_type != CDROM_BUS_DISABLED)
+            info_removable_type(sb, i, "", cdrom_get_internal_name(cdrom[i].type));
+    }
+    sb_printf(sb, "}");
+    info_removable_kind(sb, "rdisk");
+    for (int i = 0; i < RDISK_NUM; i++) {
+        if (rdisk_drives[i].bus_type != RDISK_BUS_DISABLED)
+            info_removable_type(sb, i, rdisk_drive_types[rdisk_drives[i].type].vendor, rdisk_drive_types[rdisk_drives[i].type].model);
+    }
+    sb_printf(sb, "}");
+    info_removable_kind(sb, "mo");
+    for (int i = 0; i < MO_NUM; i++) {
+        if (mo_drives[i].bus_type != MO_BUS_DISABLED)
+            info_removable_type(sb, i, mo_drive_types[mo_drives[i].type].vendor, mo_drive_types[mo_drives[i].type].model);
+    }
+    sb_printf(sb, "}");
+    info_removable_kind(sb, "tape");
+    for (int i = 0; i < TAPE_NUM; i++) {
+        if (tape_drives[i].bus_type != TAPE_BUS_DISABLED)
+            info_removable_type(sb, i, tape_drive_types[tape_drives[i].type].vendor, tape_drive_types[tape_drives[i].type].model);
+    }
+    sb_printf(sb, "}}");
+}
+
+static int
+info_has_pccard(int i)
+{
+    return pcmcia_slots_active() && (i < pcmcia_sockets());
+}
+
+static void
+info_pccard(strbuf_t *sb, int i)
+{
+    const int type = pcmcia_card_type[i];
+
+    sb_printf(sb, "{\"socket\":\"%c\",\"card\":", 'a' + i);
+    sb_json_string(sb, (type > 0) ? pcmcia_card_get_internal_name(type) : "none");
+    /* While one card is changed for another, the socket is empty for a time. */
+    sb_printf(sb, ",\"inserted\":%s", pcmcia_socket_card_name(i) ? "true" : "false");
+    sb_printf(sb, "}");
+}
+
+static int
+info_has_net(int i)
+{
+    return network_dev_available(i);
+}
+
+static void
+info_net(strbuf_t *sb, int i)
+{
+    const uint8_t *mac = network_get_mac(i);
+
+    sb_printf(sb, "{\"card\":%d,\"model\":", i);
+    sb_json_string(sb, network_card_get_internal_name(net_cards_conf[i].device_num));
+    if (mac != NULL)
+        sb_printf(sb, ",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    else
+        sb_printf(sb, ",\"mac\":null");
+    sb_printf(sb, ",\"type\":\"%s\"", network_type_get_internal_name(net_cards_conf[i].net_type));
+    sb_printf(sb, ",\"connected\":%s}", network_is_connected(i) ? "true" : "false");
+}
+
+static int
+info_has_serial(int i)
+{
+    return com_ports[i].enabled;
+}
+
+static void
+info_serial(strbuf_t *sb, int i)
+{
+    const serial_port_state_t *s = serial_ports[i];
+
+    sb_printf(sb, "{\"port\":%d,\"device\":", i + 1);
+    sb_json_string(sb, com_ports[i].device ? char_get_device(com_ports[i].device)->internal_name : "none");
+    if (com_ports[i].char_port.attached)
+        sb_printf(sb, ",\"baud\":%u,\"data_bits\":%u,\"parity\":%u,\"stop_bits\":%u",
+                  com_ports[i].char_port.com.baud, com_ports[i].char_port.com.data_bits,
+                  com_ports[i].char_port.com.parity, com_ports[i].char_port.com.stop_bits);
+    if (s) {
+        sb_printf(sb, ",\"pos\":%llu,\"oldest\":%llu,\"last_ms\":%llu,\"pending\":%d",
+                  (unsigned long long) s->out_pos, (unsigned long long) serial_oldest(s),
+                  (unsigned long long) s->out_last_ms, s->in_count);
+        sb_serial_lines(sb, s);
+    }
+    sb_printf(sb, "}");
+}
+
+/* What `info` tells, in the order of its reply. A part is a single value, or
+   a list with an item for each i below max that has() finds. */
+typedef struct info_part_t {
+    const char *name;
+    void      (*value)(strbuf_t *sb);
+    int         max;
+    int       (*has)(int i);
+    void      (*item)(strbuf_t *sb, int i);
+} info_part_t;
+
+#define INFO_VALUE(name)     { #name, info_##name, 0, NULL, NULL }
+#define INFO_LIST(name, max) { #name, NULL, max, info_has_##name, info_##name }
+
+static const info_part_t info_parts[] = {
+    INFO_VALUE(protocol),
+    INFO_VALUE(version),
+    INFO_VALUE(machine),
+    INFO_VALUE(machine_name),
+    INFO_VALUE(cpu_family),
+    INFO_VALUE(cpu),
+    INFO_VALUE(cpu_hz),
+    INFO_VALUE(mem_kb),
+    INFO_VALUE(video),
+    INFO_VALUE(sound),
+    INFO_VALUE(power_button),
+    INFO_LIST(hdd, HDD_NUM),
+    INFO_VALUE(removable_drives),
+    INFO_LIST(floppy, FDD_NUM),
+    INFO_LIST(cdrom, CDROM_NUM),
+    INFO_LIST(rdisk, RDISK_NUM),
+    INFO_LIST(mo, MO_NUM),
+    INFO_LIST(tape, TAPE_NUM),
+    INFO_LIST(pccard, PCMCIA_SOCKETS),
+    INFO_LIST(net, NET_CARD_MAX),
+    INFO_LIST(serial, SERIAL_MAX),
+#ifdef USE_GDBSTUB
+    INFO_VALUE(gdbstub_port),
+#endif
+    INFO_VALUE(hard_resets),
+    INFO_VALUE(soft_resets),
+    INFO_VALUE(last_reset_ms),
+    INFO_VALUE(speed_percent),
+    INFO_VALUE(ms),
+    INFO_VALUE(frames),
+    INFO_VALUE(held),
+    INFO_VALUE(paused),
+    INFO_VALUE(w),
+    INFO_VALUE(h),
+};
+
+#define INFO_PARTS (sizeof(info_parts) / sizeof(info_parts[0]))
+
+static void
+info_part(strbuf_t *sb, const info_part_t *part)
+{
+    int first = 1;
+
+    if (part->value) {
+        part->value(sb);
+        return;
+    }
+
+    sb_printf(sb, "[");
+    for (int i = 0; i < part->max; i++) {
+        if (!part->has(i))
+            continue;
+        if (!first)
+            sb_printf(sb, ",");
+        part->item(sb, i);
+        first = 0;
+    }
+    sb_printf(sb, "]");
+}
+
+/* One field of an item of a list, or of a single value (i is not used then);
+   0 if it has no such field. */
+static int
+info_field(strbuf_t *sb, const info_part_t *part, int i, const char *field)
+{
+    strbuf_t     item  = { 0 };
+    cJSON       *json;
+    const cJSON *value;
+    char        *text  = NULL;
+
+    if (part->value)
+        part->value(&item);
+    else
+        part->item(&item, i);
+    json  = cJSON_ParseWithLength(item.buf, item.len);
+    value = cJSON_GetObjectItemCaseSensitive(json, field);
+    if (value)
+        text = cJSON_PrintUnformatted(value);
+    if (text)
+        sb_printf(sb, "%s", text);
+
+    const int found = (text != NULL);
+    cJSON_free(text);
+    cJSON_Delete(json);
+    free(item.buf);
+    return found;
+}
+
 static void
 cmd_info(void)
 {
-    int first;
+    resp.len = 0;
+    sb_printf(&resp, "{\"ok\":true");
+    for (size_t i = 0; i < INFO_PARTS; i++) {
+        sb_printf(&resp, ",\"%s\":", info_parts[i].name);
+        info_part(&resp, &info_parts[i]);
+    }
+    sb_printf(&resp, "}");
+}
+
+/* info <part>, info <part>.<field>, info <list>[<n>] or
+   info <list>[<n>].<field>: only collects what was asked for. */
+static void
+cmd_info_part(const char *path)
+{
+    const info_part_t *part = NULL;
+    const size_t       len  = strcspn(path, "[.");
+    const char        *p    = path + len;
+    char               msg[512];
+    char              *end;
+    long               n;
+    int                count = 0;
+    int                i;
+
+    for (size_t k = 0; k < INFO_PARTS; k++) {
+        if ((strlen(info_parts[k].name) == len) && !strncmp(info_parts[k].name, path, len))
+            part = &info_parts[k];
+    }
+    if (part == NULL) {
+        size_t used = snprintf(msg, sizeof(msg), "unknown part, use one of:");
+        for (size_t k = 0; (k < INFO_PARTS) && (used < sizeof(msg)); k++)
+            used += snprintf(msg + used, sizeof(msg) - used, "%s %s", k ? "," : "", info_parts[k].name);
+        respond_error(msg);
+        return;
+    }
+
+    if (*p == '\0') {
+        resp.len = 0;
+        sb_printf(&resp, "{\"ok\":true,\"value\":");
+        info_part(&resp, part);
+        sb_printf(&resp, "}");
+        return;
+    }
+
+    if (part->value && (p[0] == '.') && (p[1] != '\0')) {
+        resp.len = 0;
+        sb_printf(&resp, "{\"ok\":true,\"value\":");
+        if (info_field(&resp, part, 0, p + 1))
+            sb_printf(&resp, "}");
+        else {
+            snprintf(msg, sizeof(msg), "no such field in %s", part->name);
+            respond_error(msg);
+        }
+        return;
+    }
+
+    /* [<n>], then the end or .<field> */
+    n = strtol(p + 1, &end, 10);
+    if (part->value || (p[0] != '[') || (p[1] < '0') || (p[1] > '9') || (end[0] != ']') ||
+        ((end[1] != '\0') && ((end[1] != '.') || (end[2] == '\0')))) {
+        respond_error("usage: info [<part> | <part>.<field> | <list>[<n>] | <list>[<n>].<field>]");
+        return;
+    }
+
+    for (i = 0; i < part->max; i++) {
+        if (part->has(i) && (count++ == n))
+            break;
+    }
+    if (i == part->max) {
+        snprintf(msg, sizeof(msg), "%s has %d item%s", part->name, count, (count == 1) ? "" : "s");
+        respond_error(msg);
+        return;
+    }
 
     resp.len = 0;
-    sb_printf(&resp, "{\"ok\":true,\"protocol\":%d,\"version\":", AUTOMATION_PROTOCOL);
-    sb_json_string(&resp, EMU_VERSION_FULL);
-    sb_printf(&resp, ",\"machine\":");
-    sb_json_string(&resp, machine_get_internal_name());
-    sb_printf(&resp, ",\"machine_name\":");
-    sb_json_string(&resp, machine_getname(machine));
-    sb_printf(&resp, ",\"cpu_family\":");
-    sb_json_string(&resp, cpu_f->name);
-    sb_printf(&resp, ",\"cpu\":");
-    sb_json_string(&resp, cpu_s->name);
-    sb_printf(&resp, ",\"cpu_hz\":%u,\"mem_kb\":%u,\"video\":", cpu_s->rspeed, mem_size);
-    sb_json_string(&resp, video_get_internal_name(gfxcard[0]));
-    sb_printf(&resp, ",\"sound\":");
-    sb_json_string(&resp, sound_card_get_internal_name(sound_card_current[0]));
-
-    sb_printf(&resp, ",\"hdd\":[");
-    first = 1;
-    for (int i = 0; i < HDD_NUM; i++) {
-        if (hdd[i].bus_type == HDD_BUS_DISABLED)
-            continue;
-        sb_printf(&resp, "%s{\"index\":%d,\"file\":", first ? "" : ",", i);
-        sb_json_string(&resp, hdd[i].fn);
-        sb_printf(&resp, ",\"cylinders\":%u,\"heads\":%u,\"sectors\":%u}", hdd[i].tracks, hdd[i].hpc, hdd[i].spt);
-        first = 0;
+    sb_printf(&resp, "{\"ok\":true,\"value\":");
+    if (end[1] == '\0')
+        part->item(&resp, i);
+    else if (!info_field(&resp, part, i, end + 2)) {
+        snprintf(msg, sizeof(msg), "no such field in %s[%ld]", part->name, n);
+        respond_error(msg);
+        return;
     }
-    sb_printf(&resp, "],\"floppy\":[");
-    first = 1;
-    for (int i = 0; i < FDD_NUM; i++) {
-        if (!drives[i].image_path[0])
-            continue;
-        sb_printf(&resp, "%s{\"drive\":%d,\"file\":", first ? "" : ",", i);
-        sb_json_string(&resp, drives[i].image_path);
-        sb_printf(&resp, "}");
-        first = 0;
-    }
-    sb_printf(&resp, "],\"cdrom\":[");
-    first = 1;
-    for (int i = 0; i < CDROM_NUM; i++) {
-        if ((cdrom[i].bus_type == CDROM_BUS_DISABLED) || !cdrom[i].image_path[0])
-            continue;
-        sb_printf(&resp, "%s{\"drive\":%d,\"file\":", first ? "" : ",", i);
-        sb_json_string(&resp, cdrom[i].image_path);
-        sb_printf(&resp, "}");
-        first = 0;
-    }
-    sb_printf(&resp, "],\"serial\":[");
-    first = 1;
-    for (int i = 0; i < SERIAL_MAX; i++) {
-        serial_port_state_t *s = serial_ports[i];
-        if (!com_ports[i].enabled)
-            continue;
-        sb_printf(&resp, "%s{\"port\":%d,\"device\":", first ? "" : ",", i + 1);
-        sb_json_string(&resp, com_ports[i].device ? char_get_device(com_ports[i].device)->internal_name : "none");
-        if (com_ports[i].char_port.attached)
-            sb_printf(&resp, ",\"baud\":%u,\"data_bits\":%u,\"parity\":%u,\"stop_bits\":%u",
-                      com_ports[i].char_port.com.baud, com_ports[i].char_port.com.data_bits,
-                      com_ports[i].char_port.com.parity, com_ports[i].char_port.com.stop_bits);
-        if (s) {
-            sb_printf(&resp, ",\"pos\":%llu,\"oldest\":%llu,\"last_ms\":%llu,\"pending\":%d",
-                      (unsigned long long) s->out_pos, (unsigned long long) serial_oldest(s),
-                      (unsigned long long) s->out_last_ms, s->in_count);
-            sb_serial_lines(&resp, s);
-        }
-        sb_printf(&resp, "}");
-        first = 0;
-    }
-    sb_printf(&resp, "]");
-#ifdef USE_GDBSTUB
-    sb_printf(&resp, ",\"gdbstub_port\":%d", gdbstub_port);
-#endif
-    sb_printf(&resp, ",\"hard_resets\":%u,\"soft_resets\":%u,\"last_reset_ms\":%llu,\"speed_percent\":%d,"
-                     "\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"w\":%d,\"h\":%d}",
-              hard_resets, soft_resets, (unsigned long long) last_reset_ms, speed_percent,
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false",
-              dopause ? "true" : "false", frame_w, frame_h);
+    sb_printf(&resp, "}");
 }
 
 /* svgaregs: the primary SVGA card's own registers, read straight from its
@@ -1127,6 +1524,8 @@ static uint32_t     itr_gave_up;      /* calls given up since on or clear */
 static uint32_t    *itr_count[256];   /* per traced vector: calls per AH */
 static itr_wait_t   itr_wait[ITR_PENDING];
 static uint64_t     itr_tsc0;
+static uint64_t     itr_tsc_off;        /* elapsed time before the current tsc epoch */
+static uint64_t     itr_tsc_last;       /* newest record's time */
 static uint32_t     itr_timeout = 1000; /* emulated ms a call may take; 0: no limit */
 static int          itr_ncap;         /* pointers captured: segment, register, length */
 static x86seg      *itr_cap_seg[ITR_CAPTURES];
@@ -1135,12 +1534,25 @@ static int          itr_cap_len[ITR_CAPTURES];
 static int          itr_cap_total;
 static char         itr_cap_name[ITR_CAPTURES][8]; /* "ds:dx" */
 
+/* Continue the recorded times from the newest record when the timestamp
+   counter may have jumped backwards (a hard reset zeroes it in
+   timer_init(); the guest can write it via WRMSR). Same rebase the iolog
+   does, for the inttrace's call/return times. */
+static void
+itr_rebase(void)
+{
+    itr_tsc_off = itr_tsc_last;
+    itr_tsc0    = (uint64_t) tsc;
+}
+
 static void
 itr_clear(void)
 {
     itr_next               = 0;
     itr_gave_up            = 0;
     automation_int_pending = 0;
+    itr_tsc_off            = 0;
+    itr_tsc_last           = 0;
     itr_tsc0               = (uint64_t) tsc;
     for (int v = 0; v < 256; v++) {
         if (itr_count[v])
@@ -1214,11 +1626,14 @@ automation_int_enter(uint8_t vector)
     r = &itr_ring[itr_next & (ITR_RING - 1)];
     memset(r, 0, sizeof(*r));
     cpu_386_flags_rebuild();
+    if ((uint64_t) tsc < itr_tsc0)
+        itr_rebase();
     r->seq     = itr_next;
     r->vector  = vector;
     r->mode    = mode;
     r->depth   = automation_int_pending;
-    r->call_tsc = (uint64_t) tsc - itr_tsc0;
+    r->call_tsc  = itr_tsc_off + ((uint64_t) tsc - itr_tsc0);
+    itr_tsc_last = r->call_tsc;
     r->ms      = (uint32_t) emu_ms;
     r->eflags  = (cpu_state.eflags << 16) | cpu_state.flags;
     for (int k = 0; k < 8; k++)
@@ -1288,8 +1703,11 @@ automation_int_check(void)
             continue;
         if ((r = itr_rec(w->seq))) {
             cpu_386_flags_rebuild();
+            if ((uint64_t) tsc < itr_tsc0)
+                itr_rebase();
             r->state      = ITR_RETURNED;
-            r->ret_tsc    = (uint64_t) tsc - itr_tsc0;
+            r->ret_tsc    = itr_tsc_off + ((uint64_t) tsc - itr_tsc0);
+            itr_tsc_last  = r->ret_tsc;
             r->ret_ms     = (uint32_t) emu_ms;
             r->ret_eflags = (cpu_state.eflags << 16) | cpu_state.flags;
             for (int k = 0; k < 7; k++)
@@ -1324,13 +1742,42 @@ automation_int_check(void)
     }
 }
 
+/* I/O log time base (the log itself lives below, with the iolog command).
+   A record's time is iolog_off + (tsc - iolog_tsc0), so the times can
+   continue across a discontinuity of the CPU's timestamp counter;
+   automation_reset() rebases them on a hard reset. */
+static uint64_t iolog_tsc0; /* tsc the current epoch's times are relative to */
+static uint64_t iolog_off;  /* elapsed time before the current epoch */
+static uint64_t iolog_last; /* elapsed time of the newest record */
+
+/* Continue the recorded times from the newest record when the timestamp
+   counter may have jumped backwards: a hard reset zeroes it in timer_init()
+   (pc_reset_hard_init() runs that before resetx86() reaches
+   automation_reset()), and the guest can write it via WRMSR
+   (timer_set_new_tsc()). */
+static void
+iolog_rebase(void)
+{
+    iolog_off  = iolog_last;
+    iolog_tsc0 = (uint64_t) tsc;
+}
+
 void
 automation_reset(int hard)
 {
     itr_give_up(0);
-    if (hard)
+    if (hard) {
         hard_resets++;
-    else
+        /* Keep the iolog's and the inttrace's recorded times monotonic
+           across the reset: rebase them if the timestamp counter went back
+           past their base (timer_init() zeroed it earlier in this reset). A
+           chipset reset line leaves tsc running, and then there is nothing
+           to rebase. */
+        if ((uint64_t) tsc < iolog_tsc0)
+            iolog_rebase();
+        if ((uint64_t) tsc < itr_tsc0)
+            itr_rebase();
+    } else
         soft_resets++;
     last_reset_ms = emu_ms;
 }
@@ -2781,6 +3228,229 @@ cmd_inttrace(int argc, char **argv)
                       "read [<from> [<max>]] | counts");
 }
 
+/* ---- I/O log ---- */
+
+/* Every port access the guest makes to the ports asked for (iolog on), with
+   its emulated time: the order POST and a mode set program the chip in.
+   io.c's outb()/outw()/outl() and inb()/inw()/inl() record the access once
+   dispatch is done, so the value read and whether any handler took it are
+   known; outw()/outl() log once with the access's real size, not once per
+   byte of their fallback, and a word or doubleword access is logged when any
+   byte port it covers is in the filter. Memory-mapped registers (MMIO windows,
+   PCI BARs) don't go through io.c and aren't logged. Logging charges no cycles
+   and touches no device state, so a run with the log on behaves the same as
+   one with it off.
+
+   Beige: several processors may run at the same time, each on a host thread,
+   and all of them log. The big lock (cpu_lock.h) puts them in order: io.c
+   holds it for the whole of a port access, so the records are in the order
+   the accesses reached the devices, and the emulation thread holds it while
+   it runs a command. Only the threads that run a processor log: the Qt memory
+   viewer's peek and poke, from the UI thread, are not the guest's. */
+#define IOLOG_RING        65536 /* records kept; a power of two */
+#define IOLOG_READ_MAX    1024  /* records an iolog read returns by default */
+#define IOLOG_RECSIZE     24    /* bytes of a record on the wire */
+
+#define IOLOG_F_READ      0x01
+#define IOLOG_F_UNCLAIMED 0x02 /* no handler took the access */
+#define IOLOG_F_SMM       0x04
+#define IOLOG_F_CPU_SHIFT 4    /* bits 4-7: the processor that made the access */
+
+typedef struct {
+    uint32_t seq; /* record number, from 0 at iolog on or clear */
+    uint64_t tsc; /* CPU cycles since iolog on or clear */
+    uint16_t port;
+    uint8_t  size;  /* 1, 2, 4 */
+    uint8_t  flags; /* IOLOG_F_* */
+    uint32_t val;
+    uint16_t seg_cs;
+    uint16_t eip; /* low 16 bits of EIP */
+} iolog_rec_t;
+
+int                 automation_io_on;
+int                 automation_io_reads;
+uint8_t             automation_io_ports[8192]; /* bitmap of the ports logged */
+static iolog_rec_t *iolog_ring;
+static uint32_t     iolog_next;
+
+static void
+iolog_clear(void)
+{
+    iolog_next = 0;
+    iolog_off  = 0;
+    iolog_last = 0;
+    iolog_tsc0 = (uint64_t) tsc;
+}
+
+/* Any byte port of a port..port+size-1 access in the filter? Called only
+   when the log is on (the macros in automation.h check automation_io_on
+   first). */
+int
+automation_io_range_logged(uint16_t port, int size)
+{
+    for (int i = 0; i < size; i++) {
+        const uint16_t p = (uint16_t) (port + i);
+
+        if (automation_io_ports[p >> 3] & (1 << (p & 7)))
+            return 1;
+    }
+    return 0;
+}
+
+void
+automation_io_log(uint16_t port, int size, uint32_t val, int write, int found)
+{
+    BQL_SCOPE();
+    iolog_rec_t *r;
+    uint64_t     now = cpu_tsc;
+
+    /* Not a processor's thread: the debugger's peek and poke. */
+    if ((!is_cpu_thread && !cpu_lock_in_turn) || !iolog_ring)
+        return;
+    /* The counter went back past the log's base (a hard reset zeroed it
+       between timer_init() and this record, or the guest wrote it via
+       WRMSR): rebase so the times stay monotonic. A WRMSR that lands above
+       the base but below the newest record can still move a time back.
+       Another processor than the first has a time of its own, which may be a
+       little behind the machine's: that is no reason to rebase. */
+    if (now < iolog_tsc0) {
+        if (cpu_smp_current == 0)
+            iolog_rebase();
+        else
+            now = iolog_tsc0;
+    }
+
+    r = &iolog_ring[iolog_next & (IOLOG_RING - 1)];
+
+    r->seq    = iolog_next;
+    r->tsc    = iolog_off + (now - iolog_tsc0);
+    r->port   = port;
+    r->size   = size;
+    r->flags  = (write ? 0 : IOLOG_F_READ) | (found ? 0 : IOLOG_F_UNCLAIMED) | (in_smm ? IOLOG_F_SMM : 0) |
+                (cpu_smp_current << IOLOG_F_CPU_SHIFT);
+    r->val    = val;
+    r->seg_cs = CS;
+    /* The start of the instruction that made the access, not the next one.
+       Under the dynarec this is the start of the translated block, so every
+       write in one block shares it, like the timestamp. */
+    r->eip     = cpu_state.oldpc & 0xffff;
+    if (r->tsc > iolog_last)
+        iolog_last = r->tsc;
+    iolog_next++;
+}
+
+/* One record, little-endian, as the doc lays it out. */
+static void
+sb_iolog_rec(strbuf_t *sb, const iolog_rec_t *r)
+{
+    sb_le(sb, r->seq, 4);
+    sb_le(sb, r->tsc, 8);
+    sb_le(sb, r->port, 2);
+    sb_le(sb, r->size, 1);
+    sb_le(sb, r->flags, 1);
+    sb_le(sb, r->val, 4);
+    sb_le(sb, r->seg_cs, 2);
+    sb_le(sb, r->eip, 2);
+}
+
+/* One port or port range argument ("3c4", "3c4-3c5"), in hex. */
+static int
+iolog_parse_port(const char *arg, uint32_t *from, uint32_t *to)
+{
+    char         *end;
+    unsigned long f = strtoul(arg, &end, 16);
+    unsigned long t = f;
+
+    if (end == arg)
+        return 0;
+    if (*end == '-') {
+        char *end2;
+
+        t = strtoul(end + 1, &end2, 16);
+        if ((end2 == end + 1) || *end2)
+            return 0;
+    } else if (*end)
+        return 0;
+    if ((f > 0xffff) || (t > 0xffff) || (f > t))
+        return 0;
+    *from = f;
+    *to   = t;
+    return 1;
+}
+
+/* iolog on [<port>|<from>-<to>]... [reads] | off | clear | read [<from> [<max>]] */
+static void
+cmd_iolog(int argc, char **argv)
+{
+    BQL_SCOPE();
+
+    if (!strcmp(argv[1], "on")) {
+        uint8_t ports[8192] = { 0 };
+        int     reads       = 0;
+        int     any         = 0;
+
+        for (int a = 2; a < argc; a++) {
+            uint32_t from, to;
+
+            if (!strcasecmp(argv[a], "reads")) {
+                reads = 1;
+                continue;
+            }
+            if (!iolog_parse_port(argv[a], &from, &to)) {
+                respond_error("usage: iolog on [<port>|<from>-<to>]... [reads]; ports in hex (3c4 3c4-3c5)");
+                return;
+            }
+            for (uint32_t p = from; p <= to; p++)
+                ports[p >> 3] |= 1 << (p & 7);
+            any = 1;
+        }
+        if (!any)
+            memset(ports, 0xff, sizeof(ports)); /* no ports: all of them */
+        if (!iolog_ring)
+            iolog_ring = calloc(IOLOG_RING, sizeof(iolog_rec_t));
+        if (!iolog_ring) {
+            respond_error("out of memory");
+            return;
+        }
+        memcpy(automation_io_ports, ports, sizeof(ports));
+        automation_io_reads = reads;
+        iolog_clear();
+        automation_io_on = 1;
+        resp.len         = 0;
+        sb_printf(&resp, "{\"ok\":true,\"reads\":%s,\"recsize\":%d,\"ms\":%llu,\"held\":%s}",
+                  reads ? "true" : "false", IOLOG_RECSIZE, (unsigned long long) emu_ms, is_held() ? "true" : "false");
+    } else if (!strcmp(argv[1], "off")) {
+        automation_io_on    = 0;
+        automation_io_reads = 0;
+        respond_ok_time();
+    } else if (!strcmp(argv[1], "clear")) {
+        iolog_clear();
+        respond_ok_time();
+    } else if (!iolog_ring) {
+        respond_error("iolog: the log was never turned on");
+    } else if (!strcmp(argv[1], "read")) {
+        /* Records from number from (or the oldest still kept) on, at most
+           max, oldest first. */
+        uint32_t from  = (argc >= 3) ? strtoul(argv[2], NULL, 0) : 0;
+        uint32_t max   = (argc >= 4) ? strtoul(argv[3], NULL, 0) : IOLOG_READ_MAX;
+        uint32_t first = (iolog_next > IOLOG_RING) ? (iolog_next - IOLOG_RING) : 0;
+        uint32_t start = (from < first) ? first : from;
+        uint32_t n     = (start < iolog_next) ? (iolog_next - start) : 0;
+
+        if (n > max)
+            n = max;
+        resp.len = 0;
+        sb_printf(&resp, "{\"ok\":true,\"on\":%s,\"reads\":%s,\"next\":%u,\"first\":%u,\"start\":%u,\"count\":%u,"
+                         "\"lost\":%u,\"recsize\":%d,\"data\":\"",
+                  automation_io_on ? "true" : "false", automation_io_reads ? "true" : "false", iolog_next, first,
+                  start, n, (start > from) ? (start - from) : 0, IOLOG_RECSIZE);
+        for (uint32_t k = 0; k < n; k++)
+            sb_iolog_rec(&resp, &iolog_ring[(start + k) & (IOLOG_RING - 1)]);
+        sb_printf(&resp, "\"}");
+    } else
+        respond_error("usage: iolog on [<port>|<from>-<to>]... [reads] | off | clear | read [<from> [<max>]]");
+}
+
 static void
 handle_request(char *line)
 {
@@ -3139,8 +3809,10 @@ handle_request(char *line)
             thread_release_mutex(frame_mutex);
         } else
             respond_error("usage: record start <interval_ms> [<dir>] | record stop | record pull [<max_frames>]");
-    } else if (!strcmp(argv[0], "info")) {
+    } else if (!strcmp(argv[0], "info") && (argc == 1)) {
         cmd_info();
+    } else if (!strcmp(argv[0], "info") && (argc == 2)) {
+        cmd_info_part(argv[1]);
     } else if (!strcmp(argv[0], "svgaregs") && (argc == 1)) {
         cmd_svgaregs();
     } else if (!strcmp(argv[0], "text")) {
@@ -3208,6 +3880,8 @@ handle_request(char *line)
         free(buf);
     } else if (!strcmp(argv[0], "inttrace") && (argc >= 2)) {
         cmd_inttrace(argc, argv);
+    } else if (!strcmp(argv[0], "iolog") && (argc >= 2)) {
+        cmd_iolog(argc, argv);
     } else if (!strcmp(argv[0], "ior") && ((argc == 3) || (argc == 4))) {
         uint32_t port  = strtoul(argv[1], NULL, 0);
         int      width = atoi(argv[2]);
@@ -3505,6 +4179,29 @@ handle_request(char *line)
                 respond_error("cannot load the image; the log says why");
         } else
             respond_error("usage: mo load <drive> <path> | mo eject <drive>");
+    } else if (!strcmp(argv[0], "tape") && (argc >= 3)) {
+        /* tape load <drive> <path> | tape eject <drive> */
+        char      *end;
+        const long id = strtol(argv[2], &end, 0);
+        if ((end == argv[2]) || *end || (id < 0) || (id >= TAPE_NUM)) {
+            respond_error("bad drive");
+        } else if (!strcmp(argv[1], "eject")) {
+            if (media_eject(MEDIA_TAPE, (int) id) != MEDIA_OK)
+                respond_error("no drive");
+            else
+                respond_ok_time();
+        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
+            const media_result_t ret = media_mount(MEDIA_TAPE, (int) id, rest[3], 0, NULL);
+            if (ret == MEDIA_OK)
+                respond_ok_time();
+            else if (ret == MEDIA_ERR_PLAYLIST)
+                respond_error("cannot read the playlist, or it lists no images");
+            else if (ret == MEDIA_ERR_NO_DEVICE)
+                respond_error("no drive");
+            else
+                respond_error("cannot load the image; the log says why");
+        } else
+            respond_error("usage: tape load <drive> <path> | tape eject <drive>");
     } else if (!strcmp(argv[0], "cart") && (argc >= 3)) {
         /* cart load <slot> <path> | cart eject <slot>: a PCjr/JX cartridge, as the
            media menu's (the machine resets, as on a real one) */
@@ -3539,6 +4236,20 @@ handle_request(char *line)
             }
         } else
             respond_error("usage: pccard <a-d> eject | card <internal name>");
+    } else if (!strcmp(argv[0], "net") && (argc == 4) && !strcmp(argv[1], "link") &&
+               (!strcmp(argv[3], "on") || !strcmp(argv[3], "off"))) {
+        /* net link <card> on|off: "Connected" in the network card's status bar menu */
+        char     *end;
+        const long id = strtol(argv[2], &end, 0);
+        const int on = !strcmp(argv[3], "on");
+        if ((end == argv[2]) || *end || (id < 0) || (id >= NET_CARD_MAX) || !network_dev_available((int) id))
+            respond_error("no such network card");
+        else {
+            network_connect((int) id, on);
+            ui_sb_update_icon_state(SB_NETWORK | (int) id, !on);
+            config_save();
+            respond_ok_time();
+        }
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();
@@ -3568,7 +4279,11 @@ handle_request(char *line)
         complete();
         plat_power_off();
         return;
-    } else if (!strcmp(argv[0], "quit") && (argc == 2) && !strcmp(argv[1], "soft")) {
+    } else if (!strcmp(argv[0], "quit") && (argc == 3) && !strcmp(argv[1], "soft")
+               && !strcmp(argv[2], "strict") && (machine_power_button_type() < 0)) {
+        respond_error("this machine has no power button");
+    } else if (!strcmp(argv[0], "quit") && ((argc == 2) || ((argc == 3) && !strcmp(argv[2], "strict")))
+               && !strcmp(argv[1], "soft")) {
         respond_ok_time();
         complete();
         /* Commands run on the CPU thread, at a safe point (automation_poll()). */
@@ -4107,6 +4822,11 @@ automation_close(void)
 #endif
     if (use_tcp)
         remove(automation_token_file);
+
+    /* The records are not freed: another processor's thread may still be
+       stopping, with an access in progress. */
+    automation_io_on    = 0;
+    automation_io_reads = 0;
 }
 
 void

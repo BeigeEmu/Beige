@@ -483,7 +483,9 @@ joystick_get_pov_name(int js, int id)
 const device_t *
 joystick_get_usb_device(int js)
 {
-    return joysticks[js].joystick->usb_device[0];
+    if ((js >= 0) && (js < (int) (sizeof(joysticks) / sizeof(joysticks[0]))) && joysticks[js].joystick)
+        return joysticks[js].joystick->usb_device[0];
+    return NULL;
 }
 
 /* 3 or 6 for a Mega Drive control pad, 0 for all others */

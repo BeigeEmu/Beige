@@ -101,14 +101,13 @@ static int       nr_misaligned;
 
 int        timing_misaligned;
 int        timing_misaligned_x87_state;
-int        cpu_block_end;
 int        fpu_type = FPU_INTERNAL;
 int        fpu_softfloat;
-uint32_t   easeg;
-cpu_state_t cpu_state;
-fpu_state_t fpu_state;
-uintptr_t   readlookup2[2097152];
-uintptr_t   writelookup2[1048576];
+cpu_state_t cpu_states[1];
+
+/* The processor's TLB: cpu_state points to it. */
+static uintptr_t tlb_read[2097152];
+static uintptr_t tlb_write[1048576];
 
 static void
 charge(uint32_t addr, uint32_t mask)
@@ -210,19 +209,12 @@ void     writememql_nh(uint32_t addr, uint64_t val) { writememql(addr, val); }
 /* The rest of what the opcode tables in x87_ops.h reach. None of it runs on
    the paths below except the tag word and control word helpers, whose values
    do not move the charge. */
-cpu_events_t cpu_events;
-uint32_t    *eal_r;
-uint32_t    *eal_w;
 double       exp_pow_table[0x800];
-int          fpu_ignne;
 int          is286 = 1;
 int          is486 = 1;
 int          isibm486;
-uint8_t      x87_sf_written;
 uint8_t      znptable8[256];
 /* What GCC also emits at -O0: the instruction-fetch helpers in 386_common.h. */
-uint32_t     pccache;
-uint8_t     *pccache2;
 int          opcode_length[256];
 int          mem_a20_reset_line;
 int          mem_a20_reset_line_fetch;
@@ -265,8 +257,7 @@ void     x87_ferr_clear(void) { }
 void     x87_ferr_raised(UNUSED(int was_es), UNUSED(uint16_t unmasked), UNUSED(uint16_t op)) { }
 void     x87_ferr_store_done(void) { }
 void     x87_ferr_store_hold(UNUSED(int was_es), UNUSED(uint16_t unmasked)) { }
-uint16_t x87_ferr_store_unmasked;
-int      x87_ferr_store_was_es;
+int      x87_ferr_store_held(void) { return x87_ferr_store_unmasked != 0; }
 uint16_t x87_gettag(void) { return 0xffff; }
 uint16_t x87_initial_control_word(void) { return 0x037f; }
 int      x87_legacy_divide(UNUSED(double *dest), UNUSED(double numerator), UNUSED(double denominator), UNUSED(int empty)) { return 0; }
@@ -301,6 +292,8 @@ static void
 reset_cpu(int tm, int tm_state)
 {
     memset(&cpu_state, 0, sizeof(cpu_state));
+    readlookup2                    = tlb_read;
+    writelookup2                   = tlb_write;
     cpu_state.ea_seg               = &cpu_state.seg_ds;
     cpu_state.seg_ds.base          = 0;
     cpu_state.seg_ds.limit         = 0xffff;
@@ -374,7 +367,7 @@ main(void)
 {
     /* Every access takes the slow function, where the charge is made. */
     for (uint32_t i = 0; i <= ((RAM_BASE + RAM_SIZE) >> 12); i++)
-        readlookup2[i] = writelookup2[i] = (uintptr_t) LOOKUP_INV;
+        tlb_read[i] = tlb_write[i] = (uintptr_t) LOOKUP_INV;
 
     for (size_t i = 0; i < (sizeof(pairs) / sizeof(pairs[0])); i++) {
         const pair_t *p = &pairs[i];
