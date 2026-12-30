@@ -18,6 +18,16 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/codegen
         )
         target_compile_definitions(codegen_shift_cl_tests PRIVATE USE_DYNAREC)
+        # Beige: where codegen_ir_compile() sends the jumps inside a block.
+        add_executable(codegen_ir_jump_tests
+            codegen_ir_jump_test.cpp
+            codegen_ir_jump_stubs.c
+            ../../src/codegen/codegen_ir.c
+        )
+        target_include_directories(codegen_ir_jump_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/codegen
+        )
+        target_compile_definitions(codegen_ir_jump_tests PRIVATE USE_DYNAREC)
     endif()
     add_executable(x87_fistp_tests x87_fistp_test.cpp ../../src/cpu/x87_ferr.c)
     add_executable(x87_fistp_new_tags_tests x87_fistp_test.cpp ../../src/cpu/x87_ferr.c)
@@ -25,11 +35,12 @@ if(BUILD_TESTING)
     add_executable(cpu_tr_tlb_tests cpu_tr_tlb_test.cpp ../../src/cpu/cpu_tr_tlb.c)
     set(cpu_test_targets cpu_interrupt_tests codegen_reuse_tests x87_fistp_tests x87_fistp_new_tags_tests cpu_tr_tlb_tests)
     if(TARGET codegen_shift_cl_tests)
-        list(APPEND cpu_test_targets codegen_shift_cl_tests)
+        list(APPEND cpu_test_targets codegen_shift_cl_tests codegen_ir_jump_tests)
     endif()
     beige_test_cpu_shim(cpu_interrupt_tests)
     if(TARGET codegen_shift_cl_tests)
         beige_test_cpu_shim(codegen_shift_cl_tests)
+        beige_test_cpu_shim(codegen_ir_jump_tests)
     endif()
     # The emulator sources these link (pic.c, the codegen ops) call much the
     # tests never reach: link-time optimisation drops it (MinGW's ld still wants every
@@ -37,6 +48,7 @@ if(BUILD_TESTING)
     set_target_properties(cpu_interrupt_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     if(TARGET codegen_shift_cl_tests)
         set_target_properties(codegen_shift_cl_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+        set_target_properties(codegen_ir_jump_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
     foreach(target ${cpu_test_targets})
         target_include_directories(${target} PRIVATE

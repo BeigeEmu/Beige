@@ -104,6 +104,15 @@ in a block, and verify a local zero-count branch and conservative lazy-flag
 state at the join. Carry rotates retain their existing fallback.
 These are IR-generation checks, not generated-code execution tests.
 
+# Dynarec jumps inside a block
+
+Build `codegen_ir_jump_tests` with `BUILD_TESTING=ON` and `DYNAREC=ON`, then run
+`ctest --test-dir build -R '^CodegenIrJump\.' --output-on-failure`.
+The tests compile blocks of jumps with the production `codegen_ir_compile()`
+and a backend that only records where each jump is sent: jumps that share a
+target, jumps to the block's end, a jump whose target is itself a jump, and
+every block of six uops. They do not execute generated code.
+
 # MMU page translation
 
 Build `mmu_translation_tests` with `BUILD_TESTING=ON`, then run
