@@ -1000,8 +1000,14 @@ cpu_machine_base_package(int machine)
         case MACHINE_TYPE_386DX_486:
             return CPU_PKG_386DX | CPU_PKG_386DX_DESKPRO386;
         default:
-            return machines[machine].cpu.package;
+            break;
     }
+
+    /* A Socket 1 processor fits Socket 3 as well, as in cpu_is_eligible(): the
+       486s are the base series there, not the Pentium OverDrive. */
+    const uint32_t package = machines[machine].cpu.package;
+
+    return (package & CPU_PKG_SOCKET3) ? (package | CPU_PKG_SOCKET1) : package;
 }
 
 /* True when the family belongs to the machine's base series, which is derived
@@ -1010,10 +1016,8 @@ cpu_machine_base_package(int machine)
 uint8_t
 cpu_family_is_base(const cpu_family_t *cpu_family, int machine)
 {
-    const uint32_t packages = machines[machine].cpu.package;
-    const uint32_t base     = cpu_machine_base_package(machine);
-
-    return (cpu_family->package & packages) && (cpu_family->package & base);
+    /* Whether the machine takes the family at all is for cpu_family_is_eligible(). */
+    return !!(cpu_family->package & cpu_machine_base_package(machine));
 }
 
 void
