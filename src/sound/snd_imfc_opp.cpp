@@ -150,8 +150,8 @@ public:
         ensure_buffer(frames);
         update_to(frames);
         for (uint32_t i = 0; i < frames; i++) {
-            buf[i * 2] += m_buffer[i * 2];
-            buf[i * 2 + 1] += m_buffer[i * 2 + 1];
+            buf[i * 2] += output_level(m_buffer[i * 2]);
+            buf[i * 2 + 1] += output_level(m_buffer[i * 2 + 1]);
         }
         m_buffer_pos = 0;
         std::fill(m_buffer.begin(), m_buffer.end(), 0);
@@ -210,6 +210,15 @@ public:
     }
 
 private:
+    /* +7 dB (x 573/256), which makes the card as loud as the high-level one it
+       falls back to without its ROM (median of 112 single notes), and the end
+       of the 16-bit range for the loudest. */
+    static int32_t
+    output_level(int32_t sample)
+    {
+        return (int32_t) std::clamp<int64_t>(((int64_t) sample * 573) / 256, -32768, 32767);
+    }
+
     uint32_t
     now() const
     {
