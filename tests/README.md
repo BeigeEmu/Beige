@@ -438,3 +438,10 @@ variant selectors, the None ROM address, and board operation without a mapping.
 These check the documented functional subset; they are not a conformance claim
 for every WD33C93B target-mode command, queued concurrent I/O, or nanosecond
 bus timing.
+
+# Tape drives
+
+`fdd_tape_tests` (`ctest -R '^fdd_tape$'`) checks that a floppy tape drive is
+timed with the data rate of its controller. `scsi_tape_tests` (`-R
+'^scsi_tape$'`, not on Windows) writes to a SCSI tape kept in a file and to one
+that is a block device.
