@@ -438,3 +438,13 @@ variant selectors, the None ROM address, and board operation without a mapping.
 These check the documented functional subset; they are not a conformance claim
 for every WD33C93B target-mode command, queued concurrent I/O, or nanosecond
 bus timing.
+
+# PC-98
+
+Build `tests/all` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build --output-on-failure -R '^(pc98_|PC98_118_DeviceConfig$|Upd7220$|sc98$|wd33c93b$)'`.
+`Upd7220` checks the model-specific reset, cursor and write-mask behaviour of
+the uPD7220, uPD7220A and uPD72020, extended addressing, external sync and
+dual-port VRAM timing; `pc98_graphics` checks both GDCs of each PC-98 model
+with the character generator, EGC and PEGC. `pc98_bios_patch_sasi_rom` exists
+only when `roms/machines/pc9801/sasi.rom` is there at configure time.
