@@ -1890,8 +1890,11 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
     dev->bci.prim_vert_dwords = savage2000_draw_dwords((cmd & ~0x00ff0000) | 0x00010000);
     dev->bci.prim_dword       = 0;
     dev->bci.skip_count       = count;
-    if (!(cmd & 0x01000000))
+    /* Bit 24: more of the primitive follows in the next command (the drivers cut a long strip or fan
+       into pieces of 60 or 96 vertices, and set it on all but the last). */
+    if (!dev->s2k_more)
         dev->nvtx = 0;
+    dev->s2k_more = !!(cmd & 0x01000000);
     if (dev->s2k_sets != ((~cmd >> 7) & 0xf)) {
         dev->s2k_sets     = (~cmd >> 7) & 0xf;
         dev->s2k_3d_dirty = 1;

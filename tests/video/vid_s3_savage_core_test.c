@@ -2677,7 +2677,7 @@ s3d_f(float f)
 static void
 s3d_draw(int type, const s3d_vtx_t *p, int n)
 {
-    s3_savage_bci_write(v, 0x80000664u | ((uint32_t) type << 25) | ((uint32_t) n << 16));
+    s3_savage_bci_write(v, 0x80000664u | ((uint32_t) (type & 3) << 25) | ((uint32_t) (type & 0x100) << 16) | ((uint32_t) n << 16));
     for (int i = 0; i < n; i++) {
         const uint32_t d[10] = { s3d_f(p[i].x), s3d_f(p[i].y), s3d_f(p[i].z), s3d_f(p[i].w), p[i].c, p[i].s,
                                  s3d_f(p[i].u), s3d_f(p[i].v), s3d_f(p[i].u1), s3d_f(p[i].v1) };
@@ -2947,6 +2947,20 @@ test_savage2000_3d(void)
         s3d_clear(0, 0);
         s3d_draw(2, f, 4);
         CHECK(s3d_get(44, 20) == 0xffffffffu && s3d_get(20, 44) == 0xff0000ffu, "flat fan: %08x %08x", s3d_get(44, 20), s3d_get(20, 44));
+        /* A strip and a fan in two pieces, the first marked; what follows the last piece starts anew. */
+        for (int type = 1; type < 3; type++) {
+            const s3d_vtx_t *p = (type == 1) ? q : f;
+
+            for (int cut = 1; cut < 4; cut++) {
+                s3d_clear(0, 0);
+                s3d_draw(type | 0x100, p, cut);
+                s3d_draw(type, p + cut, 4 - cut);
+                CHECK(s3d_get(20, 20) && s3d_get(44, 44) && s3d_get(44, 20) && s3d_get(20, 44), "type %d in two pieces, %d first", type, cut);
+                s3d_clear(0, 0);
+                s3d_draw(type, p, 2);
+                CHECK(!s3d_get(20, 20) && !s3d_get(44, 44), "type %d goes on after its last piece", type);
+            }
+        }
         /* OpenGL's pixel centres: the square goes from half a pixel further left and up. */
         s3d_reg(0x4164, 0xe40008c0u);
         s3d_clear(0, 0);
@@ -2972,12 +2986,12 @@ test_savage2000_3d(void)
             s3d_draw(0, r, 3);
             CHECK((s3d_get(20, 20) != 0) == (cull != 3), "culling %d, a counter-clockwise triangle", cull);
         }
-        /* A strip that goes on in a second command. */
+        /* A strip that goes on in a second command, its vertices without depth. */
         s3d_init(1);
         s3d_clear(0, 0);
-        s3d_draw(1, q, 2);
+        s3d_draw(1 | 0x100, q, 2);
         CHECK(s3d_get(20, 20) == 0, "two vertices draw nothing");
-        s3_savage_bci_write(v, 0x83020000u | 0x7f7u); /* X, Y and the diffuse colour are bits 3 clear */
+        s3_savage_bci_write(v, 0x82020000u | 0x7f7u); /* X, Y and the diffuse colour are bits 3 clear */
         for (int i = 2; i < 4; i++) {
             s3_savage_bci_write(v, s3d_f(q[i].x));
             s3_savage_bci_write(v, s3d_f(q[i].y));
@@ -2995,7 +3009,7 @@ test_savage2000_3d(void)
         CHECK(s3d_near(s3d_get(50, 25), 0xff003264u, 1), "Gouraud: %08x", s3d_get(50, 25));
     }
 
-    /* Vertices to be transformed by the chip draw nothing yet, and are passed over whole. */
+    /* Vertices for matrices of zeros draw nothing. */
     s3d_init(1);
     s3d_clear(0, 0);
     s3d_reg(0x4164, 0xe40048c1u);

@@ -595,6 +595,7 @@ typedef struct savage_t {
     uint32_t s4_pal_gen; /* counts the loads (the GPU lane's arena key) */
     int strip_odd;
     int      nvtx;
+    int      s2k_more; /* Savage2000: the primitive goes on in the next draw command */
     int      prim_count;
     savage_tex_t tex[2];
 
@@ -8976,6 +8977,7 @@ s3_savage_reset_regs(savage_t *dev)
     dev->s4_pal_loaded = 0;
     dev->s4_pal_dirty  = 0;
     dev->nvtx        = 0;
+    dev->s2k_more    = 0;
     dev->write_mask  = 0xffffffff;
     dev->read_mask   = 0xffffffff;
     dev->bci_ctrl    = 0;
