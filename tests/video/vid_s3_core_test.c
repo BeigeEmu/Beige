@@ -1094,7 +1094,7 @@ test_mode8(void)
 
     /* The board's clock through CR42 (Misc Output 3:2 = 11b; the Trio's own PLL takes SR12/13
        there): the line period as the old code has it for the same clock chip. */
-    BOTH(seq(0x08, 0x06); seq(0x12, 0x45); seq(0x13, 0x2a); seq(0x15, 0x02); seq(0x15, 0x00); out(0x3c2, 0x2f); crtc(0x42, 0x05));
+    BOTH(out(0x3c2, 0x2f); seq(0x08, 0x06); seq(0x12, 0x45); seq(0x13, 0x2a); seq(0x15, 0x02); seq(0x15, 0x00); crtc(0x42, 0x05));
     run_frames(1);
     compare_old("CR42 clock 5");
     BOTH(crtc(0x42, 0x02));
@@ -3253,6 +3253,57 @@ test_double(void)
     run_frames(1);
 }
 
+/* The clocks of the standard modes as the BIOSes program them: Misc Output 3-2 = 11b, SR12 and SR13, and SR15 bit 1
+   held, or a pulse of bit 5 before or after the clock is selected; then back to the two VGA clocks. */
+static void
+test_mode_clocks(void)
+{
+    /* 25.2, 28.3, 31.5, 36, 40, 44.9, 50, 65, 75, 78.75, 94.5, 108 and 135 MHz, about: M, N, R */
+    static const uint8_t sets[][3] = {
+        { 95, 4, 3 }, { 77, 3, 3 }, { 64, 3, 2 }, { 8, 2, 0 }, { 43, 2, 2 }, { 23, 2, 1 }, { 40, 1, 2 },
+        { 107, 4, 2 }, { 40, 2, 1 }, { 20, 2, 0 }, { 64, 3, 1 }, { 28, 2, 0 }, { 64, 5, 0 }
+    };
+    char what[64];
+
+#define DOT(s) ((s)->vgacore ? ((vgacore_t *) (s)->vgacore)->dot_clock : (cpuclock * 4294967296.0 / (double) (s)->clock))
+#define DOT_IS(hz)                                                                                                        \
+    do {                                                                                                                  \
+        CHECK(fabs(DOT(sv) - (hz)) <= ((hz) * 0.001), "%s: the dot clock is %.0f Hz, not %.0f", what, DOT(sv), (hz));       \
+        if (twin)                                                                                                         \
+            CHECK(fabs(DOT(&twin->svga) - (hz)) <= ((hz) * 0.001), "%s: the old code's is %.0f Hz", what, DOT(&twin->svga)); \
+    } while (0)
+    BOTH(seq(0x08, 0x06); seq(0x14, 0x00); seq(0x18, 0x00); seq(0x15, 0x00));
+    for (int way = 0; way < 3; way++) {
+        for (unsigned i = 0; i < sizeof(sets) / sizeof(sets[0]); i++) {
+            const int    m  = sets[i][0];
+            const int    n  = sets[i][1];
+            const int    r  = sets[i][2];
+            const double hz = ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * 14318184.0;
+
+            snprintf(what, sizeof(what), "way %d, SR12/13 for %.2f MHz", way, hz / 1000000.0);
+            if (way < 2)
+                BOTH(out(0x3c2, 0x2f));
+            BOTH(seq(0x12, n | (r << 5)); seq(0x13, m));
+            if (way == 0)
+                BOTH(seq(0x15, 0x02));
+            else
+                BOTH(seq(0x15, 0x20); seq(0x15, 0x00));
+            if (way == 2)
+                BOTH(out(0x3c2, 0x2f));
+            DOT_IS(hz);
+            /* The VGA modes: 28.322 and 25.175 MHz. */
+            snprintf(what, sizeof(what), "way %d, the VGA clocks after %.2f MHz", way, hz / 1000000.0);
+            BOTH(out(0x3c2, 0x27); if (way) { seq(0x15, 0x20); seq(0x15, 0x00); });
+            DOT_IS(28322000.0);
+            BOTH(out(0x3c2, 0x23); if (way) { seq(0x15, 0x20); seq(0x15, 0x00); });
+            DOT_IS(25175000.0);
+        }
+        BOTH(seq(0x15, 0x00));
+    }
+#undef DOT_IS
+#undef DOT
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3290,6 +3341,8 @@ main(int argc, char **argv)
         test_io_map();
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        if (s3->chip >= S3_TRIO32)
+            test_mode_clocks();
         test_regs();
         test_locks();
         test_window();

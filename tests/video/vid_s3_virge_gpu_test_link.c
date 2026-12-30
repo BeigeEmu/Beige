@@ -47,6 +47,7 @@ always_log(const char *fmt, ...)
 STUB_DATA(cpu_states)
 #ifndef VIRGE_PLAIN_TEST
 STUB_DATA(cpuclock)
+STUB_DATA(tsc)
 #endif
 STUB_FUNC(ddc_close)
 STUB_FUNC(ddc_init)

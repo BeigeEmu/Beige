@@ -40,6 +40,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_s3_clkgen.h>
 #include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
@@ -438,12 +439,7 @@ typedef struct virge_t {
     int      ovl_k;    /* output lines since the last source line step */
     int      ovl_sy;   /* source line */
 
-    struct {
-        int n;
-        int r;
-        int m;
-        double freq;
-    } clock;
+    s3_clkgen_t clkgen;
 
     fifo_entry_t fifo[FIFO_SIZE];
     /* The FIFO thread writes fifo_read_idx and the emulation thread writes
@@ -987,6 +983,53 @@ s3_virge_update_bank(virge_t *virge, int chain4)
         svga->write_bank = svga->read_bank = virge->bank << 14;
 }
 
+static double
+s3_virge_pll(int n, int r, int m)
+{
+    return (((double) m + 2) / (((double) n + 2) * (double) (1 << r))) * 14318184.0;
+}
+
+/* The clock that SR12 and SR13 give. */
+static double
+s3_virge_dclk_pll(const virge_t *virge)
+{
+    const uint8_t *seqregs = virge->svga.seqregs;
+    int            r;
+
+    if (virge->chip >= S3_VIRGEGX2)
+        r = ((seqregs[0x12] >> 6) & 0x03) | ((seqregs[0x29] & 0x01) << 2);
+    else if ((virge->chip == S3_VIRGEVX) || (virge->chip == S3_VIRGEDX))
+        r = (seqregs[0x12] >> 5) & 0x07;
+    else
+        r = (seqregs[0x12] >> 5) & 0x03;
+
+    return s3_virge_pll(seqregs[0x12] & 0x1f, r, seqregs[0x13] & 0x7f);
+}
+
+/* The VX, the GX2 and the MX take the 25.175 and 28.322 MHz clocks from SR22-SR25 (not emulated: the clocks are
+   fixed here), so 3C2h leaves SR12 and SR13 alone. */
+static int
+s3_virge_has_vga_clock_regs(const virge_t *virge)
+{
+    return (virge->chip == S3_VIRGEVX) || VIRGE_IS_GX2_CORE(virge);
+}
+
+/* SR10-SR15, SR29 or 3C2h was written: load the PLLs if that asks for it. How the Trio3D/2X loads its
+   PLLs is not known: its clock follows SR12 and SR13 directly. */
+static void
+s3_virge_load_clocks(virge_t *virge, uint8_t miscout)
+{
+    const uint8_t *seqregs = virge->svga.seqregs;
+    const int      clk_sel = (miscout >> 2) & 3;
+
+    if (virge->chip == S3_TRIO3D2X)
+        return;
+
+    s3_clkgen_load(&virge->clkgen, seqregs, (clk_sel == 2) ? 0 : clk_sel, s3_virge_dclk_pll(virge),
+                   s3_virge_pll(seqregs[0x10] & 0x1f, (seqregs[0x10] >> 5) & 0x03, seqregs[0x11] & 0x7f),
+                   s3_virge_has_vga_clock_regs(virge));
+}
+
 /* Decode the I/O ports as PCI COMMAND bit 0 and 3C3h select. With the VGA disabled, 3C3h stays decoded so that it
    can be enabled again. The serial port is not a VGA port and has only its own enable. */
 static void
@@ -1034,6 +1077,11 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 0x3c2:
+            if (virge->core)
+                vgacore_catch_up(svga);
+            if ((virge->chip != S3_TRIO3D2X) && !s3_virge_has_vga_clock_regs(virge))
+                s3_clkgen_fixed_values(svga->seqregs, (val >> 2) & 3);
+            s3_virge_load_clocks(virge, val);
             if (virge->core) {
                 /* The core maps the window anew for miscellaneous output bit 1, from GR06 alone as well. */
                 old = svga->miscout;
@@ -1070,7 +1118,10 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
             if (virge->core && (svga->seqaddr > 4))
                 vgacore_catch_up(svga);
             if (svga->seqaddr >= 0x10) {
+                s3_clkgen_count(&virge->clkgen, svga->seqregs);
                 svga->seqregs[svga->seqaddr] = val;
+                if ((svga->seqaddr <= 0x15) || (svga->seqaddr == 0x29))
+                    s3_virge_load_clocks(virge, svga->miscout);
                 /* The Trio3D/2X: SR1B bit 4 is the DAC's 8-bit mode (the old code takes it in
                    s3_virge_recalctimings()). */
                 if (virge->core && (virge->chip == S3_TRIO3D2X) && (svga->seqaddr == 0x1b))
@@ -1412,6 +1463,8 @@ s3_virge_in(uint16_t addr, void *priv)
                    panel is at once once SR31 bit 4 turns the panel off (S3's own MX BIOS
                    waits for it). */
                 ret = (svga->seqregs[0x46] & ~0x40) | ((svga->seqregs[0x31] & 0x10) ? 0x00 : 0x40);
+            else if (((svga->seqaddr == 0x16) || (svga->seqaddr == 0x17)) && (virge->chip != S3_TRIO3D2X))
+                ret = s3_clkgen_count_read(&virge->clkgen, svga->seqregs, svga->seqaddr);
             else if (svga->seqaddr >= 8)
                 ret = svga->seqregs[svga->seqaddr];
             else if (svga->seqaddr <= 4)
@@ -1629,21 +1682,10 @@ s3_virge_recalctimings(svga_t *svga)
     svga->split++;
     svga->interlace = !!(svga->crtc[0x42] & 0x20);
 
-    if (((svga->miscout >> 2) & 0x03) == 0x03) {
-        virge->clock.n = svga->seqregs[0x12] & 0x1f;
-        if (virge->chip >= S3_VIRGEGX2) {
-            virge->clock.r = (svga->seqregs[0x12] >> 6) & 0x03;
-            virge->clock.r |= ((svga->seqregs[0x29] & 0x01) << 2);
-        } else if ((virge->chip == S3_VIRGEVX) || (virge->chip == S3_VIRGEDX))
-            virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x07;
-        else
-            virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x03;
-
-        virge->clock.m    = svga->seqregs[0x13] & 0x7f;
-        virge->clock.freq = (((double) virge->clock.m + 2) / (((double) virge->clock.n + 2) * (double) (1 << virge->clock.r))) * 14318184.0;
-
-        svga->clock = (cpuclock * (float) (1ULL << 32)) / virge->clock.freq;
-    }
+    if (virge->chip != S3_TRIO3D2X)
+        svga->clock = (cpuclock * (float) (1ULL << 32)) / virge->clkgen.dclk;
+    else if (((svga->miscout >> 2) & 0x03) == 0x03)
+        svga->clock = (cpuclock * (float) (1ULL << 32)) / s3_virge_dclk_pll(virge);
     if (s3_virge_dclk_div2(virge))
         svga->clock *= 2.0;
 
@@ -1701,7 +1743,7 @@ s3_virge_recalctimings(svga_t *svga)
         /* CR3A bit 4 alone selects the 8, 16 and 24 bpp modes, whatever GR05 bit 6 says, as on the Trio64V+. */
         svga->lowres = !(svga->crtc[0x3a] & 0x10);
         if (svga->crtc[0x3a] & 0x10) {
-            //pclog("BPP=%d, hdisp=%d, cr67=%02x, cr5d=%02x, cr1=%02x, cr43 bit 7=%02x, sr15=%02x, sr18=%02x, cr17 bit 2=%02x, sr1=%02x, srb=%02x, cr33=%02x, freq=%lf.\n", svga->bpp, svga->hdisp, svga->crtc[0x67], svga->crtc[0x5d], svga->crtc[1], svga->crtc[0x43] & 0x80, svga->seqregs[0x15], svga->seqregs[0x18], svga->crtc[0x17] & 0x04, svga->seqregs[1], svga->seqregs[0x0b], svga->crtc[0x33], virge->clock.freq);
+            //pclog("BPP=%d, hdisp=%d, cr67=%02x, cr5d=%02x, cr1=%02x, cr43 bit 7=%02x, sr15=%02x, sr18=%02x, cr17 bit 2=%02x, sr1=%02x, srb=%02x, cr33=%02x.\n", svga->bpp, svga->hdisp, svga->crtc[0x67], svga->crtc[0x5d], svga->crtc[1], svga->crtc[0x43] & 0x80, svga->seqregs[0x15], svga->seqregs[0x18], svga->crtc[0x17] & 0x04, svga->seqregs[1], svga->seqregs[0x0b], svga->crtc[0x33]);
             switch (svga->bpp) {
                 case 8:
                     svga->render = svga_render_8bpp_highres;
@@ -8280,24 +8322,6 @@ s3_virge_core_stretch(const virge_t *virge)
     return s3_virge_core_own_stream(virge) && !virge->streams.pri_off && s3_virge_pri_stretch(virge);
 }
 
-/* The DCLK PLL (SR12, SR13): (M + 2) / ((N + 2) x 2^R) x 14.318 MHz. */
-static double
-s3_virge_core_pll(virge_t *virge)
-{
-    const svga_t *svga = &virge->svga;
-
-    virge->clock.n = svga->seqregs[0x12] & 0x1f;
-    if (virge->chip >= S3_VIRGEGX2)
-        virge->clock.r = ((svga->seqregs[0x12] >> 6) & 0x03) | ((svga->seqregs[0x29] & 0x01) << 2);
-    else if ((virge->chip == S3_VIRGEVX) || (virge->chip == S3_VIRGEDX))
-        virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x07;
-    else
-        virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x03;
-    virge->clock.m    = svga->seqregs[0x13] & 0x7f;
-    virge->clock.freq = (((double) virge->clock.m + 2) / (((double) virge->clock.n + 2) * (double) (1 << virge->clock.r))) * 14318184.0;
-    return virge->clock.freq;
-}
-
 /* The format of the display's pixels: virge->fmt. A character clock is 8 DCLKs, 16 with CR43
    bit 7, which doubles all the horizontal counts (CR00 to CR05) in every mode. Documented for the
    ViRGE and the VX (DB019-B and DB025-A, table 14-1 and CR43): CR33 bit 5 only picks the blanking,
@@ -8361,8 +8385,11 @@ s3_virge_core_clock(svga_t *svga, int sel)
     virge_t *virge = (virge_t *) svga->priv;
     double   hz;
 
-    if (sel == 3)
-        hz = s3_virge_core_pll(virge);
+    /* What SR15 and 3C2h loaded into the PLL (s3_virge_load_clocks()). */
+    if (virge->chip != S3_TRIO3D2X)
+        hz = virge->clkgen.dclk;
+    else if (sel == 3)
+        hz = s3_virge_dclk_pll(virge);
     else
         hz = (sel & 1) ? 28322000.0 : 25175000.0;
     if (s3_virge_dclk_div2(virge))
@@ -9107,7 +9134,7 @@ s3_virge_debug_hook(UNUSED(const char *args))
                "interlace %d bpp %d rowoffset %d ma_latch %06x clock %.0f Hz\n",
                svga->miscout, svga->hdisp, svga->htotal, svga->dispend, svga->vtotal, svga->vsyncstart,
                svga->vblankstart, svga->interlace, svga->bpp, svga->rowoffset, svga->memaddr_latch,
-               virge->clock.freq);
+               (virge->chip != S3_TRIO3D2X) ? virge->clkgen.dclk : s3_virge_dclk_pll(virge));
     always_log("virge: streams pri_ctrl %08x pri_fb0 %08x pri_stride %08x pri_w %d pri_h %d blend %08x\n",
                virge->streams.pri_ctrl, virge->streams.pri_fb0, virge->streams.pri_stride,
                virge->streams.pri_w, virge->streams.pri_h, virge->streams.blend_ctrl);
@@ -9402,6 +9429,14 @@ s3_virge_init(const device_t *info)
             virge->svga.crtc[0x36] |= (1 << 2);
             virge->svga.crtc[0x6f] |= 1;
         }
+    }
+
+    if (virge->chip != S3_TRIO3D2X) {
+        s3_clkgen_init(&virge->clkgen, virge->svga.seqregs);
+        if (VIRGE_IS_GX2_CORE(virge))
+            virge->svga.seqregs[0x10] = virge->svga.seqregs[0x11] = 0x00; /* They read 0 after a reset. */
+        else if (virge->chip != S3_VIRGEVX)
+            s3_clkgen_fixed_values(virge->svga.seqregs, 0);
     }
 
     virge->svga.crtc[0x37] = 1 | (7 << 5);
