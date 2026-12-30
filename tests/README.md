@@ -446,5 +446,6 @@ Build `tests/all` with `BUILD_TESTING=ON`, then run
 `Upd7220` checks the model-specific reset, cursor and write-mask behaviour of
 the uPD7220, uPD7220A and uPD72020, extended addressing, external sync and
 dual-port VRAM timing; `pc98_graphics` checks both GDCs of each PC-98 model
-with the character generator, EGC and PEGC. `pc98_bios_patch_sasi_rom` exists
+with the character generator, EGC and PEGC, and the vector and arc cursor masks
+against uPD72020 measurements. `pc98_bios_patch_sasi_rom` exists
 only when `roms/machines/pc9801/sasi.rom` is there at configure time.
