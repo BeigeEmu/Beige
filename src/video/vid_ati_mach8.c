@@ -3677,7 +3677,7 @@ mach8_recalctimings(svga_t *svga)
 
         if (mach->regs[0xb0] & 0x20) {
             if ((mach->regs[0xb6] & 0x18) >= 0x10)
-                svga->packed_4bpp = 1;
+                svga->packed_4bpp = 2;
             else
                 svga->packed_4bpp = 0;
         } else
@@ -3958,7 +3958,7 @@ mach32_recalctimings(svga_t *svga)
 
         if (mach->regs[0xb0] & 0x20) {
             if ((mach->regs[0xb6] & 0x18) >= 0x10)
-                svga->packed_4bpp = 1;
+                svga->packed_4bpp = 2;
             else
                 svga->packed_4bpp = 0;
         } else
@@ -8892,6 +8892,7 @@ mach_disable_handlers(mach_t *mach)
     mach->reset_state->bios_rom.mapping    = mach->bios_rom.mapping;
 
     mach->reset_state->svga.timer          = mach->svga.timer;
+    svga_reset_keep_attached(&mach->reset_state->svga, &mach->svga);
 }
 
 static void

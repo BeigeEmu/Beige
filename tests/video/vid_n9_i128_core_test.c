@@ -1345,9 +1345,8 @@ test_s3_2d(void)
         main3->dregs[DE_XY1 >> 2] = XY(4, 2);
         s3_op(OP_ELINE);
         CHECK(at(4, 0) && !at(4, 2) && !at(2, 1), "ELINE's terms");
-        /* with the start terms Windows 2000's driver gives (-n - 1 right and
-           down, -n + 1 left and up, else -n) a tie goes to the left or upper
-           pixel in all eight directions */
+        /* a tie goes across when drawing to the right, whatever the major axis
+           (measured on a card for 86Box PR 10559) */
         for (int o = 0; o < 8; o++) {
             const int steep = o & 1;
             const int sx    = (o & 2) ? -1 : 1;
@@ -1356,27 +1355,48 @@ test_s3_2d(void)
 
             memset(main3->svga.vram, 0, 0x4000);
             main3->dregs[DE_XY0 >> 2] = XY(10, 10);
-            de(DE_XY2, XY(-8 - ((sx + sy) / 2), 0));
+            de(DE_XY2, XY(-8, 0));
             de(DE_XY3, XY(16, 8));
             main3->dregs[DE_XY1 >> 2] = XY(10 + sx * (steep ? 4 : 8), 10 + sy * (steep ? 8 : 4));
             s3_op(OP_ELINE);
             for (int k = 0; k <= 8; k++) {
-                int m = ((steep ? sx : sy) > 0) ? (k >> 1) : -((k + 1) >> 1);
+                const int m = (sx > 0) ? ((k + 1) >> 1) : (k >> 1);
 
-                if (!at(10 + (steep ? m : sx * k), 10 + (steep ? sy * k : m)))
+                if (!at(10 + sx * (steep ? m : k), 10 + sy * (steep ? k : m)))
                     bad++;
             }
             CHECK(!bad, "ELINE ties, direction %i: %i off", o, bad);
         }
         de(DE_XY3, 0);
-        /* PLINE goes on from the last blit's place */
+        /* PLINE goes on from where a fill would have read next: x in bytes, seven
+           blocks of 16 bytes on; a block write leaves it where it was */
+        for (int block = 0; block < 2; block++) {
+            const int x = block ? 8 : 112;
+
+            memset(main3->svga.vram, 0, 0x4000);
+            de(DE_BUF_CTRL, block ? 0x02800000 : 0x02000000);
+            de(DE_XY0, block ? XY(2, 3) : XY(0, 3));
+            de(DE_XY2, XY(1, 1));
+            main3->dregs[DE_XY1 >> 2] = XY(10, 5);
+            s3_op(OP_BITBLT);
+            main3->dregs[DE_XY1 >> 2] = XY(x + 3, 3);
+            s3_op(OP_PLINE);
+            CHECK(!at(x - 1, 3) && at(x, 3) && at(x + 3, 3) && !at(10, 4), "PLINE after a blit, block %i", block);
+        }
+        de(DE_BUF_CTRL, 0x02000000);
+        /* CSTOP ends a line at its first clipped pixel, even before it was inside */
         memset(main3->svga.vram, 0, 0x4000);
-        de(DE_XY2, XY(1, 1));
-        main3->dregs[DE_XY1 >> 2] = XY(10, 5);
-        s3_op(OP_BITBLT);
-        main3->dregs[DE_XY1 >> 2] = XY(13, 5);
-        s3_op(OP_PLINE);
-        CHECK(at(10, 5) && at(12, 5) && at(13, 5) && !at(5, 3), "PLINE after a blit");
+        de(DE_CLPTL, XY(2, 0));
+        de(DE_CLPBR, XY(5, 9));
+        de(DE_XY0, XY(0, 1));
+        for (int stop = 0; stop < 2; stop++) {
+            memset(main3->svga.vram, 0, 0x4000);
+            de(DE_CMD_CLP, stop ? 6 : 2);
+            main3->dregs[DE_XY1 >> 2] = XY(9, 1);
+            s3_op(OP_LINE);
+            CHECK((!!at(2, 1) == !stop) && (!!at(5, 1) == !stop) && !at(6, 1), "CSTOP %i", stop);
+        }
+        de(DE_CMD_CLP, 0);
         /* the line pattern: taken over with PRST only */
         memset(main3->svga.vram, 0, 0x4000);
         de(DE_CMD_STY, 2);
@@ -1427,6 +1447,93 @@ test_s3_2d(void)
         s3_op(OP_WXFER);
         n9_xfer_write(main3, 0x05);
         CHECK(at(0, 0) && !at(1, 0) && at(2, 0) && !main3->xfer.active, "stipple transfer, SOLID and TRNSP");
+    }
+
+    if (s3) {
+        uint8_t *vram = main3->svga.vram;
+        int      n;
+
+        /* an overlapping copy to the right: seven blocks of 16 bytes at a time */
+        s3_state();
+        de(DE_CMD_STY, 0);
+        de(DE_SORG, 0);
+        for (int i = 0; i < 40; i++)
+            wr32(i * 4, 0x100 + i);
+        de(DE_XY2, XY(40, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(18, 0);
+        s3_op(OP_BITBLT);
+        CHECK((at(18, 0) == 0x100) && (at(18 + 27, 0) == 0x100 + 27) && (at(18 + 28, 0) == 0x100 + 10), "copy over itself: %X %X %X",
+              at(18, 0), at(18 + 27, 0), at(18 + 28, 0));
+
+        /* right to left: XY0 and XY1 are right corners */
+        s3_state();
+        de(DE_CMD_STY, 0);
+        de(DE_XY3, 2);
+        for (int i = 0; i < 8; i++)
+            wr32(0x80000 + i * 4, 0x200 + i);
+        de(DE_XY0, XY(7, 0));
+        de(DE_XY2, XY(4, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(9, 0);
+        s3_op(OP_BITBLT);
+        /* the corners are the rows' last bytes, so three bytes of a pixel shift */
+        CHECK((at(5, 0) == 0x200) && (at(6, 0) == 0x204) && (at(8, 0) == 0x206) && (at(9, 0) == 7) && !at(10, 0),
+              "copy to the left: %X %X %X %X", at(5, 0), at(6, 0), at(9, 0), at(10, 0));
+
+        /* 8 bpp: the mask goes by the bytes of memory, the key loses its top bit in odd ones */
+        s3_state();
+        de(DE_BUF_CTRL, 0);
+        de(DE_MASK, 0x0000ff00);
+        de(DE_FORE, 0x55);
+        de(DE_XY2, XY(8, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+        s3_op(OP_BITBLT);
+        CHECK((rd32(0) == 0x00005500) && (rd32(4) == 0x00005500), "mask at 8 bpp: %08X %08X", rd32(0), rd32(4));
+        memset(vram, 0, 16);
+        de(DE_MASK, 0xffffffff);
+        de(DE_BUF_CTRL, 4);
+        de(DE_KEY, 0xd5);
+        s3_op(OP_BITBLT);
+        CHECK(rd32(0) == 0x00550055, "key at 8 bpp: %08X", rd32(0));
+
+        /* a clip rectangle's right border left of the screen leaves the 16 bytes at each border */
+        s3_state();
+        de(DE_BUF_CTRL, 0);
+        de(DE_FORE, 0x55);
+        de(DE_CMD_CLP, 2);
+        de(DE_CLPTL, XY(4, 0));
+        de(DE_CLPBR, XY(-1, 9));
+        de(DE_XY2, XY(64, 1));
+        s3_op(OP_BITBLT);
+        n = 0;
+        for (int i = 0; i < 64; i++)
+            n += (vram[i] == 0x55) == ((i >= 4) && (i <= 15));
+        CHECK(n == 64, "clip rectangle in two pieces: %i of 64", n);
+
+        /* a block write that leaves out the clip rectangle draws in it, by x only */
+        s3_state();
+        de(DE_BUF_CTRL, 0x02800000);
+        de(DE_CMD_CLP, 3);
+        de(DE_CLPTL, XY(4, 1));
+        de(DE_CLPBR, XY(7, 1));
+        de(DE_XY2, XY(16, 3));
+        main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+        s3_op(OP_BITBLT);
+        CHECK(!at(3, 0) && at(4, 0) && at(7, 2) && !at(8, 1), "block write outside the clip rectangle");
+
+        /* a stipple in video memory ends after 1024 bits: authentic rendering */
+        for (int auth = 0; auth < 2; auth++) {
+            s3_state();
+            memset(&vram[0x80000], 0xff, 200);
+            main3->e3d.authentic = auth;
+            de(DE_CMD_STY, 8);
+            de(DE_XY2, XY(150, 8));
+            main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+            s3_op(OP_BITBLT);
+            CHECK(at(149, 5) && at(59, 6) && (!!at(60, 6) == !auth) && (!!at(0, 7) == !auth), "stipple limit, authentic %i", auth);
+            memset(&vram[0x80000], 0, 200);
+        }
+        main3->e3d.authentic = 0;
+        de(DE_CMD_CLP, 0);
     }
 
     /* the blender behind a fill: half and half by the source alpha */
@@ -1564,6 +1671,44 @@ test_s3_3d(void)
     main3->dregs[DE_TEXCNTRL >> 2] = s3_tex | 8;
     s3_op(OP_TRIAN3D);
     CHECK(at(1, 1) == 0xff7f7f00, "second trilinear pass, half and half: %08X", at(1, 1));
+
+    /* LINE_3D: from the floor of its ends, a tie across to the right only, CSTOP */
+    for (int back = 0; back < 2; back++) {
+        s3_state();
+        de(DE_CMD_STY, 1);
+        main3->dregs[DE_3DCNTRL >> 2]  = 0;
+        main3->dregs[DE_TEXCNTRL >> 2] = 0;
+        s3_vertex(1, back ? 8.9f : 4.9f, 2.0f, 0, 0xffffffff, 0, 0);
+        s3_vertex(2, back ? 4.0f : 8.0f, 4.9f, 0, 0xffffffff, 0, 0);
+        s3_op(OP_LINE3D);
+        CHECK(back ? (at(8, 2) && at(7, 2) && at(6, 3) && at(5, 3) && at(4, 4)) : (at(4, 2) && at(5, 3) && at(6, 3) && at(7, 4) && at(8, 4)),
+              "3D line, to the left %i", back);
+        de(DE_CMD_CLP, 6);
+        de(DE_CLPTL, XY(6, 0));
+        de(DE_CLPBR, XY(9, 9));
+        memset(main3->svga.vram, 0, 0x4000);
+        s3_op(OP_LINE3D);
+        CHECK(!!at(8, back ? 2 : 4) == back, "3D line, CSTOP, to the left %i", back);
+    }
+    /* authentic rendering: Z in fixed point, wrapping instead of ending at the top */
+    for (int auth = 0; auth < 2; auth++) {
+        s3_state();
+        main3->e3d.authentic = auth;
+        de(DE_BUF_CTRL, 0x03000000);
+        de(DE_CMD_STY, 0);
+        main3->dregs[DE_ZORG >> 2]     = 0x20000;
+        main3->dregs[DE_ZPTCH >> 2]    = 0x400;
+        main3->dregs[DE_3DCNTRL >> 2]  = 0x41000001 | (1 << 5);
+        main3->dregs[DE_TEXCNTRL >> 2] = 0;
+        main3->dregs[DE_ACNTRL >> 2]   = 0x01000000;
+        s3_vertex(0, 0, 0, 0.5f, 0xffffffff, 0, 0);
+        s3_vertex(1, 16, 0, 1.5f, 0xffffffff, 0, 0);
+        s3_vertex(2, 0, 16, 0.5f, 0xffffffff, 0, 0);
+        s3_op(OP_TRIAN3D);
+        CHECK(((rd32(0x20000) & 0xffff) == (auth ? 0x8000 : 0x7fff)) && ((rd32(0x20000 + 10 * 2) & 0xffff) == (auth ? 0x2000 : 0xffff)),
+              "Z above 1, authentic %i: %08X %08X", auth, rd32(0x20000), rd32(0x20000 + 10 * 2));
+    }
+    main3->e3d.authentic = 0;
 
     /* LINE_3D: the pattern from the top down */
     s3_state();

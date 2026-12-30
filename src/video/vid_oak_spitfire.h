@@ -173,6 +173,7 @@ extern void     spitfire_3d_write(spitfire_t *spf, uint32_t addr, uint32_t val, 
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 }, \
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 }, \
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 }, \
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 }, \
             { .description = "NTSC broadcast (2-69, Philips FI1236)",   .value = TV_PLAN_NTSC_AIR + 1 }, \
             { .description = "NTSC cable (1-125, Philips FI1236)",      .value = TV_PLAN_NTSC_CABLE + 1 }, \
             { .description = ""                                                        }   \

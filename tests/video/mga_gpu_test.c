@@ -193,6 +193,13 @@ setup(mystique_t *m, int tex, int flat)
         | ((rnd() & 3) ? 0 : TEXCTL_TAKEY) | ((rnd() & 3) ? 0 : TEXCTL_TAMASK);
     if ((m->type >= MGA_G100) && !(rnd() & 3))
         m->dwgreg.texctl |= TEXCTL_TPITCHLIN | (rnd_in(0, 300) << 9);
+    if ((m->dwgreg.texctl & TEXCTL_TMODULATE) && !(rnd() & 3)) {
+        /* a flat 256.0, which modulates at full brightness */
+        for (int i = 4; i <= 12; i += 4) {
+            m->dwgreg.dr[i]     = 0x00800000;
+            m->dwgreg.dr[i + 2] = m->dwgreg.dr[i + 3] = 0;
+        }
+    }
     m->dwgreg.textrans   = (rnd() & 1) ? (rnd() & 0xffff0000) : 0xffff0000 | (rnd() & 0xffff);
     m->dwgreg.texfilter  = rnd();
     m->dwgreg.ta_key     = rnd() & 1;

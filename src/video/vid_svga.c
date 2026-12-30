@@ -91,14 +91,46 @@ svga_move_pri(const svga_t *from, svga_t *to)
         svga_pri = to;
 }
 
+/* Whether the card's recalctimings has picked a pixel renderer that the VGA
+   registers don't show: a Matrox in MGA mode (CRTCEXT3 bit 7) leaves GR06
+   and AR10 as text mode had them. The new VGA core sets no renderer: its cards
+   say so in the core's own state. */
+static int
+svga_render_is_pixels(const svga_t *svga)
+{
+    static void (*const pixels[])(svga_t *) = {
+        svga_render_2bpp_lowres, svga_render_2bpp_highres, svga_render_2bpp_s3_lowres,
+        svga_render_2bpp_s3_highres, svga_render_2bpp_headland_highres, svga_render_4bpp_lowres,
+        svga_render_4bpp_highres, svga_render_8bpp_lowres, svga_render_8bpp_highres,
+        svga_render_4bpp_tseng_highres, svga_render_8bpp_clone_highres, svga_render_8bpp_clone_lowres,
+        svga_render_8bpp_tseng_lowres, svga_render_8bpp_tseng_highres, svga_render_15bpp_lowres,
+        svga_render_15bpp_highres, svga_render_15bpp_mix_lowres, svga_render_15bpp_mix_highres,
+        svga_render_16bpp_lowres, svga_render_16bpp_highres, svga_render_24bpp_lowres,
+        svga_render_24bpp_highres, svga_render_32bpp_lowres, svga_render_32bpp_highres,
+        svga_render_ABGR8888_highres, svga_render_RGBA8888_highres
+    };
+
+    if (svga->vgacore != NULL) {
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        return c->ext.gfx || c->ext.fb;
+    }
+    for (size_t i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        if (svga->render == pixels[i])
+            return 1;
+    }
+    return 0;
+}
+
 /* Whether the primary SVGA, on the first monitor, shows text: Graphics
    Controller register 06h bit 0 and Attribute Controller register 10h bit 0
-   both clear, as svga_recalctimings() decides. For text, *base is where the
-   shown screen starts: the memory map that GR06 bits 3-2 select, plus the
-   CRTC start address (registers 0Ch-0Dh, in character cells). That start is
-   the BIOS's page offset (0:44Eh) as long as only the BIOS sets it, but a
-   console that scrolls by moving it, as Linux's does, leaves 0:44Eh behind.
-   Returns 1 for text, 0 for graphics, and -1 without such an SVGA. */
+   both clear, as svga_recalctimings() decides, unless the card has then
+   chosen a pixel renderer itself. For text, *base is where the shown screen
+   starts: the memory map that GR06 bits 3-2 select, plus the CRTC start
+   address (registers 0Ch-0Dh, in character cells). That start is the BIOS's
+   page offset (0:44Eh) as long as only the BIOS sets it, but a console that
+   scrolls by moving it, as Linux's does, leaves 0:44Eh behind. Returns 1 for
+   text, 0 for graphics, and -1 without such an SVGA. */
 int
 svga_text_mode(uint32_t *base)
 {
@@ -107,7 +139,7 @@ svga_text_mode(uint32_t *base)
 
     if ((svga == NULL) || (svga->monitor != video_primary_monitor))
         return -1;
-    if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1))
+    if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1) || svga_render_is_pixels(svga))
         return 0;
     *base = map_base[(svga->gdcreg[6] >> 2) & 3] + ((((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) << 1);
     return 1;
@@ -1696,9 +1728,26 @@ svga_draw_pointer(svga_t *svga, void (*draw)(svga_t *svga, int displine), int di
 static void
 svga_do_render(svga_t *svga)
 {
+    /* Nothing may be drawn past the end of the target buffer, 2048 rows of 2048 pixels.
+       displine only wraps above 2000, so a vertical total lowered below the current line lets
+       it run on until the top border, or the doubling of vertical_linedbl, carries it past the
+       last row. A line may also run on into the row after its own, so the last rows count as
+       outside as well: the width allows for the borders, for a start or a cursor position of up
+       to 4095, which not every card clips at the right edge, and for the 64 pixels a cursor or
+       the last group of a renderer adds, twice as many when doubled. No picture gets that far
+       down. The cursor and overlay line counts go on as on any other line. */
+    const int row     = svga->displine + svga->y_add;
+    const int width   = 4096 + MAX(svga->hdisp, 0) + MAX(svga->left_overscan, 0) +
+                        MAX(svga->monitor->mon_overscan_x, 0) + 128;
+    const int outside = (row < 0) || (((row * 2048) + width) > (2048 * 2048));
+    const int hidden  = svga->override || outside;
+
     /* Render a blank screen and nothing else while in DPMS mode, unless the device's monitors
        do not all sleep together and it has taken the sleep state over. */
     if (svga->dpms) {
+        if (outside)
+            return;
+
         if (svga->dpms_render != NULL)
             svga->dpms_render(svga);
         else if ((svga->crtc[0x17] & 0x80) || svga->native_crtc)
@@ -1709,7 +1758,7 @@ svga_do_render(svga_t *svga)
 
     /* Screen Off (SR01 bit 5) blanks the picture, cursors and overlays included, but leaves
        the timings and the frame size as they are. */
-    if (!svga->override && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
+    if (!hidden && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
         uint32_t memaddr = svga->memaddr;
 
         /* Beige: the VGA's retrace start shifts nothing the card's own CRTC shows. */
@@ -1723,7 +1772,7 @@ svga_do_render(svga_t *svga)
     }
 
     if (svga->overlay_on) {
-        if (!svga->override && !svga->scrblank && svga->overlay_draw)
+        if (!hidden && !svga->scrblank && svga->overlay_draw)
             svga->overlay_draw(svga, svga->displine + svga->y_add);
         svga->overlay_on--;
         if (svga->overlay_on && svga->interlace)
@@ -1731,7 +1780,7 @@ svga_do_render(svga_t *svga)
     }
 
     if (svga->dac_hwcursor_on) {
-        if (!svga->override && !svga->scrblank && svga->dac_hwcursor_draw)
+        if (!hidden && !svga->scrblank && svga->dac_hwcursor_draw)
             svga_draw_pointer(svga, svga->dac_hwcursor_draw, (svga->displine + svga->y_add + ((svga->dac_hwcursor_latch.y >= 0) ? 0 : svga->dac_hwcursor_latch.y)) & 2047);
         svga->dac_hwcursor_on--;
         if (svga->dac_hwcursor_on && svga->interlace)
@@ -1739,7 +1788,7 @@ svga_do_render(svga_t *svga)
     }
 
     if (svga->hwcursor_on) {
-        if (!svga->override && !svga->scrblank && svga->hwcursor_draw)
+        if (!hidden && !svga->scrblank && svga->hwcursor_draw)
             svga_draw_pointer(svga, svga->hwcursor_draw, (svga->displine + svga->y_add + ((svga->hwcursor_latch.y >= 0) ? 0 : svga->hwcursor_latch.y)) & 2047);
 
         svga->hwcursor_on--;
@@ -1747,7 +1796,7 @@ svga_do_render(svga_t *svga)
             svga->hwcursor_on--;
     }
 
-    if (!svga->override && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
+    if (!hidden && ((svga->crtc[0x17] & 0x80) || svga->native_crtc)) {
         svga->x_add = svga->left_overscan;
         svga_render_overscan_left(svga);
         svga_render_overscan_right(svga);
@@ -3030,18 +3079,21 @@ svga_doblit(int wx, int wy, svga_t *svga)
     }
 
     if ((wx >= 160) && ((wy + 1) >= 120)) {
+        /* A border row ends with its row of the target buffer, which is 2048 pixels wide. */
+        const int width = MIN(svga->monitor->mon_xsize + x_add, 2048);
+
         /* Draw (overscan_size - scroll size) lines of overscan on top and bottom. */
         for (i = 0; i < svga->y_add; i++) {
             p = &svga->monitor->target_buffer->line[i & 0x7ff][0];
 
-            for (j = 0; j < (svga->monitor->mon_xsize + x_add); j++)
+            for (j = 0; j < width; j++)
                 p[j] = svga->dpms ? 0 : svga->overscan_color;
         }
 
         for (i = 0; i < bottom; i++) {
             p = &svga->monitor->target_buffer->line[(svga->monitor->mon_ysize + svga->y_add + i) & 0x7ff][0];
 
-            for (j = 0; j < (svga->monitor->mon_xsize + x_add); j++)
+            for (j = 0; j < width; j++)
                 p[j] = svga->dpms ? 0 : svga->overscan_color;
         }
     }

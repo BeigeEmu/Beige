@@ -106,6 +106,17 @@ static const tv_range_t plan_pal_dk[] = {
     { NULL, 0, 0, 0, 0 }
 };
 
+/* The mainland's 8 MHz raster, with gaps between DS-5 and DS-6 and between DS-12 and DS-13; the sound carrier is
+   6.5 MHz above the vision carrier. */
+static const tv_range_t plan_pal_dk_cn[] = {
+    { "DS-", 1, 3, 49750, 8000 },
+    { "DS-", 4, 5, 77250, 8000 },
+    { "DS-", 6, 12, 168250, 8000 },
+    { "DS-", 13, 24, 471250, 8000 },
+    { "DS-", 25, 68, 607250, 8000 },
+    { NULL, 0, 0, 0, 0 }
+};
+
 static const tv_range_t plan_ntsc_air[] = {
     { "", 2, 4, 55250, 6000 },
     { "", 5, 6, 77250, 6000 },
@@ -127,7 +138,7 @@ static const tv_range_t plan_ntsc_cable[] = {
 };
 
 static const tv_range_t *const plans[TV_PLAN_COUNT] = {
-    plan_pal_bg, plan_pal_i, plan_pal_dk, plan_ntsc_air, plan_ntsc_cable
+    plan_pal_bg, plan_pal_i, plan_pal_dk, plan_ntsc_air, plan_ntsc_cable, plan_pal_dk_cn
 };
 
 /* The plan's channels in band order: label and frequency of the n-th. */
@@ -409,7 +420,7 @@ tv_place(tv_chanlist_t *cl)
         const tv_chan_t *ch = &cl->ch[i];
 
         if (ch->input == TV_INPUT_TUNER)
-            pclog("TV card: %s %-4s %8.2f MHz  %s\n", (ch->band == TV_BAND_FM) ? "FM" : "TV", ch->label,
+            pclog("TV card: %s %-5s %8.2f MHz  %s\n", (ch->band == TV_BAND_FM) ? "FM" : "TV", ch->label,
                   ch->freq / 1000.0, ch->name);
         else
             pclog("TV card: %s input: %s\n", (ch->input == TV_INPUT_COMPOSITE) ? "composite" : "S-Video", ch->name);

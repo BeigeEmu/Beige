@@ -2060,6 +2060,141 @@ n9_clipped(n9_t *n9, int x, int y)
     return (clp == 2) ? !in : in;
 }
 
+/* Beige: the drawing engine reads its source from the 2D cache. BUF_CTRL SEN is
+   two bits (3 = cache), on the Revolution IV one (bit 8; 14-9 are reserved):
+   its NT driver sends large glyphs through the cache with 1. */
+static int
+n9_src_cache(const n9_t *n9)
+{
+    const int sen = (n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3;
+
+    return (n9->type == N9_T2R4) ? (sen & 1) : (sen == 3);
+}
+
+/* Beige: the Series 3's 2D commands as measured on a card for 86Box PR 10559.
+   What a command's pixels need of the registers: */
+typedef struct n9_s3_draw_t {
+    int      bpp;
+    int      fmt; /* DSIZE */
+    int      style;
+    int      apat;
+    int      rop;
+    int      kc; /* KY_CTRL */
+    int      blend;
+    int      cache; /* the source is the 2D cache */
+    uint32_t pbase; /* the pattern XY0 points at */
+    uint32_t pm;    /* the bits of a pixel */
+    uint32_t fore, back, mask, key;
+    uint32_t sorg, dorg, sptch, dptch;
+    int      clp;
+    int      x0, y0, x1, y1; /* the clip rectangle */
+    int      split;          /* it leaves two pieces, x0 to split0 and split1 to x1 */
+    int      split0, split1;
+} n9_s3_draw_t;
+
+static void
+n9_s3_setup(const n9_t *n9, n9_s3_draw_t *d)
+{
+    const uint32_t *r   = n9->dregs;
+    const uint32_t  xy0 = r[DE_XY0 >> 2];
+
+    d->bpp   = n9_de_bpp(n9);
+    d->fmt   = (r[DE_BUF_CTRL >> 2] >> 24) & 3;
+    d->style = r[DE_CMD_STY >> 2];
+    d->apat  = r[DE_CMD_PAT >> 2] & 3;
+    d->rop   = r[DE_CMD_ROP >> 2] & 0x0f;
+    d->kc    = r[DE_BUF_CTRL >> 2] & 7;
+    d->blend = !!(r[DE_ACNTRL >> 2] & 0x400);
+    d->cache = n9_src_cache(n9);
+    d->pm    = (d->bpp == 1) ? 0xff : ((d->bpp == 2) ? 0xffff : 0xffffffff);
+    d->fore  = r[DE_FORE >> 2] & d->pm;
+    d->back  = r[DE_BACK >> 2] & d->pm;
+    d->mask  = r[DE_MASK >> 2];
+    d->key   = r[DE_KEY >> 2] & d->pm & 0xffffff;
+    d->sorg  = r[DE_SORG >> 2];
+    d->dorg  = r[DE_DORG >> 2];
+    d->sptch = r[DE_SPTCH >> 2] & 0xffff;
+    d->dptch = r[DE_DPTCH >> 2] & 0xffff;
+    d->clp   = r[DE_CMD_CLP >> 2] & 3;
+    /* x counts in 16 bits of bytes */
+    d->x0    = (int16_t) ((int16_t) (r[DE_CLPTL >> 2] >> 16) * d->bpp) / d->bpp;
+    d->y0    = (int16_t) (r[DE_CLPTL >> 2] & 0xffff);
+    d->x1    = (int16_t) ((int16_t) (r[DE_CLPBR >> 2] >> 16) * d->bpp) / d->bpp;
+    d->y1    = (int16_t) (r[DE_CLPBR >> 2] & 0xffff);
+    d->split = d->split0 = d->split1 = 0;
+
+    if (d->cache && (d->style & 0x0c))
+        d->pbase = (int16_t) (xy0 >> 16);
+    else {
+        d->pbase = d->sorg + (uint32_t) (int16_t) (xy0 & 0xffff) * d->sptch + (uint32_t) ((int16_t) (xy0 >> 16) * d->bpp);
+        /* A one-colour pattern begins at a multiple of 16 bytes; bit 3 of XY0's
+           x picks the second half for an 8x8 one. */
+        if (d->apat && (d->style & 0x0c)) {
+            d->pbase &= ~15;
+            if ((d->apat == 1) && (xy0 & 0x80000))
+                d->pbase += 8;
+        }
+    }
+}
+
+static inline int
+n9_s3_inside(const n9_s3_draw_t *d, int x, int y)
+{
+    int in;
+
+    if (d->clp < 2)
+        return 1;
+    in = (y >= d->y0) && (y <= d->y1) &&
+         (d->split ? (((x >= d->x0) && (x <= d->split0)) || ((x >= d->split1) && (x <= d->x1))) : ((x >= d->x0) && (x <= d->x1)));
+    return in != (d->clp == 3);
+}
+
+static inline uint32_t
+n9_s3_dest(const n9_s3_draw_t *d, int x, int y)
+{
+    return d->dorg + (uint32_t) y * d->dptch + (uint32_t) (x * d->bpp);
+}
+
+/* One pixel, at (x, y) of the screen, in the frame buffer at addr. */
+static void
+n9_s3_pixel(n9_t *n9, const n9_s3_draw_t *d, int x, int y, uint32_t addr, uint32_t src)
+{
+    uint32_t dst;
+    uint32_t res;
+
+    if (!n9_s3_inside(d, x, y)) {
+        n9->e3d.clipped = 1;
+        return;
+    }
+    dst = n9_px_read(n9, addr, d->bpp);
+
+    /* The Series 3's blender is behind every drawing command. */
+    if (d->blend)
+        src = n9_3d_pack(n9_3d_blend_px(&n9->e3d, n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2], n9_3d_unpack(src, d->fmt),
+                                        n9_3d_unpack(dst, d->fmt), d->fmt), d->fmt);
+
+    /* The colour key: 4 and 5 leave out the source's or the destination's key
+       colour, 6 and 7 all others. Its top bit does not count in odd bytes at
+       8 bpp, nor bit 15 at 32 bpp. */
+    if (d->kc & 4) {
+        const uint32_t cmp   = ((d->kc & 1) ? dst : src) ^ d->key;
+        const int      equal = !(cmp & ((d->bpp == 1) ? ((addr & 1) ? 0x7f : 0xff) : ((d->bpp == 4) ? 0xff7fff : 0xffff)));
+
+        if (equal != !!(d->kc & 2))
+            return;
+    }
+
+    res = n9_rop(d->rop, src, dst);
+    if (d->mask != 0xffffffff) {
+        /* The mask goes by the bytes of a word of memory. */
+        const int      lane = (addr & 3) << 3;
+        const uint32_t mask = lane ? ((d->mask >> lane) | (d->mask << (32 - lane))) : d->mask;
+
+        res = (dst & ~mask) | (res & mask);
+    }
+    n9_px_write(n9, addr, res & d->pm, d->bpp);
+}
+
 /* Writes one destination pixel through the ROP, plane mask and colour key. */
 static void
 n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
@@ -2073,26 +2208,21 @@ n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
     int      rop  = n9->dregs[DE_CMD_ROP >> 2] & 0x0f;
     int      kc   = n9->dregs[DE_BUF_CTRL >> 2] & 7;
 
-    if (n9_clipped(n9, x, y)) {
-        n9->e3d.clipped = 1;
+    if (n9->type == N9_T2R) {
+        n9_s3_draw_t d;
+
+        n9_s3_setup(n9, &d);
+        n9_s3_pixel(n9, &d, x, y, n9_s3_dest(&d, x, y), src);
         return;
     }
-    if ((x < 0) || (y < 0))
+    if (n9_clipped(n9, x, y) || (x < 0) || (y < 0))
         return;
 
     addr = n9->dregs[DE_DORG >> 2] + (uint32_t) y * (n9->dregs[DE_DPTCH >> 2] & 0xffff) + (uint32_t) x * bpp;
     dst  = n9_px_read(n9, addr, bpp);
 
-    /* The Series 3's blender is behind every drawing command. */
-    if ((n9->type == N9_T2R) && (n9->dregs[DE_ACNTRL >> 2] & 0x400)) {
-        int fmt = (n9->dregs[DE_BUF_CTRL >> 2] >> 24) & 3;
-
-        src = n9_3d_pack(n9_3d_blend_px(&n9->e3d, n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2],
-                                        n9_3d_unpack(src, fmt), n9_3d_unpack(dst, fmt), fmt), fmt);
-    }
-
     switch (kc) {
-        /* KY_CTRL, taken as the same on the Series 3 and 4: 0xx none. */
+        /* KY_CTRL: 0xx none. */
         case 4: /* source keying, mask on key colour */
             if ((src & pm & 0xffffff) == (key & pm & 0xffffff))
                 return;
@@ -2126,17 +2256,7 @@ n9_de_src_pixel(n9_t *n9, int x, int y, int bpp)
     return n9_px_read(n9, addr, bpp);
 }
 
-/* Beige: the drawing engine reads its source from the 2D cache. BUF_CTRL SEN is
-   two bits (3 = cache), on the Revolution IV one (bit 8; 14-9 are reserved):
-   its NT driver sends large glyphs through the cache with 1. */
-static int
-n9_src_cache(const n9_t *n9)
-{
-    const int sen = (n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3;
-
-    return (n9->type == N9_T2R4) ? (sen & 1) : (sen == 3);
-}
-
+/* The Series 3 only comes here for a colour copy from the 2D cache; else see n9_s3_bitblt(). */
 static void
 n9_bitblt(n9_t *n9)
 {
@@ -2155,7 +2275,6 @@ n9_bitblt(n9_t *n9)
     int      apat  = n9->dregs[DE_CMD_PAT >> 2] & 3;
     int      xs    = (dir & 2) ? -1 : 1;
     int      ys    = (dir & 1) ? -1 : 1;
-    int      s3    = (n9->type == N9_T2R);
     uint32_t fore  = n9->dregs[DE_FORE >> 2];
     uint32_t back  = n9->dregs[DE_BACK >> 2];
 
@@ -2224,9 +2343,7 @@ n9_bitblt(n9_t *n9)
             int      xx = sx + i * xs;
             uint32_t src;
 
-            /* A stipple goes before SOLID on the Series 3, which only makes
-               its 0 bits FORE too where they are drawn. */
-            if ((style & 0x01) && (!s3 || !(style & 0x0c)))
+            if (style & 0x01)
                 src = fore;
             else if (style & 0x0c) {
                 /* Packed stipple from the frame buffer: one bit per pixel,
@@ -2250,9 +2367,7 @@ n9_bitblt(n9_t *n9)
                 /* Beige: the Series 1 too (Number Nine's OS/2 2.15b driver
                    loads each glyph at a 32-pixel slot of its 8 bpp cache line
                    and gives XY0 that pixel x). */
-                /* Beige: and the Series 3, area patterns included (measured on
-                   a card for 86Box PR 10505). */
-                int      pxs   = s3 || (!size && ((n9->type == N9_I128_2) || (n9->type == N9_I128)));
+                int      pxs   = (!size && ((n9->type == N9_I128_2) || (n9->type == N9_I128)));
                 uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
                              (pxs ? (uint32_t) (sx * bpp) : (size ? 0 : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
@@ -2261,10 +2376,7 @@ n9_bitblt(n9_t *n9)
                 if (n9_src_cache(n9)) {
                     /* From the 2D cache (SEN 3), loaded through the XY window
                        while no transfer runs: XY0's x is a byte offset, the
-                       rows packed one after another, bits as CMD_HDF has them
-                       (the Series 3 driver sends glyphs MSB first with the bit
-                       swap; it falls back to this once DirectDraw took its
-                       glyph cache in video memory). */
+                       rows packed one after another, bits as CMD_HDF has them. */
                     uint8_t b = n9->cache2d[(sx + row * rowb + (col >> 3)) & 0xfff];
 
                     if (n9->dregs[DE_CMD_HDF >> 2] & 1)
@@ -2275,7 +2387,7 @@ n9_bitblt(n9_t *n9)
 
                 if (!bit && (style & 0x02))
                     continue;
-                src = (bit || (style & 0x01)) ? fore : back;
+                src = bit ? fore : back;
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
@@ -2359,19 +2471,18 @@ n9_2d_us(int kind, int bytes, int rows)
     return n9_2d_start_us[kind] + rows * (p[0].us + (double) (bytes - p[0].bytes) * (p[1].us - p[0].us) / (p[1].bytes - p[0].bytes));
 }
 
-/* BITBLT's time, whatever the clip rectangle leaves of it. */
+/* BITBLT's time, whatever the clip rectangle leaves of it: h rows of w pixels
+   and, of a stipple that ends early, one of last. */
 static void
-n9_bitblt_time(n9_t *n9)
+n9_bitblt_time(n9_t *n9, int w, int h, int last)
 {
-    int w     = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
-    int h     = (int16_t) (n9->dregs[DE_XY2 >> 2] & 0xffff);
     int style = n9->dregs[DE_CMD_STY >> 2];
     int rop   = n9->dregs[DE_CMD_ROP >> 2] & 0x0f;
     int rsrc  = !(style & 0x0d) && (((rop >> 2) ^ rop) & 3);
     int rdst  = (((rop >> 1) ^ rop) & 5) || (n9->dregs[DE_BUF_CTRL >> 2] & 0x04); /* a colour key reads it too */
     int kind;
 
-    if (!n9->e3d.timing || (w <= 0) || (h <= 0))
+    if (!n9->e3d.timing || (w <= 0) || (h < 0) || (!h && !last))
         return;
     if (style & 0x0c)
         kind = N9_2D_STIPPLE;
@@ -2382,6 +2493,336 @@ n9_bitblt_time(n9_t *n9)
     else
         kind = (n9->dregs[DE_BUF_CTRL >> 2] & 0x00800000) ? N9_2D_BLOCK : N9_2D_FILL;
     n9->e3d.us += n9_2d_us(kind, w * n9_de_bpp(n9), h);
+    if (last)
+        n9->e3d.us += n9_2d_us(kind, last * n9_de_bpp(n9), 1) - n9_2d_start_us[kind];
+}
+
+/* Blocks of 16 bytes between the first byte of a row and byte i */
+static inline int
+n9_s3_blocks(uint32_t addr, int i)
+{
+    return (int) (((addr & 15) + i) >> 4);
+}
+
+/* Commands for which the chip reads no source. (It does for one that changes
+   nothing, ROP A.) */
+static inline int
+n9_s3_no_source(const n9_s3_draw_t *d)
+{
+    return (d->style & 0x01) || (d->rop == 0x0) || (d->rop == 0x5) || (d->rop == 0xf);
+}
+
+/* The byte of a stipple's bit, counted from the pattern XY0 points at. In the
+   2D cache (SEN 3, loaded through the XY window while no transfer runs) XY0's x
+   is a byte offset and the bits are as CMD_HDF has them: the driver sends
+   glyphs MSB first with the bit swap; it falls back to this once DirectDraw took
+   its glyph cache in video memory. */
+static inline int
+n9_s3_stipple(n9_t *n9, const n9_s3_draw_t *d, uint32_t bit)
+{
+    const uint32_t a = d->pbase + (bit >> 3);
+    uint8_t        b;
+
+    if (d->cache) {
+        b = n9->cache2d[a & 0xfff];
+        if (n9->dregs[DE_CMD_HDF >> 2] & 1)
+            b = n9_rev8[b];
+    } else
+        b = n9->svga.vram[a & n9->vram_mask];
+    return (b >> (bit & 7)) & 1;
+}
+
+/* A pixel of an 8x8 or 32x32 colour pattern, locked to the screen; at: its first
+   byte from the left of the screen. Its rows begin at multiples of 16 bytes, so
+   an 8x8 one at 8 bpp has rows of 16 pixels (the drivers put it there twice). */
+static uint32_t
+n9_s3_tile(n9_t *n9, const n9_s3_draw_t *d, int at, int row)
+{
+    const int      len = (d->apat == 1) ? MAX(16, 8 * d->bpp) : (32 * d->bpp);
+    const uint32_t a   = (d->pbase & ~15) + (uint32_t) (row & ((d->apat == 1) ? 7 : 31)) * d->sptch;
+    uint32_t       ret = 0;
+
+    for (int k = 0; k < d->bpp; k++)
+        ret |= (uint32_t) n9_px_read(n9, a + ((at + k) & (len - 1)), 1) << (k << 3);
+    return ret;
+}
+
+/* Authentic rendering: a copy through a stipple in video memory stops early on
+   the card, 1024 bits into the stipple, or 1920 where a whole number of rows is
+   1024 bits long, less the bits by which it starts inside 16 bytes. Rows of 64
+   and 128 bits, and a stipple that starts below row 0, are complete. The bits
+   used, 0 for all: */
+static int
+n9_s3_stipple_limit(int srow, int sx, int sy, int bpp)
+{
+    const int shift = (sx * bpp * 8) & 127;
+
+    if (sy || !(128 % srow))
+        return 0;
+    return (((1024 % srow) || shift) ? 1024 : 1920) - shift;
+}
+
+/* and how much of a row is drawn then: the last 16 bytes are missing. */
+static int
+n9_s3_stipple_width(int left, int srow, int w, int x, int bpp)
+{
+    const int ppw = 16 / bpp;
+    const int off = x & (ppw - 1);
+
+    if (left >= srow)
+        return w;
+    if (left <= 0)
+        return 0;
+    left = (((off + left) / ppw) - 1) * ppw - off;
+    return (left < 0) ? 0 : MIN(left, w);
+}
+
+/* A PLINE begins where the last command left the chip's own position: after an
+   area where it was going to read next, x in bytes, which moves on so even if
+   nothing is read. */
+static void
+n9_s3_blit_last(n9_t *n9, const n9_s3_draw_t *d, int w, int h, int dir, uint32_t srow, int limit)
+{
+    const uint32_t xy0   = n9->dregs[DE_XY0 >> 2];
+    const uint32_t xy1   = n9->dregs[DE_XY1 >> 2];
+    const int      plain = n9_s3_no_source(d);
+    const int      rdst  = (((d->rop >> 1) ^ d->rop) & 5) || ((d->kc & 4) && (d->kc != 6));
+    const int      row   = (int16_t) (xy1 & 0xffff) + ((dir & 1) ? (1 - h) : (h - 1)); /* the last one */
+    int            x     = (int16_t) (xy0 >> 16);
+    int            y     = (int16_t) (xy0 & 0xffff);
+    int            dx    = (int16_t) (xy1 >> 16);
+
+    if ((w <= 0) || (h <= 0))
+        return;
+    if (d->style & 0x0c) {
+        /* 128 bytes, then 112 for each further turn that is full */
+        const uint32_t bytes = (uint32_t) (((uint64_t) srow * h + 7) >> 3);
+
+        x *= d->bpp;
+        if (!d->apat && limit)
+            x += 128;
+        else if (!d->apat && (bytes >= 128))
+            x += 128 + ((bytes - 128) / 112) * 112;
+    } else {
+        int      adj = 0;
+        uint32_t daddr;
+
+        if (dir & 2) {
+            x -= w - 1;
+            dx -= w - 1;
+            adj = d->bpp - 1;
+        }
+        x     = x * d->bpp - adj;
+        daddr = n9_s3_dest(d, dx, row) - adj;
+
+        /* Block writes leave it where it is. */
+        if ((d->apat != 2) && !(plain && (n9->dregs[DE_BUF_CTRL >> 2] & 0x00800000) && !rdst)) {
+            /* Seven blocks of 16 bytes for each turn, and one more at the
+               start. In a turn the chip copies 7, changes 8 or fills 16. */
+            const int turns = n9_s3_blocks(daddr, w * d->bpp - 1) / ((!plain && !d->apat) ? 7 : (rdst ? 8 : 16)) + 1;
+            const int step  = (turns * 7 + ((!d->apat && ((daddr & 15) > (uint32_t) (x & 15))) ? 0 : 1)) << 4;
+
+            x += plain ? (step * h) : step;
+        }
+        if (d->apat) /* without a source it stays at the first row */
+            y += ((int16_t) (xy1 & 0xffff) + (plain ? 0 : (h - 1))) & ((d->apat == 1) ? 7 : 31);
+        else if (!plain)
+            y += (dir & 1) ? (1 - h) : (h - 1);
+    }
+    n9->line_last_x = x;
+    n9->line_last_y = y;
+}
+
+#define N9_S3_AHEAD 256 /* bytes, more than 9 blocks */
+
+/* BITBLT on the Series 3 (measured on a card for 86Box PRs 10505 and 10559). */
+static void
+n9_s3_bitblt(n9_t *n9)
+{
+    n9_s3_draw_t d, head, tail;
+    int          sx    = (int16_t) (n9->dregs[DE_XY0 >> 2] >> 16);
+    int          sy    = (int16_t) (n9->dregs[DE_XY0 >> 2] & 0xffff);
+    int          dx    = (int16_t) (n9->dregs[DE_XY1 >> 2] >> 16);
+    int          dy    = (int16_t) (n9->dregs[DE_XY1 >> 2] & 0xffff);
+    int          w     = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
+    int          h     = (int16_t) (n9->dregs[DE_XY2 >> 2] & 0xffff);
+    const int    full  = w;
+    const int    rows  = h;
+    int          dir   = n9->dregs[DE_XY3 >> 2] & 3;
+    int          right = 0;
+    int          adj   = 0;
+    int          last  = 0;
+    int          limit = 0;
+    int          ys, block, stpl, byte;
+    uint32_t     srow;
+
+    if ((w <= 0) || (h <= 0))
+        return;
+    n9_s3_setup(n9, &d);
+    stpl = d.style & 0x0c;
+    if ((d.apat || stpl) && (n9_do_log > 1))
+        n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", d.apat, d.style, sx, sy, dx, dy, w, h);
+
+    /* With a right border left of the screen, and a left one that is not, two
+       pieces are left: the 16 bytes that hold either border, as far as they lie
+       inside of it. */
+    if ((d.x1 < 0) && (d.x0 >= 0)) {
+        d.split0 = d.x0 | ((16 / d.bpp) - 1);
+        d.split1 = d.x1 & ~((16 / d.bpp) - 1);
+        d.split  = 1;
+    }
+    /* A block write that leaves out the clip rectangle does the opposite, and
+       only looks at x. */
+    block = (n9->dregs[DE_BUF_CTRL >> 2] & 0x00800000) && (d.style & 0x01) && (d.rop == 0xc) && !(d.kc & 4);
+    if (block && (d.clp == 3)) {
+        d.clp = 2;
+        d.y0  = -32768;
+        d.y1  = 32767;
+    }
+
+    /* Packed (stipple) blits always run left to right, top to bottom. */
+    if (stpl)
+        dir = 0;
+    /* Without a source XY1 is always a left corner, but the direction still
+       changes where the rows end (below). */
+    if (n9_s3_no_source(&d)) {
+        right = dir & 2;
+        dir &= 1;
+    }
+    ys = (dir & 1) ? -1 : 1;
+    if (dir & 2) {
+        /* XY0 and XY1 are right corners, by their last byte, but the chip still
+           works from left to right. */
+        sx -= w - 1;
+        dx -= w - 1;
+        adj = d.bpp - 1;
+        if (d.apat) /* a colour pattern's rows begin at the 16 bytes that hold the corner */
+            d.pbase -= (w - 1) * d.bpp + adj;
+    }
+    if (right && !block) {
+        /* The last block is filled to where the row began in the first one. */
+        const uint32_t first = n9_s3_dest(&d, dx, dy) & 15;
+
+        w = ((n9_s3_blocks(first, w * d.bpp - 1) + (first ? 0 : 1)) << 4) / d.bpp;
+    }
+
+    /* A stipple's rows follow each other, padded to 8 (style bits 3:2 = 3) or 32
+       bits; the source pitch only finds the first. */
+    srow = (stpl == 0x0c) ? ((w + 7) & ~7) : ((w + 31) & ~31);
+
+    /* Going up at 8 bpp, nothing is drawn above the first line. */
+    if ((d.bpp == 1) && (dir & 1) && (h > (dy + 1)))
+        h = MAX(dy + 1, 0);
+
+    if (n9->e3d.authentic && stpl && !d.apat && !d.cache && (d.rop != 0x0) && (d.rop != 0x5) && (d.rop != 0xf))
+        limit = n9_s3_stipple_limit(srow, sx, sy, d.bpp);
+
+    /* Right to left a pixel begins in the middle of one on the screen: of the
+       first and the last of those only some bytes are written. */
+    byte = adj && ((d.clp >= 2) || d.blend || (d.kc & 4));
+    if (byte) {
+        head      = d;
+        tail      = d;
+        head.mask = d.mask & ((d.pm & 0xffffff00) << ((n9_s3_dest(&d, dx - 1, dy) & 3) << 3));
+        tail.mask = d.mask & (0xffu << ((n9_s3_dest(&d, dx + w - 1, dy) & 3) << 3));
+    }
+
+    for (int j = 0; j < h; j++) {
+        const int      y      = dy + j * ys;
+        const uint32_t daddr  = n9_s3_dest(&d, dx, y) - adj;
+        const uint32_t saddr  = d.sorg + (uint32_t) (sy + j * ys) * d.sptch + (uint32_t) (sx * d.bpp) - adj;
+        uint8_t        row[N9_S3_AHEAD]; /* source read ahead */
+        int            ahead  = 0;
+        int            wrote  = 0; /* blocks of the row, up to the end of this turn */
+        int            extra  = 0;
+        uint32_t       before = 0;
+
+        if (limit) {
+            const int part = n9_s3_stipple_width(limit - j * (int) srow, srow, w, dx, d.bpp);
+
+            if (part < w) {
+                h    = j;
+                last = w = part;
+            }
+        }
+        for (int i = 0; i < w; i++) {
+            const int x = dx + i;
+            uint32_t  src;
+
+            if (stpl) {
+                uint32_t bit;
+
+                if (d.apat) {
+                    /* An 8x8 or 32x32 pattern, 1 or 4 bytes a row, is locked to
+                       the screen. Outside the clip rectangle it only draws above
+                       and below that, not left or right of it. */
+                    if ((d.clp == 3) && ((x < d.x0) || (x > d.x1)))
+                        continue;
+                    bit = (d.apat == 1) ? (((y & 7) << 3) + (x & 7)) : (((y & 31) << 5) + (x & 31));
+                } else
+                    bit = (uint32_t) j * srow + i;
+                /* A stipple goes before SOLID, which only makes its 0 bits FORE
+                   too where they are drawn. */
+                if (n9_s3_stipple(n9, &d, bit))
+                    src = d.fore;
+                else if (d.style & 0x02)
+                    continue;
+                else
+                    src = (d.style & 0x01) ? d.fore : d.back;
+            } else if (d.style & 0x01)
+                src = d.fore;
+            else if (d.apat)
+                src = n9_s3_tile(n9, &d, x * d.bpp - adj, dy + j); /* down, whatever the direction */
+            else {
+                /* The chip writes seven blocks of 16 bytes at a time, and has
+                   read their source by then, and one block more unless the
+                   source starts at a lower place in its block than the
+                   destination. Number Nine's Win9x drivers rely on it: they move
+                   the tray clock with overlapping copies from left to right. */
+                const int at = i * d.bpp;
+
+                if (!i || (n9_s3_blocks(daddr, at + d.bpp - 1) >= wrote)) {
+                    const int old = ahead;
+
+                    if (!i)
+                        extra = ((daddr & 15) > (saddr & 15)) ? 0 : 1;
+                    wrote += 7;
+                    for (; (ahead < (w * d.bpp)) && (n9_s3_blocks(saddr, ahead) < (wrote + extra)); ahead++)
+                        row[ahead & (N9_S3_AHEAD - 1)] = n9_px_read(n9, saddr + ahead, 1);
+                    /* Of a pixel across the border the first bytes were written
+                       before that. */
+                    for (int k = 0; i && (k < d.bpp) && (n9_s3_blocks(daddr, at + k) < (wrote - 7)); k++) {
+                        const int n = (int) (daddr + at + k - saddr);
+
+                        if ((n >= old) && (n < ahead))
+                            row[n & (N9_S3_AHEAD - 1)] = row[(at + k) & (N9_S3_AHEAD - 1)];
+                    }
+                }
+                src = 0;
+                for (int k = 0; k < d.bpp; k++)
+                    src |= (uint32_t) row[(at + k) & (N9_S3_AHEAD - 1)] << (k << 3);
+            }
+
+            if (byte) {
+                /* The first byte of a pixel on the screen is the last of one
+                   here, and the others belong to the next. Clipping, blending
+                   and the colour key see the former. */
+                if (!i)
+                    before = d.apat ? n9_s3_tile(n9, &d, (x - 1) * d.bpp - adj, dy + j) : (n9_px_read(n9, saddr - 1, 1) << (adj << 3));
+                n9_s3_pixel(n9, i ? &d : &head, x - 1, y, daddr + i * d.bpp - 1, (before >> (adj << 3)) | ((src << 8) & d.pm));
+                before = src;
+                if (i == (w - 1)) {
+                    src = d.apat ? n9_s3_tile(n9, &d, (x + 1) * d.bpp - adj, dy + j) : n9_px_read(n9, saddr + w * d.bpp, d.bpp);
+                    n9_s3_pixel(n9, &tail, x, y, daddr + w * d.bpp - 1, (before >> (adj << 3)) | ((src << 8) & d.pm));
+                }
+                continue;
+            }
+            n9_s3_pixel(n9, &d, x, y, daddr + i * d.bpp, src);
+        }
+    }
+
+    n9_bitblt_time(n9, full, h, last);
+    n9_s3_blit_last(n9, &d, full, (dir & 1) ? rows : (last ? (h + 1) : h), dir, srow, limit && (h < rows));
 }
 
 static uint64_t
@@ -2431,48 +2872,61 @@ n9_line_pattern_bit(n9_t *n9)
     return n9_3d_line_pattern_bit(&n9->e3d);
 }
 
-/* The Series 3's lines: on an exact tie the step across comes when drawing to
-   the right only. ELINE brings its own error terms: XY2's x the start, XY3
-   the major axis' (x) and the minor's (y). Both as measured on a card, or
-   taken, for 86Box PR 10505. But for ELINE's tie: it goes by the major axis,
-   stepping when that one runs right or down (inferred: Windows 2000's driver
-   starts at -n - 1, -n or -n + 1 by direction, which gives the pixels Windows
-   asks for, a tie to the left or upper one, in all eight directions only so;
-   for flat lines the two rules are the same). */
+/* The Series 3's lines, as measured on a card for 86Box PRs 10505 and 10559: on
+   an exact tie the step across comes when drawing to the right only, for ELINE
+   too. That one brings its own error terms: XY2's x the start, XY3 the major
+   axis' (x) and the minor's (y). They count in 16 bits, and so does x in bytes:
+   at 32 bpp it starts over after 16384. */
 static void
 n9_s3_line(n9_t *n9, int eline, int x, int y, int x1, int y1)
 {
-    int      bpp   = n9_de_bpp(n9);
-    int      style = n9->dregs[DE_CMD_STY >> 2];
-    int      adx   = abs(x1 - x);
-    int      ady   = abs(y1 - y);
-    int      sx    = (x1 >= x) ? 1 : -1;
-    int      sy    = (y1 >= y) ? 1 : -1;
-    int      steep = ady > adx;
-    int      major = steep ? ady : adx;
-    int      n     = major + ((n9->dregs[DE_CMD_PAT >> 2] & 0x04) ? 0 : 1);
-    int      err   = -major;
-    int      imaj  = major * 2;
-    int      imin  = (steep ? adx : ady) * 2;
-    int      tie   = ((eline && steep) ? sy : sx) > 0;
+    n9_s3_draw_t d;
+    int          pat   = n9->dregs[DE_CMD_PAT >> 2];
+    int          adx   = (int16_t) (x1 - x);
+    int          ady   = (int16_t) (y1 - y);
+    int          sx    = (adx >= 0) ? 1 : -1;
+    int          sy    = (ady >= 0) ? 1 : -1;
+    int          steep, major, n, err, imaj, imin;
 
+    n9_s3_setup(n9, &d);
+    adx   = abs(adx);
+    ady   = abs(ady);
+    steep = ady > adx;
+    major = steep ? ady : adx;
+    n     = major + ((pat & 0x04) ? 0 : 1);
     if (eline) {
         err  = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
         imaj = (int16_t) (n9->dregs[DE_XY3 >> 2] >> 16);
         imin = (int16_t) (n9->dregs[DE_XY3 >> 2] & 0xffff);
+    } else {
+        err  = (int16_t) -major;
+        imaj = major * 2;
+        imin = (steep ? adx : ady) * 2;
     }
     if (n9->e3d.timing)
-        n9->e3d.us += N9_US_LINE + n * N9_US_LINE_PX + ady * ((bpp == 4) ? N9_US_LINE_Y32 : N9_US_LINE_Y);
-    if (n9->dregs[DE_CMD_PAT >> 2] & 0x08)
+        n9->e3d.us += N9_US_LINE + n * N9_US_LINE_PX + ady * ((d.bpp == 4) ? N9_US_LINE_Y32 : N9_US_LINE_Y);
+    if (pat & 0x08)
         n9_3d_line_pattern_reset(&n9->e3d);
     for (int i = 0; i < n; i++) {
-        if ((style & 0x01) || n9_line_pattern_bit(n9))
-            n9_de_pixel(n9, x, y, n9->dregs[DE_FORE >> 2], bpp);
-        else if (!(style & 0x02))
-            n9_de_pixel(n9, x, y, n9->dregs[DE_BACK >> 2], bpp);
-        err += imin;
-        if ((err > 0) || (!err && tie)) {
-            err -= imaj;
+        const int px  = (int16_t) (x * d.bpp) / d.bpp;
+        const int bit = n9_line_pattern_bit(n9); /* moves on under solid lines too */
+
+        /* CSTOP ends the line at its first clipped pixel, even if it has not
+           been inside yet or that pixel is transparent. At 8 bpp a PLINE after
+           it goes on from there, but from the end's y. */
+        if ((n9->dregs[DE_CMD_CLP >> 2] & 4) && !n9_s3_inside(&d, px, y)) {
+            n9->e3d.clipped = 1;
+            if (d.bpp == 1)
+                x1 = x;
+            break;
+        }
+        if (bit || (d.style & 0x01))
+            n9_s3_pixel(n9, &d, px, y, n9_s3_dest(&d, px, y), d.fore);
+        else if (!(d.style & 0x02))
+            n9_s3_pixel(n9, &d, px, y, n9_s3_dest(&d, px, y), d.back);
+        err = (int16_t) (err + imin);
+        if ((err > 0) || (!err && (sx > 0))) {
+            err = (int16_t) (err - imaj);
             if (steep)
                 x += sx;
             else
@@ -2483,7 +2937,7 @@ n9_s3_line(n9_t *n9, int eline, int x, int y, int x1, int y1)
         else
             x += sx;
     }
-    n9->line_last_x = x1;
+    n9->line_last_x = (uint16_t) (x1 * d.bpp) / d.bpp; /* bytes, without a sign */
     n9->line_last_y = y1;
 }
 
@@ -2626,15 +3080,30 @@ n9_hdf_swap(n9_t *n9, uint32_t val)
     return n9_hdf_swap_by(n9->dregs[DE_CMD_HDF >> 2], val);
 }
 
+static inline void
+n9_xfer_pixel(n9_t *n9, const n9_s3_draw_t *d, uint32_t src, int bpp)
+{
+    const int x = n9->xfer.x + n9->xfer.cx;
+    const int y = n9->xfer.y + n9->xfer.cy;
+
+    if (n9->type == N9_T2R)
+        n9_s3_pixel(n9, d, x, y, n9_s3_dest(d, x, y), src & d->pm);
+    else
+        n9_de_pixel(n9, x, y, src, bpp);
+}
+
 /* Host data for a write transfer: a dword, or (Series 1 byte and word
    writes) the low `bytes` bytes of one. */
 static void
 n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
 {
-    int bpp = n9_de_bpp(n9);
+    int          bpp = n9_de_bpp(n9);
+    n9_s3_draw_t d; /* Series 3 */
 
     if (!n9->xfer.active || n9->xfer.read)
         return;
+    if (n9->type == N9_T2R)
+        n9_s3_setup(n9, &d);
 
     if (bytes == 4)
         val = n9_hdf_swap(n9, val);
@@ -2665,9 +3134,9 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
             int bit = (val >> b) & 1;
 
             if (bit)
-                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, fore, bpp);
+                n9_xfer_pixel(n9, &d, fore, bpp);
             else if (!trn)
-                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, sol ? fore : back, bpp);
+                n9_xfer_pixel(n9, &d, sol ? fore : back, bpp);
 
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
@@ -2689,7 +3158,7 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
 
             if ((n9->type == N9_T2R) && (n9->dregs[DE_CMD_STY >> 2] & 0x01))
                 px = n9->dregs[DE_FORE >> 2];
-            n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, px, bpp);
+            n9_xfer_pixel(n9, &d, px, bpp);
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
                 break;
@@ -2880,6 +3349,17 @@ n9_s2_span(n9_t *n9)
     d[DE_XY3 >> 2] = (uint32_t) xr;
 }
 
+/* The Series 3's 3D commands leave a place for a PLINE too. */
+static void
+n9_3d_last(n9_t *n9)
+{
+    if ((n9->type == N9_T2R) && n9->e3d.moved) {
+        n9->line_last_x = n9->e3d.last_x;
+        n9->line_last_y = n9->e3d.last_y;
+        n9->e3d.moved   = 0;
+    }
+}
+
 static void
 n9_de_execute_cmd(n9_t *n9)
 {
@@ -2927,11 +3407,11 @@ n9_de_execute_cmd(n9_t *n9)
         case OP_NOOP:
             break;
         case OP_BITBLT:
-            n9_bitblt(n9);
-            n9_bitblt_time(n9);
-            if (n9->type == N9_T2R) { /* where a PLINE would start */
-                n9->line_last_x = (int16_t) (xy1 >> 16);
-                n9->line_last_y = (int16_t) (xy1 & 0xffff);
+            if ((n9->type == N9_T2R) && ((n9->dregs[DE_CMD_STY >> 2] & 0x0d) || (n9->dregs[DE_CMD_PAT >> 2] & 3) || !n9_src_cache(n9)))
+                n9_s3_bitblt(n9);
+            else {
+                n9_bitblt(n9);
+                n9_bitblt_time(n9, (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16), (int16_t) (n9->dregs[DE_XY2 >> 2] & 0xffff), 0);
             }
             break;
         case OP_LINE:
@@ -2952,9 +3432,11 @@ n9_de_execute_cmd(n9_t *n9)
                 n9_s2_span(n9);
             else
                 n9_3d_line(n9_3d(n9));
+            n9_3d_last(n9);
             break;
         case OP_TRIAN3D:
             n9_3d_trian(n9_3d(n9));
+            n9_3d_last(n9);
             break;
         case OP_TEXINV:
         case OP_LOADPAL:

@@ -1890,7 +1890,12 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
             break;
 
         case XREG_XMULCTRL:
-            mystique->xmulctrl = val;
+            if (!core && (mystique->xmulctrl != val)) { /* the new core does it below */
+                mystique->xmulctrl = val;
+                svga->fullchange   = svga->monitor->mon_changeframecount;
+                svga_recalctimings(svga);
+            } else
+                mystique->xmulctrl = val;
             break;
 
         case XREG_XMISCCTRL:
@@ -4641,6 +4646,105 @@ mystique_writel_linear(uint32_t addr, uint32_t val, void *priv)
     *(uint32_t *) &svga->vram[addr] = val;
     if (svga->vgacore)
         vgacore_mark(svga, addr);
+}
+
+/* The VGA window. In Power Graphic mode it is a plain view of the frame
+   buffer: the graphics controller's bit mask, set/reset and write modes
+   only work on it in VGA mode. The old core alone: the new one has ext.direct. */
+static uint8_t
+mystique_readb(uint32_t addr, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE))
+        return svga_read(addr, svga);
+
+    addr = svga_decode_addr(svga, addr, 0);
+    if (addr == 0xffffffff)
+        return 0xff;
+
+    return mystique_readb_linear(addr, svga);
+}
+
+static uint16_t
+mystique_readw(uint32_t addr, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE))
+        return svga_readw(addr, svga);
+
+    addr = svga_decode_addr(svga, addr, 0);
+    if (addr == 0xffffffff)
+        return 0xffff;
+
+    return mystique_readw_linear(addr, svga);
+}
+
+static uint32_t
+mystique_readl(uint32_t addr, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE))
+        return svga_readl(addr, svga);
+
+    addr = svga_decode_addr(svga, addr, 0);
+    if (addr == 0xffffffff)
+        return 0xffffffff;
+
+    return mystique_readl_linear(addr, svga);
+}
+
+static void
+mystique_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)) {
+        svga_write(addr, val, svga);
+        return;
+    }
+
+    addr = svga_decode_addr(svga, addr, 1);
+    if (addr != 0xffffffff)
+        mystique_writeb_linear(addr, val, svga);
+}
+
+static void
+mystique_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)) {
+        svga_writew(addr, val, svga);
+        return;
+    }
+
+    addr = svga_decode_addr(svga, addr, 1);
+    if (addr != 0xffffffff)
+        mystique_writew_linear(addr, val, svga);
+}
+
+static void
+mystique_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    svga_t           *svga     = (svga_t *) priv;
+    const mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if (!(mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)) {
+        svga_writel(addr, val, svga);
+        return;
+    }
+
+    addr = svga_decode_addr(svga, addr, 1);
+    if (addr != 0xffffffff)
+        mystique_writel_linear(addr, val, svga);
 }
 
 static void
@@ -7471,6 +7575,21 @@ blit_texture_trap(mystique_t *mystique)
                             if (!(mystique->dwgreg.dr[12] & (1 << 23)))
                                 i_b = (mystique->dwgreg.dr[12] >> 15) & 0xff;
 
+                            /* A modulated texture whose colour start value is exactly 256.0 (bit 23 set,
+                               bits 22:15 clear) is drawn at full brightness on real hardware, not black as
+                               a negative value would be. Tomb Raider's Mystique patch sets DR4/DR8/DR12
+                               to 0x00800000 for its text labels. Other values with bit 23 set stay
+                               negative and give 0. With TMODULATE set, the iterated colours are only
+                               used as the multiplier below, where 256 is (texel * 256) >> 8. */
+                            if (mystique->dwgreg.texctl & TEXCTL_TMODULATE) {
+                                if (((mystique->dwgreg.dr[4] >> 15) & 0x1ff) == 0x100)
+                                    i_r = 256;
+                                if (((mystique->dwgreg.dr[8] >> 15) & 0x1ff) == 0x100)
+                                    i_g = 256;
+                                if (((mystique->dwgreg.dr[12] >> 15) & 0x1ff) == 0x100)
+                                    i_b = 256;
+                            }
+
                             if (mystique->type >= MGA_G100)
                             {
                                 if (!(mystique->dwgreg.alphastart & (1 << 23)))
@@ -9629,6 +9748,11 @@ mystique_hwcursor_draw(svga_t *svga, int displine)
     const mystique_t *mystique = (mystique_t *) svga->priv;
     uint64_t          dat[2];
     int               offset = svga->hwcursor_latch.x - svga->hwcursor_latch.xoff;
+    uint32_t          col[3];
+
+    /* The colour registers have red in the lowest byte. */
+    for (uint8_t c = 0; c < 3; c++)
+        col[c] = makecol32(mystique->cursor.col[c] & 0xff, (mystique->cursor.col[c] >> 8) & 0xff, (mystique->cursor.col[c] >> 16) & 0xff);
 
     if (svga->interlace && svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += 16;
@@ -9637,10 +9761,23 @@ mystique_hwcursor_draw(svga_t *svga, int displine)
     dat[1] = *(uint64_t *) (&svga->vram[svga->hwcursor_latch.addr + 8]);
     svga->hwcursor_latch.addr += 16;
     switch (mystique->xcurctrl & XCURCTRL_CURMODE_MASK) {
+        case XCURCTRL_CURMODE_3COL:
+            for (uint8_t x = 0; x < 64; x++) {
+                const int c = ((dat[1] >> 63) << 1) | (dat[0] >> 63);
+
+                if (c)
+                    svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] = svga_lookup_lut_ram(svga, col[c - 1]);
+
+                offset++;
+                dat[0] <<= 1;
+                dat[1] <<= 1;
+            }
+            break;
+
         case XCURCTRL_CURMODE_XGA:
             for (uint8_t x = 0; x < 64; x++) {
                 if (!(dat[1] & (1ULL << 63)))
-                    svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] = (dat[0] & (1ULL << 63)) ? svga_lookup_lut_ram(svga, mystique->cursor.col[1]) : svga_lookup_lut_ram(svga, mystique->cursor.col[0]);
+                    svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] = (dat[0] & (1ULL << 63)) ? svga_lookup_lut_ram(svga, col[1]) : svga_lookup_lut_ram(svga, col[0]);
                 else if (dat[0] & (1ULL << 63))
                     svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] ^= 0xffffff;
 
@@ -9653,7 +9790,7 @@ mystique_hwcursor_draw(svga_t *svga, int displine)
         case XCURCTRL_CURMODE_XWIN:
             for (uint8_t x = 0; x < 64; x++) {
                 if ((dat[1] & (1ULL << 63)))
-                    svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] = (dat[0] & (1ULL << 63)) ? (mystique->cursor.col[1]) : (mystique->cursor.col[0]);
+                    svga->monitor->target_buffer->line[displine][(offset + svga->x_add) & 2047] = (dat[0] & (1ULL << 63)) ? col[1] : col[0];
 
                 offset++;
                 dat[0] <<= 1;
@@ -11553,6 +11690,18 @@ mystique_init(const device_t *info)
             mystique->svga.decode_mask = 0xffffff;
     }
 
+    if (vgacore_legacy_forced()) {
+        mystique->svga.read   = mystique_readb;
+        mystique->svga.readw  = mystique_readw;
+        mystique->svga.readl  = mystique_readl;
+        mystique->svga.write  = mystique_writeb;
+        mystique->svga.writew = mystique_writew;
+        mystique->svga.writel = mystique_writel;
+        mem_mapping_set_handler(&mystique->svga.mapping,
+                                mystique->svga.read, mystique->svga.readw, mystique->svga.readl,
+                                mystique->svga.write, mystique->svga.writew, mystique->svga.writel);
+    }
+
     io_sethandler(0x03a0, 0x0040, mystique_in, NULL, NULL, mystique_out, NULL, NULL, mystique);
     mem_mapping_add(&mystique->ctrl_mapping, 0, 0,
                     mystique_ctrl_read_b, NULL, mystique_ctrl_read_l,
@@ -11957,6 +12106,7 @@ static const device_config_t g100_config[] = {
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }
@@ -12098,6 +12248,7 @@ static const device_config_t g200_agp_config[] = {
             { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
             { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
             { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "PAL D/K (China: DS-1 to DS-68)",          .value = TV_PLAN_PAL_DK_CN + 1 },
             { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
             { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
             { .description = ""                                                        }
