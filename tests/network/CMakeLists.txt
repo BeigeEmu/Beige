@@ -76,6 +76,16 @@ if(BUILD_TESTING)
     beige_test_cpu_shim(net_3c503_tests)
     add_test(NAME net_3c503 COMMAND net_3c503_tests)
 
+    # The 3C501's transmits and receiver
+    add_executable(net_3c501_tests net_3c501_test.c)
+    target_include_directories(net_3c501_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    beige_test_cpu_shim(net_3c501_tests)
+    add_test(NAME net_3c501 COMMAND net_3c501_tests)
+
     # Beige: wake on LAN and flow control
     foreach(card rtl8139 via_rhine 3c90x dp83815 tulip)
         add_executable(${card}_wol_tests ${card}_wol_test.c)
