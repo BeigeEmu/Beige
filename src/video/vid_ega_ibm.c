@@ -518,11 +518,11 @@ ega_core_make(const device_t *info, int card, int monitor_type, int mem, int mas
         goto no_rom;
     switch (ega->card) {
         case EGA_COMPAQ:
-            rom_init(&ega->bios_rom, EGA_CPQ_ROM, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+            rom_init(&ega->bios_rom, EGA_CPQ_ROM, 0xc0000, 0x4000, 0x3fff, 0, MEM_MAPPING_EXTERNAL);
             break;
         case EGA_ISKRA:
             rom_init_interleaved(&ega->bios_rom, EGA_ISKRA_ROM0, EGA_ISKRA_ROM1,
-                                 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+                                 0xc0000, 0x4000, 0x3fff, 0, MEM_MAPPING_EXTERNAL);
             break;
         case EGA_TSENG:
             rom_init(&ega->bios_rom, EGA_TSENG_ROM, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
@@ -537,7 +537,7 @@ ega_core_make(const device_t *info, int card, int monitor_type, int mem, int mas
             break;
         default:
             ega->card = EGA_IBM;
-            rom_init(&ega->bios_rom, EGA_IBM_ROM, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+            rom_init(&ega->bios_rom, EGA_IBM_ROM, 0xc0000, 0x4000, 0x3fff, 0, MEM_MAPPING_EXTERNAL);
             break;
     }
     /* The dump is byte-reversed when the signature sits at the end. */
