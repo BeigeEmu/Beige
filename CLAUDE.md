@@ -965,8 +965,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   clears the flag). A line's count is its pixels, one more with bit 26; S3's Windows 98 Savage4 driver 4.11.01.8007
   adds an end pixel of its own (its Windows 2000 driver doesn't).
   2026-12-29 (branch `savage2000-3d-cpu`, register list `3D registers.md` beside the report above): the Savage2000's stage 4,
-  3D on one host core, `vid_s3_savage2000_3d.c` (its registers and pipeline are its own; no
-  transform and lighting: S3's drivers do that on the CPU unless forced). `savage2000_state()` turns the unit 4 registers into
+  3D on one host core, `vid_s3_savage2000_3d.c` (its registers and pipeline are its own;
+  transform and lighting came with stage 6, below). `savage2000_state()` turns the unit 4 registers into
   a draw state, `savage2000_combine()` runs the two combiners. What the drivers don't tell and pictures settled: flat shading takes
   the last vertex (S3's Direct3D drivers rotate only some triangle lists for it, so FLATSTRP, and FLATGOUR on Windows 98, differ:
   theirs); 4164h bit 14 = pixel centres at whole coordinates; depth modes 6:5 0 = W, 1 = OpenGL's perspective, 2 = Z; levels
@@ -987,6 +987,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   guest's memory again at every new state and draw command, since a game may rewrite one between two draws; a full pool syncs and
   starts over. A change to `savage2000_state()`, the combiners or the triangle loop must go into the kernel too, and be run under
   `SAVAGE_3D_VERIFY` in both modes.
+  2026-12-30 (branch `savage2000-tl`, section 15 of that report): stage 6, transform and lighting, `vid_s3_savage2000_tl.c`. Each vertex
+  is transformed on the emulation thread before `savage2000_triangle()`, so all three "3D rendering" modes get finished triangles and the
+  kernel knows nothing of it. A register the T&L state is made from must set `s2k_tl_dirty` (`savage2000_set_register()`). 4164h bits 4:0
+  are 1Fh for it. The clipping planes are Z in eye space (416Eh near, 416Fh far) and the depth only stops at 0 and 1.0: S3's OpenGL drivers
+  send Quake III's sky with depths of 1.0 and more. Those drivers also scale the projection by 2^-30 or so, so the least W goes by the
+  matrix. The chip doesn't normalise normals. Bit 24 of a draw command: more of the primitive follows in the next one. S3 left T&L off: its
+  Windows 98 Direct3D driver hides it (only a patched copy offers it, with faults of its own), its OpenGL drivers want a setting or
+  `glHint(80F0h, GL_FASTEST)`; wrong there and theirs: spotlights, and by version culling or unnormalised normals (the report lists them).
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,
