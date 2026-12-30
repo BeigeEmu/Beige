@@ -625,7 +625,7 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float d
             zpass = zpass && ok;
             if (news != scur) {
                 *(uint32_t *) &dev->svga.vram[zaddr] = (news << 24) | zcur;
-                dev->svga.changedvram[zaddr >> 12]   = dev->svga.monitor->mon_changeframecount;
+                savage_3d_mark(dev, zaddr >> 12);
                 scur                                 = news;
             }
         }
@@ -636,7 +636,7 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float d
                 *(uint32_t *) &dev->svga.vram[zaddr] = (scur << 24) | zval;
             else
                 *(uint16_t *) &dev->svga.vram[zaddr] = zval;
-            dev->svga.changedvram[zaddr >> 12] = dev->svga.monitor->mon_changeframecount;
+            savage_3d_mark(dev, zaddr >> 12);
         }
     }
 
@@ -665,7 +665,7 @@ savage2000_pixel(savage_t *dev, const savage2000_tri_t *t, int x, int y, float d
             *(uint16_t *) &dev->svga.vram[daddr] = savage2000_dither(t, (out >> 16) & 0xff, (out >> 8) & 0xff, out & 0xff, x, y);
         else
             *(uint16_t *) &dev->svga.vram[daddr] = ((out >> 8) & 0xf800) | ((out >> 5) & 0x07e0) | ((out >> 3) & 0x001f);
-        dev->svga.changedvram[daddr >> 12] = dev->svga.monitor->mon_changeframecount;
+        savage_3d_mark(dev, daddr >> 12);
     }
 }
 
@@ -803,6 +803,14 @@ savage2000_raster(savage_t *dev, const savage2000_tri_t *t, const savage2000_pri
     int                     maxx  = p->maxx;
     int                     alone = t->nocolour && !(t->blend & 0x400000); /* depth and stencil only, whatever the colour */
     savage2000_block_t      blk[4][S2K_BLOCKS];
+
+    if (nthreads > 1) { /* the first of this thread's bands at or after the triangle's first */
+        int first = p->miny >> savage4_rt_band;
+
+        first += (tid + nthreads - (first % nthreads)) % nthreads;
+        if (first > (p->maxy >> savage4_rt_band))
+            return;
+    }
 
     for (int n = 0; n < 4; n++) {
         for (int i = 0; i < S2K_BLOCKS; i++)
@@ -1039,9 +1047,17 @@ savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_p
         }
     }
 
+    if (dev->s2k_state_new) {
+        rt->state = (rt->state + 1) & (S2KRT_STATES - 1);
+        if ((int32_t) (savage4_rt_head(rt) - rt->state_last[rt->state]) < 0)
+            savage4_rt_wait(rt, rt->state_last[rt->state]);
+        rt->states[rt->state] = *t;
+        dev->s2k_state_new    = 0;
+    }
     job    = &rt->jobs2k[savage4_rt_slot(rt)];
-    job->t = *t;
+    job->t = &rt->states[rt->state];
     job->p = *p;
+    rt->state_last[rt->state] = atomic_load(&rt->tail) + 1;
     rt->tris++;
 
     if (rt->verify) {
@@ -1050,7 +1066,9 @@ savage2000_rt_queue(savage_t *dev, const savage2000_tri_t *t, const savage2000_p
         if (rt->nvjobs == rt->vjobs_cap) {
             rt->vjobs_cap = rt->vjobs_cap ? (rt->vjobs_cap * 2) : 256;
             rt->vjobs2k   = (savage2000_job_t *) realloc(rt->vjobs2k, rt->vjobs_cap * sizeof(savage2000_job_t));
+            rt->vstates   = (savage2000_tri_t *) realloc(rt->vstates, rt->vjobs_cap * sizeof(savage2000_tri_t));
         }
+        rt->vstates[rt->nvjobs]   = *t;
         rt->vjobs2k[rt->nvjobs++] = *job;
     }
     savage4_rt_push(rt);
@@ -1069,7 +1087,8 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
 
     if (dev->s2k_3d_dirty) {
         savage2000_state(dev, t);
-        dev->s2k_3d_dirty = 0;
+        dev->s2k_3d_dirty  = 0;
+        dev->s2k_state_new = 1;
     }
 
     /* 416Ah 27:26: 2 drops the triangles that go clockwise on the screen, 3 the others. */

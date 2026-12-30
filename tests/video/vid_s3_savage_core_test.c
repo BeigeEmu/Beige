@@ -3364,7 +3364,9 @@ test_savage2000_threads(void)
     if (v->chip != SAVAGE_2000)
         return;
     rt.dev    = v;
-    rt.jobs2k = (savage2000_job_t *) calloc(S4RT_RING, sizeof(savage2000_job_t));
+    rt.ring   = S2KRT_RING;
+    rt.jobs2k = (savage2000_job_t *) calloc(S2KRT_RING, sizeof(savage2000_job_t));
+    rt.states = (savage2000_tri_t *) calloc(S2KRT_STATES, sizeof(savage2000_tri_t));
     for (uint32_t a = 0; a < 0x40000; a++)
         sv->vram[S3D_TX + a] = (uint8_t) ((a * 2654435761u) >> 23);
 
@@ -3406,7 +3408,7 @@ test_savage2000_threads(void)
             CHECK((rt.tris > 30) && !rt.inline_tris, "%d triangles queued, %d drawn in order", (int) rt.tris, (int) rt.inline_tris);
             for (int w = 2; w >= 0; w--) {
                 for (unsigned j = 0; j < rt.tris; j++)
-                    savage2000_raster(v, &rt.jobs2k[j].t, &rt.jobs2k[j].p, w, 3);
+                    savage2000_raster(v, rt.jobs2k[j].t, &rt.jobs2k[j].p, w, 3);
             }
             CHECK(!memcmp(one, &sv->vram[S3D_FB], sizeof(one)), "three workers draw what one draws, %d bpp", b32 ? 32 : 16);
         }
@@ -3449,6 +3451,7 @@ test_savage2000_threads(void)
     CHECK(rt.why[1] == 1, "a target narrower than the triangle");
     v->rt = NULL;
     free(rt.jobs2k);
+    free(rt.states);
     s3d_init(0);
 }
 
