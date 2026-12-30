@@ -19,37 +19,37 @@ void voodoo_lod_table_init(void);
                 voodoo->fbiZFuncFail++;           \
                 goto skip_pixel;                  \
             case DEPTHOP_LESSTHAN:                \
-                if (!(comp_depth < old_depth)) {  \
+                if (!((comp_depth) < old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
                 break;                            \
             case DEPTHOP_EQUAL:                   \
-                if (!(comp_depth == old_depth)) { \
+                if (!((comp_depth) == old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
                 break;                            \
             case DEPTHOP_LESSTHANEQUAL:           \
-                if (!(comp_depth <= old_depth)) { \
+                if (!((comp_depth) <= old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
                 break;                            \
             case DEPTHOP_GREATERTHAN:             \
-                if (!(comp_depth > old_depth)) {  \
+                if (!((comp_depth) > old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
                 break;                            \
             case DEPTHOP_NOTEQUAL:                \
-                if (!(comp_depth != old_depth)) { \
+                if (!((comp_depth) != old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
                 break;                            \
             case DEPTHOP_GREATERTHANEQUAL:        \
-                if (!(comp_depth >= old_depth)) { \
+                if (!((comp_depth) >= old_depth)) { \
                     voodoo->fbiZFuncFail++;       \
                     goto skip_pixel;              \
                 }                                 \
