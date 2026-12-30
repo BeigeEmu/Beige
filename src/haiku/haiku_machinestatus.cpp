@@ -571,7 +571,11 @@ MachineStatusView::ToolTipFor(const Item &item, char *buf, size_t len) const
             snprintf(buf, len, "Cassette: %s", image(cassette_fname));
             break;
         case KIND_CARTRIDGE:
-            snprintf(buf, len, "Cartridge %i: %s", item.id + 1, image(cart_fns[item.id]));
+            if (machine_is_mindset(machine))
+                snprintf(buf, len, "Cartridge %i (%s): %s", item.id + 1,
+                         (item.id == 0) ? "Hard Disk ROM" : "Video Titler ROM", image(cart_fns[item.id]));
+            else
+                snprintf(buf, len, "Cartridge %i: %s", item.id + 1, image(cart_fns[item.id]));
             break;
         case KIND_FLOPPY:
             snprintf(buf, len, "Floppy %i (%s): %s", item.id + 1, fdd_is_525(&drives[item.id]) ? "5.25\"" : "3.5\"",

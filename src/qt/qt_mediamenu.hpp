@@ -9,6 +9,7 @@
 extern "C" {
 #include <beige/beige.h>
 #include <beige/media.h>
+#include <beige/cartridge.h>
 }
 class QAction;
 class QIcon;
@@ -165,8 +166,8 @@ private:
     int cassetteEjectPos;
     int cassetteImageHistoryPos[MAX_PREV_IMAGES];
 
-    int cartridgeEjectPos;
-    int cartridgeImageHistoryPos[MAX_PREV_IMAGES];
+    int cartridgeEjectPos[CART_NUM];
+    int cartridgeImageHistoryPos[CART_NUM][MAX_PREV_IMAGES];
 
     int floppyExportPos;
     int floppyEjectPos;

@@ -22,7 +22,10 @@ add_library(dev OBJECT
     ast_nvr.c
     ast_readout.c
     board_led.c
-    cartridge.c
+    cart_pcjr.c
+    cart_mindset.c
+    cart_media.c
+    cart_teradrive.c
     cassette.c
     clock_ics9xxx.c
     clock_ics950227.c
