@@ -204,6 +204,20 @@ const machine_filter_t machine_chipsets[] = {
     { NULL,                         0                                   }
 };
 
+/* The multiplier is hardwired to 3 or 4.5. */
+static const machine_cpu_fit_t cobalt3k_fits[] = {
+    { "k6_2",  300000000, 3.0 },
+    { "k6_2",  450000000, 4.5 },
+    { "k6_2p", 300000000, 3.0 },
+    { "k6_2p", 450000000, 4.5 },
+    { "k6_3",  300000000, 3.0 },
+    { "k6_3",  450000000, 4.5 },
+    { "k6_3p", 300000000, 3.0 },
+    { "k6_3p", 450000000, 4.5 },
+    { "mii",   300000000, 3.0 },
+    { NULL }
+};
+
 /*
    NOTE: The AMI MegaKey tests were done on a real Intel Advanced/ATX
      (thanks, MrKsoft for running my AMIKEY.COM on it), but the
@@ -3414,7 +3428,8 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            .fits        = CPU_FITS({ "8086_mazovia", 4772728, 1.0 })
         },
         .bus_flags = MACHINE_PC,
         .flags     = MACHINE_FLAGS_NONE,
@@ -6312,7 +6327,9 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            /* Only shipped with a 12 MHz 286. */
+            .fits        = CPU_FITS({ "286", 12500000, 1.0 })
         },
         .bus_flags = MACHINE_BUS_PS2,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_SOUND | MACHINE_KEYBOARD,
@@ -21946,7 +21963,9 @@ const machine_t machines[] = {
             .min_voltage = 1900,
             .max_voltage = 2800,
             .min_multi   = 1.5,
-            .max_multi   = 5.5
+            .max_multi   = 5.5,
+            /* CPU_Cx6x86MX would also block the MII. */
+            .block_family = CPU_BLOCK_FAMILY("cx6x86mx")
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_VIDEO | MACHINE_NIC | MACHINE_USB | MACHINE_UART_DUAL,
@@ -23380,7 +23399,8 @@ const machine_t machines[] = {
             .min_voltage = 2000,
             .max_voltage = 2800,
             .min_multi   = 3.0,
-            .max_multi   = 4.5
+            .max_multi   = 4.5,
+            .fits        = cobalt3k_fits
         },
         .bus_flags = (MACHINE_PS2_NOISA & ~(MACHINE_BUS_XT_KBD | MACHINE_BUS_AT_KBD | MACHINE_BUS_PS2_PORTS)) | MACHINE_BUS_USB,
         .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_NIC_PRI | MACHINE_NIC_SEC | MACHINE_USB | MACHINE_UART_DUAL | MACHINE_UART_TER,
@@ -23429,7 +23449,8 @@ const machine_t machines[] = {
             .min_voltage = 2000,
             .max_voltage = 2800,
             .min_multi   = 3.0,
-            .max_multi   = 4.5
+            .max_multi   = 4.5,
+            .fits        = cobalt3k_fits
         },
         .bus_flags = (MACHINE_PS2_NOISA & ~(MACHINE_BUS_XT_KBD | MACHINE_BUS_AT_KBD | MACHINE_BUS_PS2_PORTS)) | MACHINE_BUS_USB,
         .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_NIC_PRI | MACHINE_NIC_SEC | MACHINE_USB | MACHINE_UART_DUAL | MACHINE_UART_TER,
