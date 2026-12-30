@@ -1572,25 +1572,26 @@ build_link_routine(codeblock_t *block, int one)
     host_arm64_TST_IMM(block, REG_W4, ~(uint32_t) (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ));
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
 
-    /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
-      does the rest of that arithmetic. X3 = the running processor's TSC
-      (tsc's page with one processor, *pc_tscp with several; kept for the
-      store), X11 = new tsc*/
+    /*The TSC. Where it moved, update_tsc() ran inside the block and counted
+      a part of these cycles: the new value is still _tsc_old plus all of
+      them, and as in the C loop there must be some left to count. X3 = the
+      running processor's TSC (tsc's page with one processor, *pc_tscp with
+      several; kept for the store), X8 = its value, X11 = new tsc*/
     if (one)
         off_tsc = link_addr(block, REG_X3, &tsc);
     else {
         off_tsc = 0;
         host_arm64_LDR_IMM_X(block, REG_X3, REG_CPUSTATE, rep_state_offset(&cpu_state.pc_tscp));
     }
-    host_arm64_LDR_IMM_X(block, REG_X11, REG_X3, off_tsc);
-    host_arm64_LDR_IMM_X(block, REG_X7, REG_CPUSTATE, LINK_STATE(_tsc_old));
-    host_arm64_CMPX_REG(block, REG_X11, REG_X7);
-    miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
+    host_arm64_LDR_IMM_X(block, REG_X8, REG_X3, off_tsc);
+    host_arm64_LDR_IMM_X(block, REG_X11, REG_CPUSTATE, LINK_STATE(_tsc_old));
     host_arm64_LDR_IMM_W(block, REG_W7, REG_CPUSTATE, LINK_STATE(_cycles_old));
     host_arm64_SUB_REG(block, REG_W7, REG_W7, REG_W14, 0);
     host_arm64_CMP_IMM(block, REG_W7, 0);
     miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
     host_arm64_ADDX_REG_UXTW(block, REG_X11, REG_X11, REG_W7);
+    host_arm64_CMPX_REG(block, REG_X11, REG_X8);
+    miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
     /*No timer due at the new TSC (the running processor's target)*/
     if (one) {
         offset = link_addr(block, REG_X6, &timer_target);

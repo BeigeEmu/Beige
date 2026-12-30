@@ -1711,23 +1711,34 @@ build_link_routine(codeblock_t *block, const int one, const int is_short)
         rx_rm(block, 0, 0, 0x89, REG_R9, REG_RBP, rx_state(&cpu_state.link_short));
     }
 
-    /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
-      does the rest of that arithmetic. R10 = new tsc, R14D = cycles*/
-    if (one)
+    /*The TSC. Where it moved, update_tsc() ran inside the block and counted
+      a part of these cycles: the new value is still _tsc_old plus all of
+      them, and as in the C loop there must be some left to count. R10 = new
+      tsc, R14D = cycles*/
+    if (is_short) {
+        if (every) {
+            lx_abs(block, 0, 1, 0x8b, REG_R10, &tsc);
+            lx_abs(block, 0, 1, 0x3b, REG_R10, &cpu_state._tsc_old);
+            link_check(rx_jcc(block, RX_CC_NZ));
+        }
         lx_abs(block, 0, 1, 0x8b, REG_R10, &tsc);
-    else {
-        rx_rm(block, 0, 1, 0x8b, REG_R10, REG_RBP, rx_state(&cpu_state.pc_tscp)); /*the running processor's TSC*/
-        rx_rm(block, 0, 1, 0x8b, REG_R10, REG_R10, 0);
-    }
-    if (every) {
-        lx_abs(block, 0, 1, 0x3b, REG_R10, &cpu_state._tsc_old);
-        link_check(rx_jcc(block, RX_CC_NZ));
-    }
+    } else
+        lx_abs(block, 0, 1, 0x8b, REG_R10, &cpu_state._tsc_old);
     rx_rm(block, 0, 0, 0x8b, REG_R14, REG_RBP, rx_state(&cpu_state._cycles));
     lx_abs(block, 0, 0, 0x8b, REG_R9, &cpu_state._cycles_old);
     rx_rr(block, 0, 0, 0x29, REG_R14, REG_R9); /*SUB R9D, R14D: flags as R9D's sign, both small*/
     miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
     rx_rr(block, 0, 1, 0x01, REG_R9, REG_R10); /*ADD R10, R9: R9 is positive and zero-extended*/
+    if (!is_short) {
+        /*the running processor's TSC, which only it moves*/
+        if (one)
+            lx_abs(block, 0, 1, 0x3b, REG_R10, &tsc);
+        else {
+            rx_rm(block, 0, 1, 0x8b, REG_R11, REG_RBP, rx_state(&cpu_state.pc_tscp));
+            rx_rm(block, 0, 1, 0x3b, REG_R10, REG_R11, 0);
+        }
+        miss[nr_miss++] = rx_jcc(block, LX_CC_LE);
+    }
     /*No timer due at the new TSC*/
     if (one)
         lx_abs(block, 0, 1, 0x8b, REG_R9, &timer_target);
@@ -2238,11 +2249,11 @@ codegen_backend_link_miss_reason(const codegen_link_slot_t *slot)
     status = cpu_cur_status | ((uint32_t) (cpu_state.npxc & 0x0f00) << 16);
     if ((status ^ (slot->status | ((uint32_t) slot->npxc << 16))) & ~(uint32_t) (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ))
         return JSTAT_MISS_STATUS;
-    if (now != cpu_state._tsc_old)
-        return JSTAT_MISS_TSC;
     if (used <= 0)
         return JSTAT_MISS_NOTIME;
-    if ((int64_t) (tgt - (now + (uint64_t) used)) <= 0)
+    if ((int64_t) (cpu_state._tsc_old + (uint64_t) used - now) <= 0)
+        return JSTAT_MISS_TSC;
+    if ((int64_t) (tgt - (cpu_state._tsc_old + (uint64_t) used)) <= 0)
         return JSTAT_MISS_TIMER;
     if (cpu_state._cycles <= 0)
         return JSTAT_MISS_SLICE;
