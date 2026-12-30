@@ -36,6 +36,7 @@
 #include <beige/sound.h>
 #include <beige/timer.h>
 #include <beige/upi42.h>
+#include <beige/m_mindset.h>
 #include <beige/plat_unused.h>
 
 #define MIND_SND_ROM_FILE "roms/sound/mindset/U16_253006-001.bin"

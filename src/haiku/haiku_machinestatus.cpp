@@ -488,8 +488,9 @@ MachineStatusView::Draw(BRect)
 
         /* Board LEDs are drawn, as in Qt. */
         if (item.kind == KIND_BOARD_LED) {
-            const rgb_color on  = { 0x20, 0xe0, 0x20, 0xff };
-            const rgb_color off = { 0x20, 0x50, 0x20, 0xff };
+            const uint32_t  color = board_led_get_color(item.id);
+            const rgb_color on    = { (uint8) (color >> 16), (uint8) (color >> 8), (uint8) color, 0xff };
+            const rgb_color off   = { (uint8) (on.red / 3), (uint8) (on.green / 3), (uint8) (on.blue / 3), 0xff };
             SetHighColor((state & STATE_OFF) ? off : on);
             FillEllipse(rect.InsetByCopy(4, 4));
             SetHighColor(0, 0, 0, 0x80);
