@@ -542,6 +542,16 @@ main()
             bool atr, ctr;
             uint final_a = 255u;
 
+            /* modulated by exactly 256.0: full brightness, not a negative value's 0 (blit_texture_trap()) */
+            if ((S.texctl & 0x20000000u) != 0u) {
+                if (((r4 >> 15) & 0x1ffu) == 0x100u)
+                    ir = 256;
+                if (((g8 >> 15) & 0x1ffu) == 0x100u)
+                    ig = 256;
+                if (((b12 >> 15) & 0x1ffu) == 0x100u)
+                    ib = 256;
+            }
+
             if ((S.flags & GS_G100) != 0u) {
                 const uint av = (P.alpha + i * S.dalpha) & 0xffffffu;
                 const uint fv = (P.fog + i * S.dfog) & 0xffffffu;
