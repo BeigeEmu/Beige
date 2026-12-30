@@ -237,6 +237,8 @@ typedef struct neat_t {
 
     uint32_t      remap_base;
 
+    int           a20_open;            /* A20 opened by RB12 bit 1, see neat_a20_trap() */
+
     ram_page_t    ems[EMS_MAXPAGE];    /* EMS page registers */
     ram_page_t    shadow[32];          /* Shadow RAM pages */
 } neat_t;
@@ -699,6 +701,22 @@ remap_update(neat_t *dev, uint8_t val)
     }
 }
 
+/* The A20 gate, as the BIOSes of these boards need it. RB12 bit 1 written as 0
+   opens A20 by itself: the Commodore SL386SX's and the Philips P3345's do no more
+   around the memory copy of INT 15h, AH = 87h. Written as 1 it takes that back, but
+   the keyboard controller still opens A20: the P3345's and the OKI if386SX's set
+   it and then use extended memory. And the keyboard controller closes A20 with
+   the bit left at 0, as the DTK PM-1630C's does: HIMEM must be able to mask it. */
+static void
+neat_a20_trap(int state, void *priv)
+{
+    neat_t *dev = (neat_t *) priv;
+
+    if (!state)
+        dev->a20_open = 0;
+    mem_a20_gate = state || dev->a20_open;
+}
+
 static void
 neat_write(uint16_t port, uint8_t val, void *priv)
 {
@@ -954,11 +972,11 @@ neat_write(uint16_t port, uint8_t val, void *priv)
                                  dev->ems_size);
                     }
 
-                    /* GA20 control (bit 1) does not change A20 here: the keyboard
-                       controller and port 92h gate it with either value. The data
-                       book has 1 force A20 low, but the BIOSes of the Philips P3345
-                       and the OKI if386SX set it and then use extended memory; the
-                       DTK PM-1630C's writes 0, and HIMEM must still mask A20. */
+                    /* First let neat_a20_trap() see a request a reset changed. */
+                    mem_a20_recalc();
+                    dev->a20_open = !(val & RB12_GA20);
+                    mem_a20_gate  = (mem_a20_key | mem_a20_alt | mem_a20_chipset) || dev->a20_open;
+                    mem_a20_recalc();
                     flushmmucache();
                     break;
 
@@ -1005,6 +1023,10 @@ static void
 neat_close(void *priv)
 {
     neat_t *dev = (neat_t *) priv;
+
+    mem_a20_trap      = NULL;
+    mem_a20_trap_priv = NULL;
+    mem_a20_gate      = 1;
 
     free(dev);
 }
@@ -1086,6 +1108,9 @@ neat_init(UNUSED(const device_t *info))
         /* Disable for now. */
         mem_mapping_disable(&dev->shadow[i].mapping);
     }
+
+    mem_a20_trap      = neat_a20_trap;
+    mem_a20_trap_priv = dev;
 
     /* Initialize some of the registers to specific defaults. */
     for (uint8_t i = REG_RA0; i <= REG_RB12; i++) {
