@@ -425,6 +425,9 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     uintptr_t            xlat_val = 0;
     codegen_link_slot_t *slot;
     uint8_t              two_page = !!block->page_mask2;
+    /*The two bits npxc decides are always the same, so status and npxc
+      together are never 0*/
+    const uint16_t       status   = (cpu_cur_status & ~CPU_STATUS_FPU_RC_NZ) | CPU_STATUS_FPU_PC24;
 
     /*Only a compiled block the hash already points to.*/
     if ((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED)
@@ -474,7 +477,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
       time or an interrupt, with the slot already holding this very target:
       every store below would write what is there. Nothing to do then.*/
     if (slot->entry && (slot->block == block) && (slot->gen == block->link_gen) && (slot->exit_pc == cpu_state.pc)
-        && (slot->exit_cs == cs) && (slot->status == (uint16_t) cpu_cur_status) && (slot->npxc == (uint16_t) (cpu_state.npxc & 0x0f00))
+        && (slot->exit_cs == cs) && (slot->status == status) && (slot->npxc == (uint16_t) (cpu_state.npxc & 0x0f00))
         && (slot->cr0_bits == (cr0 & 0xc0000000)) && (slot->virt == virt) && (slot->phys_page == (phys & ~0xfff))
         && (slot->rammask == ((cr0 >> 31) ? codegen_link_xlat_key() : rammask)) && (slot->xlat == xlat) && (slot->xlat_val == xlat_val)
         && (slot->mem_exec == &_mem_exec[phys >> MEM_GRANULARITY_BITS]) && (slot->hash == &codeblock_hash[BLOCK_HASH(phys, block->status)])
@@ -497,7 +500,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->exit_cs    = cs;
     slot->block      = block;
     slot->gen        = block->link_gen;
-    slot->status     = cpu_cur_status;
+    slot->status     = status;
     slot->npxc       = cpu_state.npxc & 0x0f00;
     slot->cr0_bits   = cr0 & 0xc0000000;
     slot->virt       = virt;
@@ -755,6 +758,11 @@ codegen_jit_stats_dump(int reset)
     always_log("jitstats: link patches %llu, already holding the target %llu (%.1f%%)\n",
                (unsigned long long) s[JSTAT_LINK_PATCH], (unsigned long long) s[JSTAT_LINK_PATCH_SAME],
                jstat_pct(s[JSTAT_LINK_PATCH_SAME], s[JSTAT_LINK_PATCH]));
+#ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+    if (codegen_link_short == 2)
+        always_log("jitstats: checks the links' short way would have missed: %llu (none expected)\n",
+                   (unsigned long long) codegen_link_short_wrong);
+#endif
     always_log("jitstats: Jcc/LOOP/JCXZ compiled %llu, exit made cold %llu (%.1f%%); cold regions compiled plain %llu\n",
                (unsigned long long) s[JSTAT_JCC], (unsigned long long) s[JSTAT_JCC_COLD],
                jstat_pct(s[JSTAT_JCC_COLD], s[JSTAT_JCC]), (unsigned long long) s[JSTAT_COLD_PLAIN]);
@@ -829,6 +837,10 @@ codegen_init(void)
     if (getenv("BEIGE_LINK_XLAT_GEN") != NULL)
         codegen_link_xlat_gen = (atoi(getenv("BEIGE_LINK_XLAT_GEN")) != 0);
     /* Beige (4b): a set hit goes on in place, or trades as before */
+#ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+    if (getenv("BEIGE_LINK_SHORT") != NULL)
+        codegen_link_short = atoi(getenv("BEIGE_LINK_SHORT"));
+#endif
     if (getenv("BEIGE_LINK_SET_TRADE") != NULL)
         codegen_link_set_trade = (atoi(getenv("BEIGE_LINK_SET_TRADE")) != 0);
 #    if defined __amd64__ || defined _M_X64

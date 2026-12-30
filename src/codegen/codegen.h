@@ -566,6 +566,7 @@ extern uint64_t codegen_jstat[JSTAT_NR];
             codegen_jstat[n] += (v);                \
     } while (0)
 /* Beige: the x87 RC of the instruction being compiled (codegen_ir_defs.h) */
+extern int codegen_flags_is_helper(const void *p);
 extern int codegen_fp_rc;
 /* After a compiled block returned to C with link_from (its slot, or NULL) */
 extern void codegen_jit_stats_after_block(void *link_slot);

@@ -1031,6 +1031,9 @@ exec386_dynarec_dyn(const int dbg)
                    under the lock; a processor in a chain of linked blocks
                    keeps its mark the whole way, so no holder of the lock
                    changes any of them meanwhile. */
+#        ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+                cpu_state.link_short = 0;
+#        endif
                 if (codegen_block_link)
                     link_from = ((codegen_link_slot_t * (*) (void *) ) fast_code)((uint8_t *) &cpu_state + 128);
                 else
@@ -1221,6 +1224,9 @@ exec386_dynarec_dyn(const int dbg)
         codegen_unlock();
         inrecomp = 1;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+#        ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+        cpu_state.link_short = 0; /* C has run since the last link */
+#        endif
         /* A block compiled without links returns nothing. */
         if (link)
             link_from = code((uint8_t *) &cpu_state + 128);
