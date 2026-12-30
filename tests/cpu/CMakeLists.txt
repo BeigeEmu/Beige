@@ -45,7 +45,9 @@ if(BUILD_TESTING)
     # The emulator sources these link (pic.c, the codegen ops) call much the
     # tests never reach: link-time optimisation drops it (MinGW's ld still wants every
     # symbol of a section --gc-sections would remove).
-    set_target_properties(cpu_interrupt_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+    set_target_properties(cpu_interrupt_tests x87_fistp_tests x87_fistp_new_tags_tests
+        PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE
+    )
     if(TARGET codegen_shift_cl_tests)
         set_target_properties(codegen_shift_cl_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
         set_target_properties(codegen_ir_jump_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
