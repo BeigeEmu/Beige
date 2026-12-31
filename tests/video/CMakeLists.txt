@@ -34,6 +34,8 @@ if(BUILD_TESTING)
     if(NOT MSVC)
         target_link_libraries(vga_core_tests PRIVATE m)
     endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(vga_core_tests PRIVATE Threads::Threads)
     add_test(NAME Video.VgaCore COMMAND vga_core_tests)
 
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

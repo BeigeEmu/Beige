@@ -2138,6 +2138,53 @@ test_mode_clocks(void)
 #undef DOT
 }
 
+/* The ViRGE/MX with its flat panel on (SR31 bit 4): the panel's totals (SR60, SR66, SR68, SR6E) at the clock of
+   SR12 and SR13 time every mode, a text mode with 3C2h bits 3-2 = 00b too (SR1B bit 7). The values are what S3's
+   Windows driver sets for a 1024 x 768 panel: 168 characters by 806 lines at 65 MHz, 60 Hz. */
+static double
+frame_hz(void)
+{
+    const vgacore_t *c = (const vgacore_t *) sv->vgacore;
+
+    return (cpuclock * 4294967296.0) / (((double) c->char_ticks * (double) c->htotal + (double) c->line_extra) * (double) c->vtotal);
+}
+
+static void
+test_panel(void)
+{
+    static const uint8_t regs[][2] = {
+        { 0x60, 0xa3 }, { 0x61, 0x7f }, { 0x66, 0x00 }, { 0x68, 0x24 }, { 0x69, 0xff }, { 0x6e, 0x23 }
+    };
+    const double hz    = pll_hz(0x6b, 4, 2);
+    const double panel = hz / (168.0 * 8.0 * 806.0);
+    const int    mx    = v->chip == S3_VIRGEMX;
+    double       crt;
+
+    BOTH(pll(0x6b, 4, 2));
+    BOTH(set_mode(1, 80, 0, 0x00, 0));
+    crt = hz / (100.0 * 8.0 * 525.0);
+    CHECK(fabs(frame_hz() - crt) < 0.1, "no panel: %.2f Hz, not %.2f", frame_hz(), crt);
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
+        BOTH(seq(regs[i][0], regs[i][1]));
+    CHECK(fabs(frame_hz() - crt) < 0.1, "the panel off: %.2f Hz, not %.2f", frame_hz(), crt);
+    BOTH(seq(0x31, 0x10));
+    CHECK(fabs(frame_hz() - (mx ? panel : crt)) < 0.1, "the panel on: %.2f Hz", frame_hz());
+    if (mx) {
+        BOTH(out(0x3c2, 0x23));
+        BOTH(seq(0x1b, 0x80));
+        CHECK(fabs(frame_hz() - panel) < 0.1, "the panel on, 3C2h = 23h: %.2f Hz, not %.2f", frame_hz(), panel);
+        BOTH(seq(0x31, 0x12));
+        CHECK(frame_hz() > 100.0, "the panel on Controller 2: %.2f Hz", frame_hz());
+        BOTH(seq(0x1b, 0x00));
+        BOTH(out(0x3c2, 0x2f));
+    }
+    BOTH(seq(0x31, 0x00));
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
+        BOTH(seq(regs[i][0], 0x00));
+    CHECK(fabs(frame_hz() - crt) < 0.1, "the panel off again: %.2f Hz, not %.2f", frame_hz(), crt);
+    BOTH(pll(40, 3, 1)); /* what the tests before and after this one use */
+}
+
 /* A reset puts the registers back; the core draws from them as they are then. */
 static void
 test_reset(void)
@@ -2227,6 +2274,7 @@ main(int argc, char **argv)
             fill_vram();
             test_wide_clocks();
             test_dclk_div2();
+            test_panel();
             test_start();
             test_interlace();
             test_ext_counts();
