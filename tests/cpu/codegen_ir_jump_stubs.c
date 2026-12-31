@@ -94,6 +94,8 @@ int                  codegen_lazy_fp_on;
 int                  codegen_lazy_check_on;
 codegen_lazy_list_t *codegen_lazy_site;
 void codegen_reg_defer_imm(UNUSED(codeblock_t *block), UNUSED(ir_reg_t ir_reg), UNUSED(uint32_t imm_data)) { }
+void codegen_reg_alias_store_all(UNUSED(codeblock_t *block)) { }
+int  codegen_reg_alias(UNUSED(codeblock_t *block), UNUSED(ir_reg_t dst), UNUSED(ir_reg_t src)) { return 0; }
 void codegen_reg_flush_lazy(UNUSED(ir_data_t *ir), UNUSED(codeblock_t *block)) { }
 #endif
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION

@@ -5867,6 +5867,11 @@ codegen_direct_write_32(codeblock_t *block, void *p, int host_reg)
     host_x86_MOV32_ABS_REG(block, p, host_reg);
 }
 void
+codegen_direct_move_32(codeblock_t *block, int dst_reg, int src_reg)
+{
+    host_x86_MOV32_REG_REG(block, dst_reg, src_reg);
+}
+void
 codegen_direct_write_64(codeblock_t *block, void *p, int host_reg)
 {
     host_x86_MOVQ_ABS_XREG(block, p, host_reg);

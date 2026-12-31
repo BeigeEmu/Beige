@@ -59,6 +59,9 @@ extern int codegen_fx_recording;
    the block (codegen_lazy_stubs_emit). A backend without it writes them
    back before each of those uops. */
 #define CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+/* codegen_direct_move_32(). A backend without it copies the operands of the
+   lazy flags (codegen_reg_alias()). */
+#define CODEGEN_BACKEND_HAS_DIRECT_MOVE
 /* Accesses can make the limit test of a segment with base 0 on their slow
    path (uop_t's late_limits). A backend without it makes every test before
    the access. */

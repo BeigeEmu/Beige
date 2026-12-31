@@ -1578,6 +1578,7 @@ extern int codegen_x87_run_mem;
 void codegen_direct_write_8(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_16(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_32(codeblock_t *block, void *p, int host_reg);
+void codegen_direct_move_32(codeblock_t *block, int dst_reg, int src_reg);
 void codegen_direct_write_64(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_pointer(codeblock_t *block, void *p, int host_reg);
 void codegen_direct_write_ptr(codeblock_t *block, void *p, int host_reg);
