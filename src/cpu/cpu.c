@@ -3287,6 +3287,22 @@ p3_brand_id(void)
     return p3_is_celeron() ? 1 : 2;
 }
 
+/* EBL_CR_POWERON's clock ratio past 8 (bits 27 and 25:22), 0 for any other:
+   as the BIOSes of boards made for these processors read it (ASUS CUV4X-LS,
+   P2B-D, 6A815EPQ: the same table in each) */
+static uint32_t
+p3_high_ratio(void)
+{
+    static const double ratio[16] = { 9.0, 11.0, 12.0, 0.0, 9.5, 11.5, 8.5, 0.0,
+                                      0.0, 0.0, 13.0, 10.0, 14.0, 0.0, 15.0, 10.5 };
+
+    for (uint32_t i = 0; i < 16; i++) {
+        if (ratio[i] == cpu_dmulti)
+            return (1 << 27) | (i << 22);
+    }
+    return 0;
+}
+
 /* The L2 cache's descriptor: 4-way beside the core up to model 7, 8-way on
    the die from model 8 on, 256 KB unless the part says otherwise */
 static uint8_t
@@ -5238,14 +5254,9 @@ pentium_invalid_rdmsr:
                         EAX |= ((1 << 25) | (1 << 24) | (0 << 23) | (1 << 22));
                     else if (cpu_dmulti == 8)
                         EAX |= ((1 << 25) | (0 << 24) | (1 << 23) | (0 << 22));
-                    /* Beige: the Pentium III's past 8, with bit 27 (not in our
-                       documents: the encoding Linux's speedstep-lib decodes) */
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 8.5))
-                        EAX |= ((1 << 27) | (0 << 25) | (1 << 24) | (1 << 23) | (0 << 22));
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 9))
-                        EAX |= ((1 << 27) | (0 << 25) | (0 << 24) | (0 << 23) | (0 << 22));
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 10))
-                        EAX |= ((1 << 27) | (1 << 25) | (0 << 24) | (1 << 23) | (1 << 22));
+                    /* Beige: the Pentium III's past 8, with bit 27 */
+                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && p3_high_ratio())
+                        EAX |= p3_high_ratio();
                     else
                         EAX |= ((0 << 25) | (1 << 24) | (1 << 23) | (1 << 22));
                     if (cpu_s->cpu_type != CPU_PENTIUMPRO) {
