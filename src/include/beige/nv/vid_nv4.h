@@ -912,6 +912,17 @@ nv4_class_alias(const nv4_t *nv4, int cls)
 #define NV10_PCRTC_CURSOR        0x60080c /* the image address */
 #define NV10_PCRTC_CURSOR_CONFIG 0x600810
 
+/* Is the cursor shown? CR31 bit 0 (the TNT; the GeForce 256's earlier
+   drivers, 21.83 and 45.23, too), or on the NV10 CURSOR_CONFIG bit 0: the
+   71.84 driver leaves CR31 at 0 and uses that bit alone (02000101h shown,
+   02000100h while Windows draws the pointer itself, dragging an icon). */
+static inline int
+nv4_cursor_shown(const nv4_t *nv4)
+{
+    return (nv4->svga.crtc[NV4_CR_HCUR_ADDR1] & 0x01)
+        || ((nv4->chip == NV4_CHIP_NV10) && (nv4->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] & 0x01));
+}
+
 static inline int
 nv4_cursor_size(const nv4_t *nv4)
 {

@@ -173,7 +173,7 @@ nv4_core_new_frame(nv4_t *nv4, int frame)
     int      format = svga->crtc[NV4_CR_PIXEL] & 0x03;
 
     nv4->shown.frame = frame;
-    nv4->shown.ena   = (svga->crtc[NV4_CR_HCUR_ADDR1] & 0x01) && format;
+    nv4->shown.ena   = nv4_cursor_shown(nv4) && format;
     nv4->shown.x     = svga->hwcursor.x;
     nv4->shown.y     = svga->hwcursor.y;
     nv4->shown.size  = nv4_cursor_size(nv4);

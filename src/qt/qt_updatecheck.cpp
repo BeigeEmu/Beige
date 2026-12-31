@@ -136,6 +136,10 @@ UpdateCheck::parseGithubRelease(const QJsonObject &json)
     if (!json.contains("name") || !json.contains("tag_name") || !json.contains("html_url")) {
         return std::nullopt;
     }
+    // The weekly builds are pre-releases, and no update for anyone.
+    if (json["prerelease"].toBool() || json["draft"].toBool()) {
+        return std::nullopt;
+    }
 
     auto githubRelease = GithubReleaseInfo {
         .name             = json["name"].toString(),

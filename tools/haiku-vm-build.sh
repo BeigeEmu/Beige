@@ -35,7 +35,8 @@
 # checkout's .build-number + 1 (as release.yml's) and the packages are named
 # as a release's (tools/haiku-package.sh, BEIGE_RELEASE=1). A release gets a
 # build tree of its own, made from nothing and removed afterwards.
-# tools/haiku-release.sh does all of it on the owner's server.
+# tools/haiku-release.sh does all of it on the owner's server. BEIGE_WEEKLY=<package
+# version> instead of NEXT_RELEASE does the same for a weekly: the title bar shows the commit.
 #
 # From Windows, run it through WSL: wsl -d Ubuntu -- bash tools/haiku-vm-build.sh ...
 #
@@ -106,7 +107,7 @@ build)
     # beta6 build (its libbe lacks symbols that the nightly's headers use).
     tree=/Work/build-$variant
     case $(vm uname -r) in *beta*) tree=$tree-beta ;; esac
-    if [ -n "${NEXT_RELEASE:-}" ]; then
+    if [ -n "${NEXT_RELEASE:-}${BEIGE_WEEKLY:-}" ]; then
         tree=$tree-release
         vm "rm -rf $tree"
     fi
@@ -115,7 +116,7 @@ build)
     date=$(gitd log -1 --format=%cd --date=format:%Y%m%d || date +%Y%m%d)
     env="BEIGE_COMMIT='$commit' BEIGE_LAST_RELEASE='$last_release' NEXT_RELEASE='${NEXT_RELEASE:-}'"
     release= number=- target=all
-    if [ -n "${NEXT_RELEASE:-}" ]; then
+    if [ -n "${NEXT_RELEASE:-}${BEIGE_WEEKLY:-}" ]; then
         release=1
         target=Beige   # nothing but the emulator goes in the package
         [ -f "$src/.build-number" ] && number=$(tr -dc 0-9 < "$src/.build-number")
@@ -130,7 +131,7 @@ build)
         $env bash tools/haiku-vm-guard.sh build $tree $number cmake --build $tree -j $jobs --target $target"
     if [ "${3:-}" = package ]; then
         vm "cd /Work/beige &&
-            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' \
+            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_VERSION='${BEIGE_WEEKLY:-}' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' \
             bash tools/haiku-vm-guard.sh package /Work/dist-$variant bash tools/haiku-package.sh $variant $tree /Work/dist-$variant"
         mkdir -p "$src/dist-haiku"
         sshpass -p vagrant rsync -rt -e "ssh ${ssh_opts[*]}" user@127.0.0.1:/Work/dist-$variant/ "$src/dist-haiku/"
