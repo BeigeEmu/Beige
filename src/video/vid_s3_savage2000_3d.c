@@ -1917,10 +1917,14 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
         dev->bci.state = BCI_3DVERTS;
 }
 
+static inline uint32_t savage2000_mc_addr(uint32_t base, uint32_t row, uint32_t x, uint32_t y);
+
 /* The scaled copy (C8000000h), which S3's Windows 9x driver uses to shrink a video picture before
    the streams processor shows it.
-     1280h        source: 20:4 bytes a line (28 tiled: 17:12 tiles a line)
-     1281h-1283h  its address, and the U and V planes' of a planar one; 128Ah their bytes a line
+     1280h        source: 20:4 bytes a line; 28 tiled: 20:4 bytes a row of tiles, 4 KB each, or 256
+                  bytes (16x16 pixels) in the planes that motion compensation makes
+     1281h-1283h  its address, and the U and V planes' of a planar one; 128Ah their bytes a line, or
+                  a row of tiles
      62CAh, 62CBh steps across and down: 15:0 source pixels in 4.12, or 0.16 when enlarging; 24:16
                   target over source size x 256 when shrinking
      62CCh        size less one: height 31:16, width 15:0
@@ -1937,6 +1941,138 @@ savage2000_scale_addr(savage_t *dev, uint32_t base, uint32_t xb, uint32_t y, int
     if (src & 0x10000000)
         return savage2000_tiled_addr(base, (src >> 12) & 0x3f, xb, y, bytespp) & dev->svga.vram_mask;
     return (base + y * (src & 0x1ffff0) + xb) & dev->svga.vram_mask;
+}
+
+/*
+ * A sub-picture (a DVD's subtitles, a menu's highlight) over a decoded picture, 1280h bit 2: a byte a pixel at 1284h
+ * (bit 0: in system memory), 128Bh bytes a line, from the corner 1286h to 1287h (x in the low half); bits 7:4 are the
+ * opacity, 0 none and n (n + 1) / 16 as a DVD has it (inferred), and bits 3:0 the colour, one of the sixteen at 62E0h-62EFh (Y, Cr, Cb from bit 23 down).
+ */
+typedef struct savage2000_subpic_t {
+    int      on, x0, y0, x1, y1;
+    int      line[4]; /* which lines are in b */
+    uint8_t  b[4][2048];
+} savage2000_subpic_t;
+
+static void
+savage2000_subpic_start(savage_t *dev, savage2000_subpic_t *s)
+{
+    s->on = !!(S2K3D(0x1280) & 4);
+    s->x0 = S2K3D(0x1286) & 0x7ff;
+    s->y0 = (S2K3D(0x1286) >> 16) & 0x7ff;
+    s->x1 = S2K3D(0x1287) & 0x7ff;
+    s->y1 = (S2K3D(0x1287) >> 16) & 0x7ff;
+    for (int i = 0; i < 4; i++)
+        s->line[i] = -1;
+}
+
+static inline int
+savage2000_subpic_has(const savage2000_subpic_t *s, int y)
+{
+    return s->on && (y >= s->y0) && (y <= s->y1);
+}
+
+/* Its pixel over one of the picture's (Y, Cb, Cr). */
+static void
+savage2000_subpic(savage_t *dev, savage2000_subpic_t *s, int x, int y, uint32_t *c)
+{
+    uint32_t p, a;
+
+    if (!savage2000_subpic_has(s, y) || (x < s->x0) || (x > s->x1))
+        return;
+    if (s->line[y & 3] != y) {
+        uint32_t at = (S2K3D(0x1284) & ~3) + (uint32_t) (y - s->y0) * (S2K3D(0x128b) & 0xffff);
+        int      n  = s->x1 - s->x0 + 1;
+
+        if (S2K3D(0x1284) & 1)
+            savage2000_pool_bus(at, n, s->b[y & 3], NULL);
+        else {
+            for (int i = 0; i < n; i++)
+                s->b[y & 3][i] = dev->svga.vram[(at + i) & dev->svga.vram_mask];
+        }
+        s->line[y & 3] = y;
+    }
+    p = s->b[y & 3][x - s->x0];
+    a = p >> 4;
+    if (!a)
+        return;
+    a++;
+    p = S2K3D(0x62e0 + (p & 15));
+    p = ((p >> 16) & 0xff) | ((p & 0xff) << 8) | ((p & 0xff00) << 8); /* as c is: Y, Cb, Cr from bit 0 up */
+    for (int k = 0; k < 3; k++)
+        c[k] = (c[k] * (16 - a) + ((p >> (k * 8)) & 0xff) * a + 8) >> 4;
+}
+
+/* The three samples of a planar source's pixel. */
+static inline void
+savage2000_scale_planar(savage_t *dev, uint32_t base, uint32_t x, uint32_t y, uint32_t *c)
+{
+    const uint8_t *vram = dev->svga.vram;
+    uint32_t       mask = dev->svga.vram_mask;
+    uint32_t       u    = S2K3D(0x1282) & ~1;
+    uint32_t       v    = S2K3D(0x1283) & ~1;
+
+    if (S2K3D(0x1280) & 0x10000000) {
+        uint32_t a = savage2000_mc_addr(0, S2K3D(0x128a) & 0xfff0, x >> 1, y >> 1);
+
+        c[0] = vram[savage2000_mc_addr(base, S2K3D(0x1280) & 0x1ffff0, x, y) & mask];
+        c[1] = vram[(u + a) & mask];
+        c[2] = vram[(v + a) & mask];
+    } else {
+        uint32_t a = (S2K3D(0x128a) & 0x1fff) * (y >> 1) + (x >> 1);
+
+        c[0] = vram[(base + y * (S2K3D(0x1280) & 0x1ffff0) + x) & mask];
+        c[1] = vram[(u + a) & mask];
+        c[2] = vram[(v + a) & mask];
+    }
+}
+
+/* A decoded picture to YUY2, as large as it is: every field of a film. 0: not such a copy. */
+static int
+savage2000_scale_film(savage_t *dev, const savage_bd_t *bd, uint32_t base, int w, int h, savage2000_subpic_t *sub)
+{
+    const uint8_t *vram = dev->svga.vram;
+    uint32_t       mask = dev->svga.vram_mask & ~15;
+    uint32_t       row  = S2K3D(0x1280) & 0x1ffff0;
+    uint32_t       crow = S2K3D(0x128a) & 0xfff0;
+    uint32_t       u    = S2K3D(0x1282) & ~1;
+    uint32_t       v    = S2K3D(0x1283) & ~1;
+
+    if (!(S2K3D(0x1280) & 0x10000000) || ((base | u | v) & 0xff) || (row & 0xff) || (crow & 0xff) || (w & 15) || S2K3D(0x3040)
+        || ((S2K3D(0x62ca) & 0xffff) != 0x1000) || ((S2K3D(0x62cb) & 0xffff) != 0x1000) || (S2K3D(0x62cf) & 0x180000)
+        || ((bd->hi >> 24) & 3))
+        return 0;
+
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x += 16) {
+            const uint8_t *l = &vram[savage2000_mc_addr(base, row, x, y) & mask];
+            uint32_t       c = savage2000_mc_addr(0, crow, x >> 1, y >> 1);
+            const uint8_t *q = &vram[((u + c) & mask) | (c & 8)];
+            const uint8_t *r = &vram[((v + c) & mask) | (c & 8)];
+            uint8_t        o[32];
+            uint32_t       a = savage_bd_addr(dev, bd, x, y, 2) & dev->svga.vram_mask;
+
+            for (int i = 0; i < 8; i++) {
+                o[i * 4]     = l[i * 2];
+                o[i * 4 + 1] = q[i];
+                o[i * 4 + 2] = l[i * 2 + 1];
+                o[i * 4 + 3] = r[i];
+            }
+            for (int i = 0; savage2000_subpic_has(sub, y) && (i < 16); i++) {
+                uint32_t e[3] = { l[i], q[i >> 1], r[i >> 1] };
+
+                savage2000_subpic(dev, sub, x + i, y, e);
+                o[i * 2]     = e[0];
+                o[i * 2 + 1] = e[1 + (i & 1)];
+            }
+            if ((a + 32) > (dev->svga.vram_mask + 1))
+                continue;
+            memcpy(&dev->svga.vram[a], o, 32);
+            dev->svga.changedvram[a >> 12]        = dev->svga.monitor->mon_changeframecount;
+            dev->svga.changedvram[(a + 31) >> 12] = dev->svga.monitor->mon_changeframecount;
+        }
+    }
+    return 1;
 }
 
 static void
@@ -1956,11 +2092,15 @@ savage2000_scale(savage_t *dev)
     int            dy   = S2K3D(0x3040) & 0x7ff;
     int            bpp  = (df == 3) ? 4 : 2;
     savage_bd_t    bd   = { S2K3D(0x305c), S2K3D(0x305d) };
+    savage2000_subpic_t sub;
 
     if (!df || ((df == 1) && (sf >= 2))) {
         s3_savage_log("Savage2000: scaled copy %08x not known\n", ctrl);
         return;
     }
+    savage2000_subpic_start(dev, &sub);
+    if (!sf && (df == 1) && savage2000_scale_film(dev, &bd, base, w, h, &sub))
+        return;
 
     for (int y = 0; y < h; y++) {
         uint32_t y0 = (uint32_t) (((uint64_t) y * vs) >> 16);
@@ -1977,13 +2117,14 @@ savage2000_scale(savage_t *dev)
             for (uint32_t sy = y0; sy < y1; sy++) {
                 for (uint32_t sx = x0; sx < x1; sx++) {
                     uint32_t v = 0;
+                    uint32_t p[3];
 
                     switch (sf) {
                         case 0:
-                            sum[0] += vram[savage2000_scale_addr(dev, base, sx, sy, 1)];
-                            a = (S2K3D(0x128a) & 0x1fff) * (sy >> 1) + (sx >> 1);
-                            sum[1] += vram[((S2K3D(0x1282) & ~1) + a) & dev->svga.vram_mask];
-                            sum[2] += vram[((S2K3D(0x1283) & ~1) + a) & dev->svga.vram_mask];
+                            savage2000_scale_planar(dev, base, sx, sy, p);
+                            savage2000_subpic(dev, &sub, (int) sx, (int) sy, p);
+                            for (int k = 0; k < 3; k++)
+                                sum[k] += p[k];
                             continue;
                         case 1:
                             v = *(const uint32_t *) &vram[savage2000_scale_addr(dev, base, (sx & ~1) << 1, sy, 2) & ~3];

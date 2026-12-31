@@ -512,6 +512,8 @@ typedef struct savage_t {
     uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
     int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
+    uint32_t s2k_mc_data;  /* Savage2000 motion compensation: the next block's data, */
+    int      s2k_mc_sys;   /* in system memory */
     uint8_t         *s2k_pool;      /* copies of textures in system memory (savage2000_pool_get()) */
     uint32_t         s2k_pool_size, s2k_pool_used;
     int              s2k_npool, s2k_pool_own;
@@ -631,6 +633,8 @@ typedef struct {
 
 static void savage_gpu_sync(savage_t *dev);
 static void savage2000_job(savage_t *dev, const savage2000_job_t *job, const savage2000_tri_t *t, int tid, int nthreads);
+static void savage2000_mc_data(savage_t *dev);
+static void savage2000_mc_macroblock(savage_t *dev, uint32_t cmd);
 static int  savage2000_rt_rect(savage_t *dev);
 static void savage2000_rt_show(savage_t *dev);
 static void savage2000_raster(savage_t *dev, const savage2000_tri_t *t, const savage2000_prim_t *p, int tid, int nthreads);
@@ -1729,6 +1733,31 @@ savage_ov_fetch(savage_t *dev, int sl, int x, savage_ovpx_t *px)
     }
 }
 
+/* Source line sl where the packed 4:2:2 formats can be read straight from memory (y, u and v: their bytes in each
+   four), or NULL: another format, a tiled source or a line past the end of memory. */
+static const uint8_t *
+savage_ov_packed(savage_t *dev, int sl, int *y, int *u, int *v)
+{
+    uint64_t a = dev->ov.base + (uint64_t) (sl + dev->ov.sy0) * dev->ov.stride;
+
+    if (dev->ov.tiled || (sl < 0) || (dev->ov.fmt > 2) || ((a + (uint64_t) (dev->ov.src_w + dev->ov.sx0) * 2 + 4) > dev->svga.vram_mask))
+        return NULL;
+    if (dev->ov.fmt) { /* Y0 U Y1 V */
+        *y = 0;
+        *u = 1;
+        *v = 3;
+    } else if (dev->chip >= SAVAGE_4) { /* U Y0 V Y1 */
+        *y = 1;
+        *u = 0;
+        *v = 2;
+    } else { /* Y0 V Y1 U */
+        *y = 0;
+        *u = 3;
+        *v = 1;
+    }
+    return &dev->svga.vram[a];
+}
+
 /* Interpolate two source pixels' components, f/256 of the way to b; with
    luma-only interpolation (MM8190 bit 31) U and V stay a's. */
 static inline void
@@ -1918,6 +1947,9 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
     uint32_t pmask = 0xffffff;
     int64_t  fy;
     int      sl, vf, x0, x1;
+    int      oy = 0, ou = 0, ov = 0;
+
+    const uint8_t *line[2];
 
     if ((row < 0) || (row >= dev->ov.h) || (mode == 1) || (mode == 7) || (dev->ov.x >= hdisp))
         return;
@@ -1943,6 +1975,22 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
 
     x0 = MAX(dev->ov.x, 0);
     x1 = MIN(dev->ov.x + dev->ov.w, hdisp);
+    line[0] = savage_ov_packed(dev, sl, &oy, &ou, &ov);
+    line[1] = vf ? savage_ov_packed(dev, sl + 1, &oy, &ou, &ov) : NULL;
+
+#define OV_FETCH(l, sx, px)                                           \
+    do {                                                              \
+        if (line[l]) {                                                \
+            const uint8_t *b = &line[l][(((sx) + dev->ov.sx0) & ~1) * 2]; \
+                                                                      \
+            (px).c[0] = b[oy + ((((sx) + dev->ov.sx0) & 1) << 1)];    \
+            (px).c[1] = b[ou];                                        \
+            (px).c[2] = b[ov];                                        \
+            (px).yuv  = 1;                                            \
+            (px).kbit = 1;                                            \
+        } else                                                        \
+            savage_ov_fetch(dev, sl + (l), sx, &(px));                \
+    } while (0)
 
     for (int x = x0; x < x1; x++) {
         uint32_t      fx = dev->ov.hinit + (uint32_t) (x - dev->ov.x) * dev->ov.hstep;
@@ -1956,18 +2004,18 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
             hf = 0;
         }
 
-        savage_ov_fetch(dev, sl, sx, &px);
+        OV_FETCH(0, sx, px);
         kpx = px;
         if (hf) {
-            savage_ov_fetch(dev, sl, sx + 1, &q);
+            OV_FETCH(0, sx + 1, q);
             savage_ov_lerp(&px, &q, hf, 0);
         }
         if (vf) {
             savage_ovpx_t q1;
 
-            savage_ov_fetch(dev, sl + 1, sx, &q1);
+            OV_FETCH(1, sx, q1);
             if (hf) {
-                savage_ov_fetch(dev, sl + 1, sx + 1, &q);
+                OV_FETCH(1, sx + 1, q);
                 savage_ov_lerp(&q1, &q, hf, 0);
             }
             savage_ov_lerp(&px, &q1, vf, dev->ov.loi);
@@ -2025,6 +2073,7 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
 
         p[x] = s;
     }
+#undef OV_FETCH
 }
 
 /* The old code: the secondary stream over the screen line just drawn. */
@@ -5082,9 +5131,13 @@ savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
     dev->s2k_regs[index & 0x7fff] = val;
     if (((index >> 12) == 3) || ((index >> 12) == 5))
         s3_savage_mmio_writel_reg(dev, 0x8000 + off, val);
-    else if ((index >> 12) != 4)
+    else if ((index >> 12) != 4) {
         s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
-    else {
+        if (index == 0x224a)
+            savage2000_mc_macroblock(dev, val);
+        else if ((index == 0x1280) && ((val & 3) == 2))
+            savage2000_mc_data(dev);
+    } else {
         if ((index <= 0x4130) || (index == 0x4164) || (index == 0x416e) || (index == 0x416f) || (index == 0x4181))
             dev->s2k_tl_dirty = 1;
         if (index > 0x4130)
@@ -8203,6 +8256,7 @@ savage2000_draw_dwords(uint32_t cmd)
 }
 
 #include "vid_s3_savage2000_3d.c"
+#include "vid_s3_savage2000_mc.c"
 
 static void
 savage_bci_exec(savage_t *dev, uint32_t val)
