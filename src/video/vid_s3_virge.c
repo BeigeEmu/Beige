@@ -992,10 +992,14 @@ s3_virge_update_bank(virge_t *virge, int chain4)
         svga->write_bank = svga->read_bank = virge->bank << 14;
 }
 
+/* The PLLs multiply the board's crystal: 14.318 MHz, but 27 MHz on the Spectrah LD-S500. Its BIOS sets 25.18 and
+   28.35 MHz in SR22-SR25, 65.05 MHz for a 1024 x 768 panel at 60 Hz and 85.2 MHz for the memory, all from 27 MHz. */
 static double
-s3_virge_pll(int n, int r, int m)
+s3_virge_pll(const virge_t *virge, int n, int r, int m)
 {
-    return (((double) m + 2) / (((double) n + 2) * (double) (1 << r))) * 14318184.0;
+    const double crystal = (virge->type == S3_SPECTRAH_LD_S500) ? 27000000.0 : 14318184.0;
+
+    return (((double) m + 2) / (((double) n + 2) * (double) (1 << r))) * crystal;
 }
 
 /* The clock that SR12 and SR13 give. */
@@ -1012,7 +1016,7 @@ s3_virge_dclk_pll(const virge_t *virge)
     else
         r = (seqregs[0x12] >> 5) & 0x03;
 
-    return s3_virge_pll(seqregs[0x12] & 0x1f, r, seqregs[0x13] & 0x7f);
+    return s3_virge_pll(virge, seqregs[0x12] & 0x1f, r, seqregs[0x13] & 0x7f);
 }
 
 /* The VX, the GX2 and the MX take the 25.175 and 28.322 MHz clocks from SR22-SR25 (not emulated: the clocks are
@@ -1039,7 +1043,7 @@ s3_virge_load_clocks(virge_t *virge, uint8_t miscout)
         return;
 
     s3_clkgen_load(&virge->clkgen, seqregs, (clk_sel == 2) ? 0 : clk_sel, s3_virge_dclk_pll(virge),
-                   s3_virge_pll(seqregs[0x10] & 0x1f, (seqregs[0x10] >> 5) & 0x03, seqregs[0x11] & 0x7f),
+                   s3_virge_pll(virge, seqregs[0x10] & 0x1f, (seqregs[0x10] >> 5) & 0x03, seqregs[0x11] & 0x7f),
                    s3_virge_has_vga_clock_regs(virge));
 }
 

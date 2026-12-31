@@ -428,7 +428,14 @@ unlock(void)
     seq(0x08, 0x06);
 }
 
-/* The DCLK PLL: (M + 2) / ((N + 2) x 2^R) x 14.318 MHz. */
+/* The board's crystal: 27 MHz on the Spectrah LD-S500 (MX+), 14.318 MHz on the others. */
+static double
+crystal(void)
+{
+    return (v->type == S3_SPECTRAH_LD_S500) ? 27000000.0 : 14318184.0;
+}
+
+/* The DCLK PLL: (M + 2) / ((N + 2) x 2^R) x the crystal. */
 static void
 pll(int m, int n, int r)
 {
@@ -444,7 +451,7 @@ pll(int m, int n, int r)
 static double
 pll_hz(int m, int n, int r)
 {
-    return ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * 14318184.0;
+    return ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * crystal();
 }
 
 static void
@@ -2112,7 +2119,7 @@ test_mode_clocks(void)
             const int    m  = sets[i][0];
             const int    n  = sets[i][1];
             const int    r  = sets[i][2];
-            const double hz = ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * 14318184.0;
+            const double hz = ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * crystal();
 
             snprintf(what, sizeof(what), "way %d, SR12/13 for %.2f MHz", way, hz / 1000000.0);
             if (way < 2)
@@ -2169,6 +2176,12 @@ test_panel(void)
     CHECK(fabs(frame_hz() - crt) < 0.1, "the panel off: %.2f Hz, not %.2f", frame_hz(), crt);
     BOTH(seq(0x31, 0x10));
     CHECK(fabs(frame_hz() - (mx ? panel : crt)) < 0.1, "the panel on: %.2f Hz", frame_hz());
+    if (v->type == S3_SPECTRAH_LD_S500) {
+        /* What this card's BIOS sets: 65.05 MHz from the 27 MHz crystal. */
+        BOTH(pll(0x68, 9, 2));
+        CHECK(fabs(frame_hz() - 60.05) < 0.1, "the BIOS's panel clock: %.2f Hz, not 60.05", frame_hz());
+        BOTH(pll(0x6b, 4, 2));
+    }
     if (mx) {
         BOTH(out(0x3c2, 0x23));
         BOTH(seq(0x1b, 0x80));
