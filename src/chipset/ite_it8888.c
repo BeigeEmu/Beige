@@ -19,7 +19,9 @@
  *          The registers keep what is written, and nothing more: ISA cards
  *          answer whatever the bridge decodes, and their DMA channels are
  *          the chipset's 8237, so the bridge's DDMA slaves, its PC/PCI
- *          channel enables and its decode windows have no effect here.
+ *          channel enables and its decode windows have no effect here. Its
+ *          subtractive decode is told to the chipset, which otherwise holds
+ *          back the cycles it does not pass to LPC.
  *
  *          The bridge's IDSEL is AD22 (device 6), which the ICH's HIDE_ISA
  *          bit holds back: with it set the bridge answers no configuration
@@ -63,6 +65,8 @@ typedef struct it8888_t {
     uint8_t pci_slot;
     int   (*hidden)(void *priv); /* whether the chipset holds IDSEL back */
     void   *hidden_priv;
+    void  (*subtractive)(void *priv, int on); /* tells the chipset of 50h bit 0 */
+    void   *subtractive_priv;
 } it8888_t;
 
 /* The writable bits of 40h-7Fh. */
@@ -117,6 +121,8 @@ it8888_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
         case 0x40 ... 0x7f:
             dev->regs[addr] = (dev->regs[addr] & ~it8888_wmask[addr - 0x40]) | (val & it8888_wmask[addr - 0x40]);
+            if ((addr == 0x50) && dev->subtractive)
+                dev->subtractive(dev->subtractive_priv, dev->regs[0x50] & 0x01);
             break;
         default:
             break;
@@ -131,6 +137,16 @@ it8888_set_hidden_hook(void *priv, int (*hidden)(void *priv), void *hidden_priv)
 
     dev->hidden      = hidden;
     dev->hidden_priv = hidden_priv;
+}
+
+/* Set by the board: told whenever the subtractive decode is turned on or off. */
+void
+it8888_set_subtractive_hook(void *priv, void (*subtractive)(void *priv, int on), void *subtractive_priv)
+{
+    it8888_t *dev = (it8888_t *) priv;
+
+    dev->subtractive      = subtractive;
+    dev->subtractive_priv = subtractive_priv;
 }
 
 static void
@@ -159,6 +175,8 @@ it8888_reset(void *priv)
     dev->regs[0x54] = 0x3f;
     dev->regs[0x55] = 0x3f;
     dev->regs[0x57] = 0x8c;
+    if (dev->subtractive)
+        dev->subtractive(dev->subtractive_priv, 0);
 }
 
 static void

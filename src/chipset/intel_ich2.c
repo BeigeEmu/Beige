@@ -183,6 +183,7 @@ typedef struct ich2_t {
     uint8_t        sci_level; /* SCI as the ACPI block raises it */
     uint8_t        gen_sts_hi; /* GEN_STS 13:12 (D5h 5:4): TOP_SWAP (RTC well), CPU_BIST_EN (resume) */
     uint8_t        tco_level;  /* the TCO interrupt as the ACPI block raises it */
+    uint8_t        isa_subtractive; /* a PCI-to-ISA bridge takes the cycles nobody claims */
     uint8_t        tco_irq;    /* where it is driven now: an ISA IRQ, an APIC input (20-23), 0 */
     uint8_t        tco_irq_state;
     uint8_t        smbus_irq_state;
@@ -734,6 +735,19 @@ ich2_port_internal(const ich2_t *dev, uint16_t port)
     return 0;
 }
 
+/* Whether positive decoding leaves a range of ich2_lpc_ranges[] with nobody
+   to answer it. A PCI-to-ISA bridge with subtractive decode on takes what
+   the ICH2 does not claim, so a COM, LPT or FDC range that is not selected
+   reaches the ISA slots -- with 278h-27Fh the Plug and Play address port,
+   279h. */
+static int
+ich2_lpc_floats(const ich2_t *dev, int i)
+{
+    if (dev->isa_subtractive && ich2_lpc_ranges[i].sel)
+        return 0;
+    return !ich2_lpc_selected(dev, i);
+}
+
 static void
 ich2_lpc_decode(ich2_t *dev)
 {
@@ -752,7 +766,7 @@ ich2_lpc_decode(ich2_t *dev)
 
     if (pos) {
         for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++) {
-            if (ich2_lpc_selected(dev, (int) i))
+            if (!ich2_lpc_floats(dev, (int) i))
                 continue;
             for (uint16_t p = ich2_lpc_ranges[i].base; p < (ich2_lpc_ranges[i].base + ich2_lpc_ranges[i].size); p++) {
                 int fwd = ((gen1 & 0x0001) && ich2_lpc_in(p, gen1 & 0xff80, 0x80)) ||
@@ -807,7 +821,7 @@ ich2_float_hook(uint16_t port, uint8_t write, uint8_t val, void *priv)
 
         if (dev->regs[0][0xd0] & 0x01) {
             for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++) {
-                if (ich2_lpc_in(port, ich2_lpc_ranges[i].base, ich2_lpc_ranges[i].size) && !ich2_lpc_selected(dev, (int) i))
+                if (ich2_lpc_in(port, ich2_lpc_ranges[i].base, ich2_lpc_ranges[i].size) && ich2_lpc_floats(dev, (int) i))
                     floated = 1;
             }
         }
@@ -820,6 +834,17 @@ ich2_float_hook(uint16_t port, uint8_t write, uint8_t val, void *priv)
         }
     }
     return 1;
+}
+
+/* A PCI-to-ISA bridge on the hub bridge's bus turned its subtractive decode
+   on or off (ich2_lpc_floats()). */
+void
+ich2_set_isa_subtractive(void *priv, int on)
+{
+    ich2_t *dev = (ich2_t *) priv;
+
+    dev->isa_subtractive = !!on;
+    ich2_lpc_decode(dev);
 }
 
 /* GEN_CNTL's HIDE_ISA (D3h bit 0): AD22, the IDSEL of a PCI-to-ISA bridge

@@ -1705,6 +1705,7 @@ machine_at_p6i845p2i_init(const machine_t *model)
     pci_register_bus_slot(ich2_hub_bus, 0x06, PCI_CARD_BRIDGE, 0, 0, 0, 0);
     isa = device_add(&it8888_device);
     it8888_set_hidden_hook(isa, ich2_isa_bridge_hidden, ich2_sb);
+    it8888_set_subtractive_hook(isa, ich2_set_isa_subtractive, ich2_sb);
 
     /* The ICH2's LAN controller: device 08h, INTA# on PIRQE. */
     pci_register_bus_slot(ich2_hub_bus, 0x08, PCI_CARD_NETWORK, 5, 6, 7, 8);
