@@ -26,6 +26,10 @@ on:
         description: "What to build"
         type: string
         default: "windows linux macos"
+      macos_runner:
+        description: "Where macOS builds (release.yml; a weekly stays on GitHub's own)"
+        type: string
+        default: macos-15
       ref:
         description: "Commit to build (default: the caller's)"
         type: string
@@ -110,7 +114,7 @@ jobs:
   macos:
     name: macOS arm64
     if: ${{ contains(inputs.platforms, 'macos') }}
-    runs-on: macos-15  # Apple Silicon
+    runs-on: ${{ inputs.macos_runner }}  # Apple Silicon
     timeout-minutes: 150
     steps:
       - name: Dependencies

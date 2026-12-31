@@ -70,7 +70,7 @@ Built from [${sha:0:10}](https://github.com/$repo/commit/$sha). When you report 
 |---|---|---|
 EOF
     for p in "${platforms[@]}"; do
-        none="not built this week: its build failed"
+        none="not built this week"
         [[ $p != macOS* ]] || none="still being built"
         [[ $p != Haiku* ]] || none="$haiku_later"
         row "${p%%|*}" "${p#*|}" "$dir" "$none"
@@ -104,7 +104,7 @@ add() {
     [ -n "$prefix" ] || die "no platform '$platform'"
     f=$(package "$dir" "$prefix")
     [ -z "$f" ] || gh release upload "$tag" "$f" -R "$repo" --clobber
-    new=$(row "$platform" "$prefix" "$dir" "not built this week: its build failed")
+    new=$(row "$platform" "$prefix" "$dir" "not built this week")
     tmp=$(mktemp)
     gh release view "$tag" -R "$repo" --json body -q .body | tr -d '\r' |
         awk -v start="| $platform |" -v new="$new" 'index($0, start) == 1 { $0 = new; n++ } { print } END { exit n != 1 }' > "$tmp" ||

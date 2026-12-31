@@ -2035,7 +2035,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   arm64 .app (Homebrew, ad-hoc signed with `src/mac/entitlements.plist`); and the Haiku packages, `beige` and
   `beige_native`, .hpkg only, on the owner's second PC (`tools/haiku-release.sh` sends the commit over ssh,
   `tools/haiku-release-job.sh` runs in its WSL and builds in the beta6 VM). All carry build number B+1. No self-hosted
-  runner and no WarpBuild any more: a public repository must not have self-hosted runners. Up to 0.3 it also built
+  runner: a public repository must not have one. macOS has a run of its own: when no Mac of GitHub's takes it within 10
+  minutes (`$MACOS_WAIT`), `tools/release.sh` cancels it and starts it on WarpBuild (`macos_runner`, billed by the minute;
+  owner, 2026-12-31). Up to 0.3 it also built
   Windows ARM64, Linux arm64, Intel macOS and Beige ISP; those jobs are in release.yml's history if wanted again.
   Beige ISP has its own releases (BeigeEmu/Beige-ISP). `Versions\Release-N` keeps the packages, notes
   and build number (never overwritten). The website's What's new page (`website/whats-new.html`) gets an article per release.
