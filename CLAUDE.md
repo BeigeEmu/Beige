@@ -2310,6 +2310,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     so a GeForce 256 always gets 02000100h (32x32) or 04010100h (64x64). 21.83 at 32 bpp sets ALT_MODE and
     writes ARGB images; 45.23 at 32 bpp clears it and writes A1R5G5B5 ones, and at 16 bpp (ALT_MODE = 565:
     the Bubble demo, 64x64) writes A1R5G5B5 too -- each read as 32-bit showed as two half-size copies.
+    Shown (`nv4_cursor_shown()`) by CR31 bit 0, as on the TNT, or by CURSOR_CONFIG bit 0: 71.84 (Win9x) leaves
+    CR31 at 0 and uses that bit alone, clearing it while Windows draws the pointer itself (dragging an icon).
     21.83 at 16 bpp is unchecked. GENERAL_CONTROL keeps only bits 11131131h of a write (bits 29/30 dropped);
     `Reports\GeForce 256 launch demos 2026-11-25.md`. Also 2026-11-25: cube map faces clamp at their edges
     whatever the address mode (`nv10_cel_tex()`; inferred: Crystal Ball sets wrap and drew dotted face seams).
