@@ -17,7 +17,12 @@ main=$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-d
 out=${WEEKLY_OUT:-$main/../Versions/Weekly}
 later="follows later: built separately"
 mkdir -p "$out"
-[ "${1:-}" = --check ] || exec > >(tee -a "$out/haiku.log") 2>&1
+if [ "${1:-}" != --check ]; then
+    exec > >(tee -a "$out/haiku.log") 2>&1
+    log=$!
+    # The task's hidden console closes with this script: let the log be written first.
+    trap 'exec >&- 2>&-; wait $log || true' EXIT
+fi
 say() { echo "[$(date '+%F %T')] $*"; }
 
 tag=$(gh release list -R "$GH_REPO" -L 50 --json tagName,isPrerelease,isDraft \
