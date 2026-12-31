@@ -607,9 +607,9 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
 
     if(QT_MAJOR EQUAL 6)
         if(TARGET Qt${QT_MAJOR}::QSecureTransportBackendPlugin)
-            install_qt5_plugin("Qt${QT_MAJOR}::QSecureTransportBackendPlugin" RUNTIME_PLUGINS ${prefix})
+            install_qt_plugin("Qt${QT_MAJOR}::QSecureTransportBackendPlugin" RUNTIME_PLUGINS ${prefix})
         elseif(TARGET Qt${QT_MAJOR}::QTlsBackendOpenSSLPlugin)
-            install_qt5_plugin("Qt${QT_MAJOR}::QTlsBackendOpenSSLPlugin" RUNTIME_PLUGINS ${prefix})
+            install_qt_plugin("Qt${QT_MAJOR}::QTlsBackendOpenSSLPlugin" RUNTIME_PLUGINS ${prefix})
         endif()
     endif()
 
