@@ -1,10 +1,12 @@
 # Beige release builds -- the only workflow, and it runs only when started by
 # hand.  Nothing builds on a push, a pull request or a schedule.
 #
-# Everything here builds on GitHub's own runners:
+# Everything here builds on GitHub's own runners first:
 #   Windows x64   tools/ci-release-windows.sh (MSYS2 UCRT64, one static exe)
 #   Linux x86_64  tools/ci-release-linux.sh (AppImage, built on Ubuntu 24.04)
-#   macOS arm64   below (Homebrew, one ad-hoc signed .app)
+#   macOS arm64   below (Homebrew, one ad-hoc signed .app); when GitHub has no
+#                 Mac free, tools/release.sh starts it again on WarpBuild
+#                 (`macos_runner`; a fresh hosted VM per job, billed by the minute)
 # The Haiku packages cannot be built here: tools/haiku-release.sh builds them in
 # the Haiku VM on the owner's server.  tools/release.sh runs both and puts the
 # release together (RELEASING.md in the owner's notes); by hand it is
@@ -32,6 +34,11 @@ on:
       platforms:
         description: "What to build"
         default: "windows linux macos"
+      macos_runner:
+        description: "Where macOS builds: GitHub, or WarpBuild (billed)"
+        type: choice
+        options: [macos-15, warp-macos-15-arm64-6x]
+        default: macos-15
       publish:
         description: "Upload to a draft release on tag release-N"
         type: boolean
@@ -110,7 +117,7 @@ jobs:
   macos:
     name: macOS arm64
     if: ${{ contains(inputs.platforms, 'macos') }}
-    runs-on: macos-15  # Apple Silicon
+    runs-on: ${{ inputs.macos_runner }}  # Apple Silicon
     timeout-minutes: 150
     steps:
       - name: Dependencies
@@ -173,6 +180,7 @@ jobs:
     # A platform left out of `platforms` is skipped; none may have failed.
     if: ${{ !cancelled() && inputs.publish && !contains(needs.*.result, 'failure') && contains(needs.*.result, 'success') }}
     runs-on: ubuntu-24.04
+    concurrency: draft-${{ inputs.release }}  # macOS has a run of its own: never two drafts
     permissions:
       contents: write
     steps:
