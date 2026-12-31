@@ -1,11 +1,12 @@
 #!/bin/bash
-# Beige: the Linux x86_64 release build (an AppImage), run by release.yml on
+# Beige: the Linux x86_64 release or weekly build (an AppImage), run by packages.yml on
 # GitHub's Ubuntu 24.04 runner -- or by hand on Ubuntu 24.04.
 #
 #   tools/ci-release-linux.sh deps
 #       packages from apt; SDL3 (24.04 has none) and the minimal FFmpeg are
 #       built into $DEPS/prefix, once
 #   NEXT_RELEASE=<N> SLUG=Release-<N> tools/ci-release-linux.sh build <last build number> [jobs]
+#       (a weekly: SLUG=Weekly-<date> alone)
 #       writes Beige-Linux-x86_64-$SLUG.AppImage in the checkout
 #
 # The AppImage runs on distributions with Ubuntu 24.04's glibc (2.39) or newer:
@@ -56,7 +57,12 @@ deps)
 build)
     LAST=${2:?usage: tools/ci-release-linux.sh build <last build number> [jobs]}
     JOBS=${3:-$(nproc)}
-    : "${NEXT_RELEASE:?NEXT_RELEASE is not set}" "${SLUG:?SLUG is not set}"
+    : "${SLUG:?SLUG is not set}"
+    # A weekly's title bar shows the commit, a release's its version (NEXT_RELEASE).
+    case $SLUG in
+        Weekly-*) unset NEXT_RELEASE ;;
+        *) : "${NEXT_RELEASE:?NEXT_RELEASE is not set}" ;;
+    esac
     cd "$here"
     export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig LD_LIBRARY_PATH=$PREFIX/lib
     out=Beige-Linux-x86_64-$SLUG.AppImage

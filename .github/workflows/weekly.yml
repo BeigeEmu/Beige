@@ -1,0 +1,137 @@
+# Beige weekly builds: what is on master every Saturday, as a pre-release on tag
+# weekly-YYYY-MM-DD.  No build when master has nothing new since the last weekly
+# or release.  The packages are release.yml's (packages.yml), but the title bar
+# shows the commit instead of a version.  tools/clau-weekly.sh does the rest: the
+# notes, the pre-release, and removing all but the newest 8 weeklies.
+#
+# Windows and Linux are published as soon as both are done, with whichever of them
+# built; macOS is added when it is ready, as its runners can take long to come.
+#
+# By hand:  gh workflow run weekly.yml                    a trial: builds, publishes nothing
+#           gh workflow run weekly.yml -f publish=true    a weekly now
+name: Weekly
+run-name: Weekly build${{ github.event_name != 'schedule' && !inputs.publish && ' (trial)' || '' }}
+
+on:
+  schedule:
+    - cron: '17 4 * * 6'  # Saturday 04:17 UTC; not on the hour, when GitHub is busiest
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish it (otherwise a trial: the packages stay with the run)"
+        type: boolean
+        default: false
+      force:
+        description: "Build even when nothing is new"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+
+  plan:
+    name: Anything new?
+    runs-on: ubuntu-24.04
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      slug: ${{ steps.plan.outputs.slug }}
+      since: ${{ steps.plan.outputs.since }}
+      # Only what is on master is ever published.
+      publish: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || inputs.publish == true) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the tags, and the commits between them
+          filter: blob:none
+      - id: plan
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash tools/clau-weekly.sh plan
+
+  packages:
+    name: Packages
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'true' }}
+    uses: ./.github/workflows/packages.yml
+    with:
+      platforms: windows linux
+      slug: ${{ needs.plan.outputs.slug }}
+      build: ${{ github.run_number }}
+      ref: ${{ needs.plan.outputs.sha }}
+
+  macos:
+    name: Packages
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'true' }}
+    uses: ./.github/workflows/packages.yml
+    with:
+      platforms: macos
+      slug: ${{ needs.plan.outputs.slug }}
+      build: ${{ github.run_number }}
+      ref: ${{ needs.plan.outputs.sha }}
+
+  publish:
+    name: Notes and pre-release
+    needs: [plan, packages]
+    # Also when one of the two failed: the other is published.
+    if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      SINCE: ${{ needs.plan.outputs.since }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: '{windows-x64,linux-x86_64}'
+          path: assets
+          merge-multiple: true
+      - name: Notes
+        run: |
+          mkdir -p assets
+          bash tools/clau-weekly.sh notes "$TAG" "$SHA" "$SINCE" assets > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Pre-release
+        if: ${{ needs.plan.outputs.publish == 'true' }}
+        run: |
+          bash tools/clau-weekly.sh publish "$TAG" "$SHA" notes.md assets
+          bash tools/clau-weekly.sh prune 8
+
+  add-macos:
+    name: Add macOS
+    needs: [plan, publish, macos]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.plan.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: macos-arm64
+          path: assets
+          merge-multiple: true
+      - run: bash tools/clau-weekly.sh add "$TAG" "macOS arm64" assets
