@@ -261,7 +261,12 @@ shm_sample_activity(void)
 
         if (i == 0)
             r = !!cpu_smp_not_halted(0); /* the BSP: its own flag, read on its thread */
-        else {
+        else if (cpu_smp_state(i) != CPU_SMP_RUNNING) {
+            /* an AP waiting for a STARTUP (the BIOS leaves them so, until the
+               guest starts them) gets no turns: idle, whatever it did last */
+            act.busy[i] = 0;
+            r           = 0;
+        } else {
             /* an AP: busy if a turn of its ended running in this ms (none
                ended: as it was) */
             uint32_t t;
