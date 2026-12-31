@@ -7,7 +7,8 @@ description: Write and review C, C++ and Qt 6 code in the Beige emulator reposit
 
 ## Overview
 
-Beige is a hard fork of 86Box: a low-level IBM PC emulator written in C11/C++20 with Qt 6.
+Beige is a hard fork of 86Box: a low-level IBM PC emulator written in C11/C++17
+(`CMakeLists.txt`; `README.md` asks for a compiler with C++20) with Qt 6.
 Code must compile without warnings, follow the formatting and header conventions below, and
 emulate real hardware from documentation rather than from driver expectations.
 
@@ -39,9 +40,10 @@ became "Beige" in names, paths and configs, but copyright and credit lines to 86
 **Logging** — use `pclog("DeviceName: message ...\n", ...)` with a device or subsystem prefix.
 Avoid raw `printf` to stdout. Match the logging style of neighbouring files.
 
-**Language and platform** — C++20 and Qt 6 only; no Qt 5 fallbacks and no
-`QT_VERSION_CHECK(6, 0, 0)` guards (minor-version checks such as 6.7 are fine). Use the C11
-features already present in the tree (`<stdatomic.h>`, `_Static_assert`) where appropriate.
+**Language and platform** — `CMakeLists.txt` sets C11 and C++17, and `README.md` requires a
+compiler with C++20; Qt 6 only, with no Qt 5 fallbacks and no `QT_VERSION_CHECK(6, 0, 0)`
+guards (minor-version checks such as 6.7 are fine). Use the C11 features already present in
+the tree (`<stdatomic.h>`, `_Static_assert`) where appropriate.
 
 **Hardware emulation** — implement documented hardware behaviour and keep the emulation
 self-contained in Beige. Do not infer behaviour solely from what a driver appears to expect;

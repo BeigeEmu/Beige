@@ -28,8 +28,9 @@ mirror the layout of `src/`.
 - Windows staged static build (from `CLAUDE.md`, MSYS2 UCRT64 with `qt6-static`, `libtiff`,
   `libwebp`, `libusb`):
   `MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON -DFFMPEG_ROOT=<workspace>/Deps/ffmpeg-min`
-  then `cmake --build build-static`. `-DFFMPEG_ROOT` is required in this configuration;
-  otherwise CMake picks MSYS2's FFmpeg and the static link line fails on `ggml`, `whisper`, `dl`.
+  then `cmake --build build-static`. `-DFFMPEG_ROOT` is required unless you pass
+  `-DVINPUT_FFMPEG=OFF`; otherwise CMake picks MSYS2's FFmpeg and the static link line fails
+  on `ggml`, `whisper`, `dl`.
 - `-DAUTOMATION=ON` is required for `--automation` and the rigs' `Beige-Debug.bat`; the socket
   opens only when `--automation` is passed. Release builds enable it too.
 - Dynamic iteration build: `-DSTATIC_BUILD=OFF` links faster; on Windows run it with
