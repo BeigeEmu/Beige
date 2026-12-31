@@ -703,7 +703,9 @@ pcic_io_readw(uint16_t port, void *priv)
     }
     pcic_io_wait(sock, port, 0);
     pcic_io_wait(sock, port, 0);
-    return (sock->card->io_read(cport, sock->card->priv) | (sock->card->io_read(cport + 1, sock->card->priv) << 8)) | mask;
+    /* Two card cycles, the low byte first. */
+    const uint8_t lo = sock->card->io_read(cport, sock->card->priv);
+    return (lo | (sock->card->io_read(cport + 1, sock->card->priv) << 8)) | mask;
 }
 
 static void
@@ -846,7 +848,9 @@ pcic_mem_readw(uint32_t addr, void *priv)
 
     if (pcic_mem_card_addr(win, addr, &caddr) >= 0)
         pcic_mem_wait(win, 0, pcic_mem_cycles(win));
-    return pcic_mem_rb(win, addr) | (pcic_mem_rb(win, addr + 1) << 8);
+    /* Two card cycles, the low byte first. */
+    const uint8_t lo = pcic_mem_rb(win, addr);
+    return lo | (pcic_mem_rb(win, addr + 1) << 8);
 }
 
 static void
