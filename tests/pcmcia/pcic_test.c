@@ -211,7 +211,7 @@ poll(void)
 /* ---- the card -------------------------------------------------------- */
 
 static int     card_resets;
-static uint8_t card_attr[0x1000];
+static uint8_t card_attr[0x2000];   /* as large as the common memory, to tell the two apart */
 static uint8_t card_io_last;
 static int     card_io_port;
 
