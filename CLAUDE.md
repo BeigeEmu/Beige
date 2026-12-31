@@ -1023,6 +1023,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   matrix. The chip doesn't normalise normals. Bit 24 of a draw command: more of the primitive follows in the next one. S3 left T&L off: its
   Windows 98 Direct3D driver hides it (only a patched copy offers it, with faults of its own), its OpenGL drivers want a setting or
   `glHint(80F0h, GL_FASTEST)`; wrong there and theirs: spotlights, and by version culling or unnormalised normals (the report lists them).
+  2026-12-31 (branch `savage2000-speed2`, section 17 of that report): faster again, pixels unchanged. A part also goes to the GPU at
+  `SG_PART_TILES` (4096) covered tiles, and all there is of a batch goes at the page flip (`savage_gpu_kick()`); a big fill or copy starts the queue
+  itself while a program draws in 3D (`s2k_3d_frame`), so a frame's clears are the GPU's too. Every other plain fill and copy that doesn't overlap
+  itself goes through `savage2000_rect()`, eight pixels at a time, in all "3D rendering" modes; `savage_rect()` does the rest and is what the core
+  test compares it with. The VGA core has an optional hook `fb_run` beside `fb_map`: how many words follow each other in a mapped frame buffer
+  (NULL: one). Time Unreal Tournament over many starting places: one place alone can be four times as heavy as another.
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,

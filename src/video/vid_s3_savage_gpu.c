@@ -265,6 +265,7 @@ sg_log2_build(UNUSED(void *p))
 #    define SG_PAGES      (64u << 20 >> 12)
 #    define SG_SLOTS      3   /* the parts on their way or being made, when a batch goes in parts */
 #    define SG_PART       768 /* triangles before a part goes to a GPU with room for it */
+#    define SG_PART_TILES 4096 /* ... or tiles they cover, few big triangles being work too */
 #    define SG_PARTS      64  /* parts between two flushes */
 
 typedef struct {
@@ -795,7 +796,7 @@ queue:
         g->ntris++;
         g->nentries += tiles;
     }
-    if (g->vram && (g->ntris >= SG_PART) && (g->nparts < SG_PARTS) && !sg_busy(g, (g->cur + 1) % SG_SLOTS))
+    if (g->vram && ((g->ntris >= SG_PART) || (g->nentries >= SG_PART_TILES)) && (g->nparts < SG_PARTS) && !sg_busy(g, (g->cur + 1) % SG_SLOTS))
         sg_part(g);
     return SAVAGE_GPU_QUEUED;
 }
@@ -1027,6 +1028,14 @@ sg_all_done(savage_gpu_t *g)
     sg_reset_batch(g);
 }
 
+/* The batch is wanted soon: what there is of it goes to the GPU now. */
+void
+savage_gpu_kick(savage_gpu_t *g)
+{
+    if (g->vram && g->ntris && (g->nparts < SG_PARTS))
+        sg_part(g);
+}
+
 /* Draw the batch: VRAM is read from vram, the bytes it writes go to out
    (vram itself, or a copy for SAVAGE_3D_VERIFY). 0 if it could not run:
    out is then untouched and the caller draws the batch's triangles. */
@@ -1116,6 +1125,11 @@ savage_gpu_add(UNUSED(savage_gpu_t *g), UNUSED(const void *st), UNUSED(const voi
                UNUSED(const savage_gpu_use_t *u))
 {
     return SAVAGE_GPU_CPU;
+}
+
+void
+savage_gpu_kick(UNUSED(savage_gpu_t *g))
+{
 }
 
 int

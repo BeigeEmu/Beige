@@ -1383,8 +1383,19 @@ addr_run(svga_t *svga, vgacore_t *c, uint32_t ma, int n, int row, uint32_t *a, u
 {
     int left = 0x400 - (ma & 0x3ff);
 
-    if ((c->ext.ma_add & 0x3ff) || (c->ext.fb && c->ext.fb_mapped))
-        left = 1; /* a mapped frame buffer: each word where the card says */
+    if (c->ext.fb && c->ext.fb_mapped) {
+        /* a mapped frame buffer: each word where the card says, or a few in a row */
+        const uint32_t mask = c->ext.fb_mask ? c->ext.fb_mask : plane_mask(svga);
+
+        left  = (c->fb_map && c->fb_run) ? c->fb_run(svga, ma) : 1;
+        *a    = crtc_maddr(svga, c, ma, row);
+        *step = 1;
+        if (n > left)
+            n = left;
+        return ((*a + (uint32_t) n - 1) <= mask) ? n : 1;
+    }
+    if (c->ext.ma_add & 0x3ff)
+        left = 1;
     if (n > left)
         n = left;
     *a    = crtc_maddr(svga, c, ma, row);

@@ -77,6 +77,20 @@ savage_core_fb_map(svga_t *svga, uint32_t ma)
     return savage_dev_tiled_addr(dev, dev->core_line_fb, dev->disp_tiles ? dev->disp_tiles : 1, xb, y, dev->core_bytespp) >> 2;
 }
 
+/* ... and how many words from ma on follow each other: to the end of the block's line, which is 8
+   pixels on the Savage2000 and two groups of 4 on the others. */
+static int
+savage_core_fb_run(svga_t *svga, uint32_t ma)
+{
+    const savage_t *dev   = (const savage_t *) svga->priv;
+    const uint32_t  delta = (ma << 2) - dev->core_line_fb;
+    const uint32_t  xb    = delta % dev->core_step;
+    const uint32_t  run   = (uint32_t) dev->core_bytespp << ((dev->chip == SAVAGE_2000) ? 3 : 2);
+    const uint32_t  left  = MIN(run - (xb & (run - 1)), dev->core_step - xb);
+
+    return ((delta & 3) || (left < 8)) ? 1 : (int) (left >> 2);
+}
+
 /* The dots a pixel of the display takes in the core's line: two at two clocks a pixel, twice
    that again for a doubled low resolution mode. */
 static int
@@ -541,6 +555,7 @@ savage_core_init(savage_t *dev)
     c->timing_hook       = savage_core_timing;
     c->pointer           = savage_core_pointer;
     c->fb_map            = savage_core_fb_map;
+    c->fb_run            = savage_core_fb_run;
     c->card              = dev;
     svga->vsync_callback = savage_core_vsync;
     dev->shown.frame     = -1;

@@ -373,6 +373,8 @@ typedef struct vgacore_t {
     /* With ext.fb_mapped: the 32-bit word of vram[] the display reads for the linear word address
        ma (fb_start / 4 and on, fb_step bytes a line). Called for each word, from the display only. */
     uint32_t (*fb_map)(struct svga_t *svga, uint32_t ma);
+    /* ... and how many words from ma on follow each other in vram[] too, at least 1 (NULL: 1). */
+    int (*fb_run)(struct svga_t *svga, uint32_t ma);
     /* With ext.fb: the memory the display reads in place of vram[] (NULL: vram[]), through
        ext.fb_mask, which must then be set. For a card whose frame buffer is not its VGA memory
        (the i810's, gathered through its GTT): the CPU and the VGA modes keep vram[]. No CPU write
