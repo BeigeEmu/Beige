@@ -11,6 +11,12 @@ if(BUILD_TESTING)
     )
     target_link_libraries(ini_tests PRIVATE GTest::gtest_main)
 
+    # Beige: the microcode updates BeigeBIOS finds in an image.
+    file(GLOB BIOS_ID_SOURCES ${PROJECT_SOURCE_DIR}/src/bios_id/bid_*.c)
+    add_executable(bios_id_microcode_tests bios_id_microcode_test.cpp ${BIOS_ID_SOURCES})
+    target_include_directories(bios_id_microcode_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/bios_id)
+    target_link_libraries(bios_id_microcode_tests PRIVATE GTest::gtest_main)
+
     # Beige: the speed light's estimate alone.
     add_executable(hostspeed_estimate_tests
         hostspeed_estimate_test.cpp
@@ -97,6 +103,7 @@ if(BUILD_TESTING)
     target_link_libraries(random_tests PRIVATE GTest::gtest_main)
 
     include(GoogleTest)
+    gtest_discover_tests(bios_id_microcode_tests)
     gtest_discover_tests(hostspeed_estimate_tests)
     gtest_discover_tests(ini_tests)
     gtest_discover_tests(path_tests)
