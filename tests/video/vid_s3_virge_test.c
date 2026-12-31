@@ -516,6 +516,39 @@ test_own_mode_log_d(void)
     }
 }
 
+/* A triangle that runs past the end of memory goes on at its start, like a 3D line and the 2D engine, and never
+   writes outside it. */
+static void
+test_triangle_wrap(void)
+{
+    for (size_t c = 0; c < NUM_CHIPS; c++) {
+        int ok = 1;
+
+        reset_engine(chips[c].chip);
+        memset(vram + VRAM_SIZE, 0, sizeof(vram) - VRAM_SIZE);
+        run_script("geom 256 2 0x3ffc00\n"); /* 4 lines before the end */
+        write_reg(0xb4d4, 0);               /* Z base */
+        write_reg(0xb4d8, 0x3ffc00);        /* destination */
+        write_reg(0xb4dc, 15);              /* clipping */
+        write_reg(0xb4e0, 15);
+        write_reg(0xb4e4, 0x01000100);
+        for (uint32_t reg = 0xb504; reg <= 0xb578; reg += 4)
+            write_reg(reg, 0);
+        write_reg(0xb54c, 0x7f807f80);             /* green, blue */
+        write_reg(0xb550, 0x7f807f80);             /* alpha, red */
+        write_reg(0xb56c, 8 << 20);                /* X end 01 */
+        write_reg(0xb578, 7);                      /* Y start */
+        write_reg(0xb57c, (1u << 31) | (8 << 16)); /* 8 lines, left to right */
+        write_reg(0xb500, (1u << 31) | (3 << 24) | (1 << 1) | (1 << 2)); /* Gouraud, no Z, clipped, 16 bpp */
+        for (uint32_t y = 0; y < 8; y++)
+            for (uint32_t x = 1; x < 7; x++)
+                ok &= (get_pixel(x, y) & 0x7fff) == 0x7fff;
+        for (size_t i = VRAM_SIZE; i < sizeof(vram); i++)
+            ok &= !vram[i];
+        report("triangle", "past the end of memory", chips[c].name, ok);
+    }
+}
+
 /* Polygons with an edge at the left end of the screen or beyond it, not measured on a real chip. S3's Windows 98
    driver draws the first one. The edges are taken as signed, as for lines. */
 static void
@@ -1379,6 +1412,7 @@ main(int argc, char **argv)
     verbose = (argc > 1) && !strcmp(argv[1], "-v");
 
     test_vectors();
+    test_triangle_wrap();
     test_polygon_left_end();
     test_mem_port();
     test_enhanced_256();

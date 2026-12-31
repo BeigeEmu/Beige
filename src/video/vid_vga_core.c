@@ -838,6 +838,7 @@ vgacore_recalctimings(svga_t *svga)
     int             old_ox = svga->monitor->mon_overscan_x;
     int             old_oy = svga->monitor->mon_overscan_y;
     int             sel    = (svga->miscout >> 2) & 3;
+    int             shift  = 0;
     int             old_dpc = c->dots * c->dot_div;
     int             old_hs  = c->vis_hstart;
     int             old_ht  = c->htotal;
@@ -855,10 +856,12 @@ vgacore_recalctimings(svga_t *svga)
                 memset(&c->line_buf[at], 0, old_dpc * sizeof(uint32_t));
         }
     }
-    p->bucket_shift = 0;
-    while (((svga->vram_max >> 2) >> p->bucket_shift) > VC_BUCKETS)
-        p->bucket_shift++;
-    p->font_shift = p->bucket_shift + 4;
+    /* Stored once, when known: a card's drawing threads mark their writes
+       (vgacore_mark()) while the CPU's register writes run this. */
+    while (((svga->vram_max >> 2) >> shift) > VC_BUCKETS)
+        shift++;
+    p->bucket_shift = shift;
+    p->font_shift   = shift + 4;
     c->path.vram_max = 0;
 
     /* Clocks: Misc Output bits 2-3. */

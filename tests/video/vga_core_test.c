@@ -8,7 +8,9 @@
  * picture, the timing and the CPU's view of memory against the rules in
  * Reports\VGA core - IBM EGA and VGA rules 2026-12-18.md.
  */
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -3193,6 +3195,56 @@ test_write_marks(void)
    while vgacore_window_set() lets it, against the handlers, in random states
    of the registers that matter. Memory, block marks and cycles must be the
    same; the font marks may cover more, and the current line must be drawn. */
+/* A card's drawing thread marks its writes while the CPU's register writes run
+   recalctimings: the size of the memory blocks must never change under it (it
+   was counted up from 0 in place, and a mark in between wrote far past
+   bucket_gen[]). */
+static atomic_int marks_stop;
+static atomic_int marks_seen;
+
+static void *
+marks_thread(void *arg)
+{
+    const vgacore_priv_t *p      = arg;
+    const volatile int   *bucket = &p->bucket_shift;
+    const volatile int   *font   = &p->font_shift;
+    const int             b      = *bucket;
+    const int             f      = *font;
+    int                   bad    = 0;
+
+    atomic_store(&marks_seen, 1);
+    while (!atomic_load_explicit(&marks_stop, memory_order_relaxed))
+        bad += (*bucket != b) || (*font != f);
+    return (void *) (intptr_t) bad;
+}
+
+static void
+test_marks_and_recalc(void)
+{
+    vgacore_priv_t *p;
+    pthread_t       th;
+    void           *bad = NULL;
+
+    setup_vram = 4 << 20;
+    setup(0);
+    setup_vram = 256 << 10;
+    p          = core_priv(CORE(&sv));
+    CHECK((((sv.vram_max >> 2) - 1) >> p->bucket_shift) == (VC_BUCKETS - 1), "blocks of %d", 1 << p->bucket_shift);
+    atomic_store(&marks_stop, 0);
+    atomic_store(&marks_seen, 0);
+    if (pthread_create(&th, NULL, marks_thread, p)) {
+        CHECK(0, "no thread");
+        return;
+    }
+    while (!atomic_load(&marks_seen))
+        ;
+    for (int i = 0; i < 200000; i++)
+        vgacore_recalctimings(&sv);
+    atomic_store(&marks_stop, 1);
+    pthread_join(th, &bad);
+    CHECK(!bad, "the blocks' size changed under a drawing thread %d times", (int) (intptr_t) bad);
+}
+
 static void
 test_window(void)
 {
@@ -4279,6 +4331,7 @@ main(void)
     test_frame_limit();
     test_write_model();
     test_write_marks();
+    test_marks_and_recalc();
     test_window();
     test_draw_shortcuts();
     test_ext();

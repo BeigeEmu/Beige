@@ -992,10 +992,14 @@ s3_virge_update_bank(virge_t *virge, int chain4)
         svga->write_bank = svga->read_bank = virge->bank << 14;
 }
 
+/* The PLLs multiply the board's crystal: 14.318 MHz, but 27 MHz on the Spectrah LD-S500. Its BIOS sets 25.18 and
+   28.35 MHz in SR22-SR25, 65.05 MHz for a 1024 x 768 panel at 60 Hz and 85.2 MHz for the memory, all from 27 MHz. */
 static double
-s3_virge_pll(int n, int r, int m)
+s3_virge_pll(const virge_t *virge, int n, int r, int m)
 {
-    return (((double) m + 2) / (((double) n + 2) * (double) (1 << r))) * 14318184.0;
+    const double crystal = (virge->type == S3_SPECTRAH_LD_S500) ? 27000000.0 : 14318184.0;
+
+    return (((double) m + 2) / (((double) n + 2) * (double) (1 << r))) * crystal;
 }
 
 /* The clock that SR12 and SR13 give. */
@@ -1012,7 +1016,7 @@ s3_virge_dclk_pll(const virge_t *virge)
     else
         r = (seqregs[0x12] >> 5) & 0x03;
 
-    return s3_virge_pll(seqregs[0x12] & 0x1f, r, seqregs[0x13] & 0x7f);
+    return s3_virge_pll(virge, seqregs[0x12] & 0x1f, r, seqregs[0x13] & 0x7f);
 }
 
 /* The VX, the GX2 and the MX take the 25.175 and 28.322 MHz clocks from SR22-SR25 (not emulated: the clocks are
@@ -1029,13 +1033,17 @@ static void
 s3_virge_load_clocks(virge_t *virge, uint8_t miscout)
 {
     const uint8_t *seqregs = virge->svga.seqregs;
-    const int      clk_sel = (miscout >> 2) & 3;
+    int            clk_sel = (miscout >> 2) & 3;
+
+    /* ViRGE/MX: SR1B bit 7 takes SR12 and SR13 whatever 3C2h selects (the BIOS sets it for a flat panel). */
+    if ((virge->chip == S3_VIRGEMX) && (seqregs[0x1b] & 0x80))
+        clk_sel = 3;
 
     if (virge->chip == S3_TRIO3D2X)
         return;
 
     s3_clkgen_load(&virge->clkgen, seqregs, (clk_sel == 2) ? 0 : clk_sel, s3_virge_dclk_pll(virge),
-                   s3_virge_pll(seqregs[0x10] & 0x1f, (seqregs[0x10] >> 5) & 0x03, seqregs[0x11] & 0x7f),
+                   s3_virge_pll(virge, seqregs[0x10] & 0x1f, (seqregs[0x10] >> 5) & 0x03, seqregs[0x11] & 0x7f),
                    s3_virge_has_vga_clock_regs(virge));
 }
 
@@ -1129,7 +1137,8 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
             if (svga->seqaddr >= 0x10) {
                 s3_clkgen_count(&virge->clkgen, svga->seqregs);
                 svga->seqregs[svga->seqaddr] = val;
-                if ((svga->seqaddr <= 0x15) || (svga->seqaddr == 0x29))
+                if ((svga->seqaddr <= 0x15) || (svga->seqaddr == 0x29) ||
+                    ((svga->seqaddr == 0x1b) && (virge->chip == S3_VIRGEMX)))
                     s3_virge_load_clocks(virge, svga->miscout);
                 /* The Trio3D/2X: SR1B bit 4 is the DAC's 8-bit mode (the old code takes it in
                    s3_virge_recalctimings()). */
@@ -5566,6 +5575,7 @@ s3d_draw_pixel(virge_t *virge, const s3d_t *s3d_tri, s3d_state_t *state, uint32_
     const int bpp  = (s3d_tri->cmd_set >> 2) & 7;
     uint32_t  dest_col;
 
+    dest_addr &= virge->vram_mask; /* a picture that runs past the end of memory goes round, as on the GPU */
     state->dest_pixel(state);
 
     /* Gouraud shaded triangles aren't fogged (ViRGE/VX book p. 19-32). */
@@ -8463,6 +8473,31 @@ s3_virge_core_clock(svga_t *svga, int sel)
 
 static void s3_virge_core_overlay_setup(virge_t *virge);
 
+/* ViRGE/MX: with the flat panel on (SR31 bit 4) and shown by Controller 1, SR60-SR6F time every mode: the
+   panel's own totals, at its clock. The CRTC still says what is shown, and smaller modes are centered.
+   Here the mode's lines and characters are kept, and take the panel's frame time together. */
+static void
+s3_virge_core_panel(virge_t *virge)
+{
+    svga_t          *svga   = &virge->svga;
+    const vgacore_t *c      = (const vgacore_t *) svga->vgacore;
+    const uint8_t   *sr     = svga->seqregs;
+    const int        htotal = (sr[0x60] | ((sr[0x66] & 0x01) << 8)) + 5;
+    const int        vtotal = (sr[0x68] | ((sr[0x6e] & 0x07) << 8)) + 2;
+    const int        vde    = (sr[0x69] | ((sr[0x6e] & 0x70) << 4)) + 1;
+    const int        hde    = (sr[0x61] | ((sr[0x66] & 0x02) << 7)) + 1;
+    double           mode;
+
+    if ((virge->chip != S3_VIRGEMX) || ((sr[0x31] & 0x13) != 0x10))
+        return;
+    /* The panel's registers or its clock not set yet. */
+    if ((htotal <= hde) || (vtotal <= vde) || !((sr[0x1b] & 0x80) || ((svga->miscout & 0x0c) == 0x0c)))
+        return;
+    mode = (double) (c->htotal * c->ext.hmul * c->dots * c->dot_div) * (double) c->vtotal;
+    if (mode > 0.0)
+        svga->clock = ((cpuclock * (double) (1ULL << 32)) / virge->clkgen.dclk) * ((double) (htotal * 8) * (double) vtotal) / mode;
+}
+
 static void
 s3_virge_core_timing(svga_t *svga)
 {
@@ -8604,6 +8639,7 @@ s3_virge_core_timing(svga_t *svga)
         c->dots            = 8;
     }
 
+    s3_virge_core_panel(virge);
     s3_virge_core_overlay_setup(virge);
 }
 

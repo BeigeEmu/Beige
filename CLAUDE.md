@@ -803,6 +803,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     640x480 window of a larger desktop shows: S3's BIOS (a laptop one) always reports an LCD
     to 4F14h, the BIOS boots CRT-only (CR6B=01) and the driver then programs C1 with 640x480
     timings. The STB BIOS boots in duoview (CR6B=83) and is fine. Genuine pairing, not emulation.
+    With the flat panel on (SR31 bit 4, Controller 1) the panel's registers (SR60-SR6F) time every
+    mode at SR12/13's clock (SR1B bit 7): 60 Hz whatever the CRTC says (`s3_virge_core_panel()`, new
+    core only; the picture isn't centred in the panel). The Spectrah's crystal is 27 MHz, not 14.318.
+    White surfaces in Direct3D on a GX2 or an MX are S3's driver (GX2 3.22.08, MX "50114"): its
+    CreateSurface says E_OUTOFMEMORY when video memory is full, so Direct3D never frees old textures;
+    GX2 driver 3.42.02 is right.
   - C&T 65554, STB Monocle (`vid_chips_69000.c`, `CHIPS_65554`: the 69000 code with 1/2/4 MB
     external DRAM that wraps (the BIOS sizes it so), ROM `video/chips/stb_monocle_65554_110.bin`).
     The BIOS and Windows run the panel path (FR01 = 2) with no panel: the 65554 shows the CRTC
