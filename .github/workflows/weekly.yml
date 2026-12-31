@@ -6,6 +6,7 @@
 #
 # Windows and Linux are published as soon as both are done, with whichever of them
 # built; macOS is added when it is ready, as its runners can take long to come.
+# The Haiku packages are added from the owner's PCs (tools/clau-weekly-haiku.sh).
 #
 # By hand:  gh workflow run weekly.yml                    a trial: builds, publishes nothing
 #           gh workflow run weekly.yml -f publish=true    a weekly now
