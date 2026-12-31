@@ -275,3 +275,13 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Pit.RisingEdge COMMAND pit_edge_tests)
 endif()
+
+if(BUILD_TESTING)
+    add_executable(alr_panel_load_tests alr_panel_load_test.c)
+    target_include_directories(alr_panel_load_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME alr_panel_load COMMAND alr_panel_load_tests)
+endif()
