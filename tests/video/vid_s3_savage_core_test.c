@@ -4322,8 +4322,8 @@ mc_over(int c, int k, int x, int y, int on)
     if (!on || (x < 5) || (x > 50) || (y < 9) || (y > 38))
         return c;
     b = mc_sub[y - 9][x - 5];
-    a = b / 16;
-    return (c * (15 - a) + (int) ((mc_pal[b % 16] >> (k ? 8 * (k - 1) : 16)) & 0xff) * a + 7) / 15;
+    a = (b > 15) ? b / 16 + 1 : 0;
+    return (c * (16 - a) + (int) ((mc_pal[b % 16] >> (k ? 8 * (k - 1) : 16)) & 0xff) * a + 8) / 16;
 }
 
 static void

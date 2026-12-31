@@ -1946,7 +1946,7 @@ savage2000_scale_addr(savage_t *dev, uint32_t base, uint32_t xb, uint32_t y, int
 /*
  * A sub-picture (a DVD's subtitles, a menu's highlight) over a decoded picture, 1280h bit 2: a byte a pixel at 1284h
  * (bit 0: in system memory), 128Bh bytes a line, from the corner 1286h to 1287h (x in the low half); bits 7:4 are the
- * opacity, 15 all of it, and bits 3:0 the colour, one of the sixteen at 62E0h-62EFh (Y, Cr, Cb from bit 23 down).
+ * opacity, 0 none and n (n + 1) / 16 as a DVD has it (inferred), and bits 3:0 the colour, one of the sixteen at 62E0h-62EFh (Y, Cr, Cb from bit 23 down).
  */
 typedef struct savage2000_subpic_t {
     int      on, x0, y0, x1, y1;
@@ -1996,10 +1996,11 @@ savage2000_subpic(savage_t *dev, savage2000_subpic_t *s, int x, int y, uint32_t 
     a = p >> 4;
     if (!a)
         return;
+    a++;
     p = S2K3D(0x62e0 + (p & 15));
     p = ((p >> 16) & 0xff) | ((p & 0xff) << 8) | ((p & 0xff00) << 8); /* as c is: Y, Cb, Cr from bit 0 up */
     for (int k = 0; k < 3; k++)
-        c[k] = (c[k] * (15 - a) + ((p >> (k * 8)) & 0xff) * a + 7) / 15;
+        c[k] = (c[k] * (16 - a) + ((p >> (k * 8)) & 0xff) * a + 8) >> 4;
 }
 
 /* The three samples of a planar source's pixel. */
