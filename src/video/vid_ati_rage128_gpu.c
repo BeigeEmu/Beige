@@ -589,9 +589,11 @@ r128_vk_load_instance(VkInstance inst)
 #    define GPU_LVBINS 12u
 /* storage bindings, must match the kernel's layout(binding=) set */
 #    define GPU_NBIND 13
-/* CI4/CI8 palette snapshots per segment (256 ARGB words each); a draw
+/* CI4/CI8 palette snapshots per segment, GPU_PAL_WORDS ARGB words each:
+   the 256-entry view of stage 0, then that of stage 1. A draw
    needing a fresh snapshot past this cap flushes the segment first */
-#    define GPU_PAL_CAP 64u
+#    define GPU_PAL_CAP   64u
+#    define GPU_PAL_WORDS 512u
 /* Interned combine tuples. A safety limit, not a tuning knob: a draw
    past it runs the unfolded pipeline, which writes the same bytes more
    slowly. */
@@ -655,7 +657,7 @@ typedef struct seg_tri_t {
 /* The draw state the triangles of a draw share. A segment holds one
    record per run of triangles with identical state (gpu_draw_append). */
 typedef struct seg_draw_t {
-    float    lod_bias;
+    int32_t  lod_bias;
     float    texw0, texh0, texw1, texh1;
     uint32_t zfn, z_wr;
     uint32_t atest_en, atest_fn, atest_ref;
@@ -1347,7 +1349,7 @@ typedef struct r128_gpu_t {
     uint32_t nmid;
     int      run_break;
     int      verify2d;
-    /* CI palette snapshots this segment: count + the tex_pal_gen the
+    /* CI palette snapshots this segment: count + the tex_pal_view_gen the
        last one was taken at (a stale gen forces a fresh snapshot) */
     uint32_t npal, pal_up_gen;
     int32_t  cur_tri;    /* tri record for the rage128_3d_tri call in flight */
@@ -1357,7 +1359,7 @@ typedef struct r128_gpu_t {
     /* The span capture (gpu_capw_t). */
     gpu_capw_t             cw;
     /* Palette snapshots counted over the segment's primitives with a
-       span, in capture order: one when a palette draw's tex_pal_gen
+       span, in capture order: one when a palette draw's tex_pal_view_gen
        differs from the last one counted (or none is counted yet). The
        palette cap counts these. */
     uint32_t               npal_span, palgen_span;
@@ -2280,6 +2282,31 @@ gpu_boot_worker(void *arg)
    used more memory. This cap, not memory, usually bounds the default. */
 #    define GPU_BOOT_THREADS_AUTO_MAX 6
 
+/* Memory this process can still commit. Windows refuses an allocation
+   once the commit limit (memory plus page file) is reached, even with
+   physical memory left, and NVIDIA's compiler does not survive a refused
+   one: it crashes, ends the process or loops for good. The other hosts
+   have no such figure to ask for. */
+static uint64_t
+gpu_commit_avail(void)
+{
+#    ifdef _WIN32
+    MEMORYSTATUSEX msx = { .dwLength = sizeof(msx) };
+
+    if (GlobalMemoryStatusEx(&msx))
+        return (uint64_t) msx.ullAvailPageFile;
+#    endif
+    return UINT64_MAX;
+}
+
+/* Is there room for one more compile? It is a check, not a reservation:
+   another process can take the memory while the compile runs. */
+static int
+gpu_commit_ok(void)
+{
+    return gpu_commit_avail() >= GPU_BOOT_MEM_PER_COMPILE;
+}
+
 static int
 gpu_mem_thread_cap(void)
 {
@@ -2300,6 +2327,8 @@ gpu_mem_thread_cap(void)
 #    endif
     if (!avail)
         return GPU_BOOT_THREADS_MAX;
+    if (avail > gpu_commit_avail())
+        avail = gpu_commit_avail();
 
     n = (int) ((avail * 3 / 4) / GPU_BOOT_MEM_PER_COMPILE);
     return n < 1 ? 1 : n;
@@ -2331,7 +2360,9 @@ gpu_boot_threads(void)
 }
 
 /* Create one seg-module pipeline for the spec constants named by
-   sme/sd: the live uber module + VkSpecializationInfo. */
+   sme/sd: the live uber module + VkSpecializationInfo. Short of memory
+   it fails without calling the driver, as if the driver had said so;
+   every caller has a fallback that draws the same bytes. */
 static VkResult
 gpu_seg_create(r128_gpu_t *g, const VkSpecializationMapEntry *sme,
                const int32_t *sd, uint32_t n, VkPipeline *out)
@@ -2340,6 +2371,9 @@ gpu_seg_create(r128_gpu_t *g, const VkSpecializationMapEntry *sme,
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO
     };
     VkSpecializationInfo si;
+
+    if (!gpu_commit_ok())
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
 
     cpi.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -6957,19 +6991,19 @@ gpu_draw_record(r128_gpu_t *g, rage128_t *dev, const rage128_raster_state_t *rs,
     dr->ftab_en = (d->fog_en && d->fog_table_en) ? 1 : 0;
     if (dr->ftab_en)
         memcpy(dr->fog_table, rs->t3d.fog_table, 256);
-    /* CI4/CI8: copy the draw's palette into the slot's palette arena,
+    /* CI4/CI8: copy both stages' views into the slot's palette arena,
        from the rs copy so a verify replay reads the same entries; reuse
-       the last copy while tex_pal_gen is unchanged. gpu_submit_prim
+       the last copy while tex_pal_view_gen is unchanged. gpu_submit_prim
        flushed first if the arena was full, so npal cannot overflow. */
     if (gpu_draw_ci(d)) {
-        if (g->npal == 0 || g->pal_up_gen != dev->tex_pal_gen) {
+        if (g->npal == 0 || g->pal_up_gen != dev->tex_pal_view_gen) {
             memcpy((uint32_t *) g->slot[g->build_slot].b_pal.map
-                       + (size_t) g->npal * 256,
-                   rs->t3d.tex_palette, 256 * sizeof(uint32_t));
-            g->pal_up_gen = dev->tex_pal_gen;
+                       + (size_t) g->npal * GPU_PAL_WORDS,
+                   rs->t3d.tex_palette, GPU_PAL_WORDS * sizeof(uint32_t));
+            g->pal_up_gen = dev->tex_pal_view_gen;
             g->npal++;
         }
-        dr->pal_base = (g->npal - 1) * 256;
+        dr->pal_base = (g->npal - 1) * GPU_PAL_WORDS;
     }
     dr->fogr = d->fogr;
     dr->fogg = d->fogg;
@@ -7836,7 +7870,7 @@ gpu_cap_prim(rage128_t *dev, r128_gpu_t *g, const rage128_raster_state_t *rs,
     gpu_capw_t *pw     = &g->cw;
     gpu_wrun_t *wr     = &pw->run[run];
     uint64_t    t0     = g->prof ? prof_now() : 0;
-    uint32_t    palgen = dev->tex_pal_gen; /* as admission saw it */
+    uint32_t    palgen = dev->tex_pal_view_gen; /* as admission saw it */
     uint32_t    sp0;
 
     if (wr->s0 == GPU_SPAN_UNSET) {
@@ -8098,7 +8132,7 @@ static int gpu_submit_prim(rage128_t *dev, const rage128_raster_state_t *rs,
                            const r3d_vtx_t *a, const r3d_vtx_t *b,
                            const r3d_vtx_t *c, int line);
 
-/* A line is one draw record whose spans are the Bresenham walk's runs
+/* A line is one draw record whose spans are the line walk's runs
    (rage128_3d_line drives the count and capture span callbacks exactly
    as a triangle does); a rejection falls back to the CPU walk in the
    caller. */
@@ -8123,7 +8157,7 @@ rage128_gpu_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
     r128_gpu_t *g = (r128_gpu_t *) dev->gpu;
     r3d_vtx_t   v[6];
 
-    r3d_point_tris(p, v);
+    r3d_point_tris(rs, p, v);
     g->st_cov_point[gpu_submit_prim_tris(dev, rs, v)]++;
     return 1;
 }
@@ -8350,8 +8384,8 @@ gpu_submit_prim(rage128_t *dev, const rage128_raster_state_t *rs,
            Counted under 1 with the tri records, each of which points at
            its palette (pal_base). */
         else if (gpu_draw_ci(&rs->d)
-                 && ((g->npal_span >= GPU_PAL_CAP && g->palgen_span != dev->tex_pal_gen)
-                     || (g->npal >= GPU_PAL_CAP && g->pal_up_gen != dev->tex_pal_gen)))
+                 && ((g->npal_span >= GPU_PAL_CAP && g->palgen_span != dev->tex_pal_view_gen)
+                     || (g->npal >= GPU_PAL_CAP && g->pal_up_gen != dev->tex_pal_view_gen)))
             cap = 1;
         if (cap >= 0) {
             g->st_cap[cap]++;
@@ -11339,9 +11373,12 @@ gpu_vram_reseat(rage128_t *dev, r128_gpu_t *g)
     memcpy(nv, dev->svga.vram, dev->vram_size);
     memset(nv + dev->vram_size, 0, sz - dev->vram_size);
     free(dev->svga.vram);
-    dev->vram_aligned           = nv;
-    dev->svga.vram              = nv;
-    dev->svga.vram_display_mask = (uint32_t) vsz - 1;
+    dev->vram_aligned = nv;
+    dev->svga.vram    = nv;
+    /* The scan reaches the snapshots, unless a VGA mode has it wrap at
+       256 KB just now: that stays until rage128_recalctimings ends it. */
+    if (dev->svga.vram_display_mask == dev->vram_mask)
+        dev->svga.vram_display_mask = (uint32_t) vsz - 1;
     /* changedvram must span the hidden pages the renderer will
        index (+2: the render loop probes two pages ahead); calloc
        keeps svga_close's free() valid */
@@ -11983,7 +12020,7 @@ gpu_slot_bufs_create(r128_gpu_t *g)
                            (VkDeviceSize) GPU_TRI_CAP * sizeof(seg_tri_t), hu)
             || !gpu_mk_buf(g, &sl->b_draws, GPU_TRI_CAP * sizeof(seg_draw_t), hu)
             || !gpu_mk_buf(g, &sl->b_pal,
-                           GPU_PAL_CAP * 256 * sizeof(uint32_t),
+                           GPU_PAL_CAP * GPU_PAL_WORDS * sizeof(uint32_t),
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
             return "segment buffer allocation failed";
     }
@@ -12769,6 +12806,12 @@ rage128_gpu_init_real(rage128_t *dev)
             gpu_log("RAGE128 GPU: disabled (R128_JIT=verify owns the jfn hook)\n");
             return;
         }
+    }
+
+    if (!gpu_commit_ok()) {
+        gpu_err("RAGE128 GPU: disabled: the host is short of memory "
+                "(CPU renderer unaffected)\n");
+        return;
     }
 
     if (!gpu_vk_open())

@@ -138,12 +138,11 @@ hdd_bus_shown(int bus)
         case HDD_BUS_MFM:
             return (machine_has_flags(machine, MACHINE_MFM) > 0) || !strncmp(name, "st506", 5);
         case HDD_BUS_SASI:
-            /* The PC-9801-27 of a PC-98. */
-            for (int i = 0; IS_ARCH(machine, MACHINE_PC98) && (i < HDC_MAX); i++) {
-                if (!strcmp(hdc_get_internal_name(hdc_current[i]), "pc9801_27"))
-                    return true;
+            {
+                /* The PC-9801-27 of a PC-98, or the Mindset's own. */
+                bus_owner_t owner;
+                return hdc_plan(&owner, bus, machine, hdc_current) > 0;
             }
-            return false;
         case HDD_BUS_ESDI:
             return (machine_has_flags(machine, MACHINE_ESDI) > 0) || !strncmp(name, "esdi", 4);
         case HDD_BUS_XTA:
@@ -266,7 +265,7 @@ MachineStatusView::Refresh()
     drop_item = -1;
 
     auto add = [this](Kind kind, int id, const char *icon, const char *icon_off = nullptr) {
-        items.push_back({ kind, id, haiku_icon(icon), icon_off ? haiku_icon(icon_off) : nullptr, -1, 0 });
+        items.push_back({ kind, id, icon ? haiku_icon(icon) : nullptr, icon_off ? haiku_icon(icon_off) : nullptr, -1, 0 });
     };
 
     /* The drives the media menu has, by Qt's iterate*() rules. */
@@ -488,8 +487,9 @@ MachineStatusView::Draw(BRect)
 
         /* Board LEDs are drawn, as in Qt. */
         if (item.kind == KIND_BOARD_LED) {
-            const rgb_color on  = { 0x20, 0xe0, 0x20, 0xff };
-            const rgb_color off = { 0x20, 0x50, 0x20, 0xff };
+            const uint32_t  color = board_led_get_color(item.id);
+            const rgb_color on    = { (uint8) (color >> 16), (uint8) (color >> 8), (uint8) color, 0xff };
+            const rgb_color off   = { (uint8) (on.red / 3), (uint8) (on.green / 3), (uint8) (on.blue / 3), 0xff };
             SetHighColor((state & STATE_OFF) ? off : on);
             FillEllipse(rect.InsetByCopy(4, 4));
             SetHighColor(0, 0, 0, 0x80);
@@ -570,7 +570,11 @@ MachineStatusView::ToolTipFor(const Item &item, char *buf, size_t len) const
             snprintf(buf, len, "Cassette: %s", image(cassette_fname));
             break;
         case KIND_CARTRIDGE:
-            snprintf(buf, len, "Cartridge %i: %s", item.id + 1, image(cart_fns[item.id]));
+            if (machine_is_mindset(machine))
+                snprintf(buf, len, "Cartridge %i (%s): %s", item.id + 1,
+                         (item.id == 0) ? "Hard Disk ROM" : "Video Titler ROM", image(cart_fns[item.id]));
+            else
+                snprintf(buf, len, "Cartridge %i: %s", item.id + 1, image(cart_fns[item.id]));
             break;
         case KIND_FLOPPY:
             snprintf(buf, len, "Floppy %i (%s): %s", item.id + 1, fdd_is_525(&drives[item.id]) ? "5.25\"" : "3.5\"",

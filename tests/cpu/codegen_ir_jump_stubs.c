@@ -69,6 +69,10 @@ int      jit_PF_SET(void) { return 0; }
 int      jit_VF_SET(void) { return 0; }
 int      jit_ZF_SET(void) { return 0; }
 
+/* The limit tests left to the slow path: none here */
+void  mem_lookup_hi_start(void) { }
+void *codegen_build_late_routine(UNUSED(codeblock_t *block), UNUSED(void *routine), UNUSED(int kind), UNUSED(int size)) { return NULL; }
+
 /* The register allocator: the uops under test use no registers. */
 int           reg_is_native_size(UNUSED(ir_reg_t ir_reg)) { return 1; }
 int           ireg_is_byte_accessed(UNUSED(int ireg)) { return 0; }

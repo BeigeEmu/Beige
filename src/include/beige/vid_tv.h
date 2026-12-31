@@ -29,6 +29,7 @@ enum {
     TV_PLAN_PAL_DK,     /* Eastern Europe, OIRT: R1-R12, 21-69 */
     TV_PLAN_NTSC_AIR,   /* North America, broadcast: 2-69 */
     TV_PLAN_NTSC_CABLE, /* North America, cable (standard): 1-125 */
+    TV_PLAN_PAL_DK_CN,  /* China: DS-1 to DS-68; last, as beige.cfg stores the numbers */
     TV_PLAN_COUNT
 };
 
@@ -80,6 +81,7 @@ enum {
     TUNER_PHILIPS_FM1236,    /* NTSC M and FM radio */
     TUNER_PINNACLE_TSA5523,  /* Pinnacle's own can, TSA5523M PLL, PAL B/G and FM */
     TUNER_SAMSUNG_TCPN2121,  /* NTSC M (Samsung TCPN 2121P30A: AIMS' VHX) */
+    TUNER_ALPS_TSBH1,        /* NTSC M (S3's TV tuner board, S3 Live) */
     TUNER_COUNT
 };
 

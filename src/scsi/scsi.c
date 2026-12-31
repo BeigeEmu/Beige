@@ -30,6 +30,7 @@
 #include <beige/plat.h>
 #include <beige/scsi.h>
 #include <beige/sound.h>
+#include <beige/scsi_cei3plus.h>
 #include <beige/scsi_device.h>
 #include <beige/cdrom.h>
 #include <beige/rdisk.h>
@@ -45,6 +46,8 @@
 #include <beige/scsi_pcscsi.h>
 #include <beige/scsi_qlogic.h>
 #include <beige/scsi_spock.h>
+#include <beige/scsi_tmc950.h>
+#include <beige/scsi_wdatxt.h>
 #include <beige/scsi_pc98.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
@@ -68,11 +71,16 @@ static SCSI_CARD scsi_cards[] = {
     { &device_internal,          },
     /* ISA */
     { &scsi_asc88_device,        },
+    { &scsi_tmc840_device,       },
+    { &scsi_tmc850m_device,      },
+    { &scsi_st01_device,         },
     { &scsi_lcs6821n_device,     },
     { &scsi_rt1000b_device,      },
     { &scsi_t128_device,         },
     { &scsi_t130_device,         },
     { &scsi_t130b_device,        },
+    { &scsi_wdatxt_device,       },
+    { &scsi_cei3plus_device,     },
     /* ISA/Sidecar */
     { &scsi_ls2000_device,       },
     /* ISA16 */
@@ -272,7 +280,13 @@ scsi_plan(bus_owner_t owners[SCSI_BUS_MAX], int mach, const int snd[], const int
        SCSI, its sound, the sound cards, the network cards (the PCnet-SCSI),
        the SCSI cards, then a SCSI PC Card's
        socket (pcmcia.c). */
-    scsi_plan_take(owners, &next, scsi_plan_buses(m->scsi_device, 1, 1), m->scsi_device, 1, 1);
+    /* The machine adds its own SCSI only while it is the first controller
+       selected, except where it is soldered on and always there. */
+    const int two_chips = !strcmp(m->internal_name, "acerx3");
+    if ((scsi[0] == SCSI_CARD_INTERNAL) || two_chips || !strcmp(m->internal_name, "alr6x6"))
+        scsi_plan_take(owners, &next, scsi_plan_buses(m->scsi_device, 1, 1), m->scsi_device, 1, 1);
+    if (two_chips)
+        scsi_plan_take(owners, &next, scsi_plan_buses(m->scsi_device, 2, 1), m->scsi_device, 2, 1);
     if ((snd[0] == SOUND_INTERNAL) && (m->snd_device != NULL))
         scsi_plan_take(owners, &next, scsi_plan_buses(m->snd_device, 1, 0), m->snd_device, 1, 1);
     for (int i = 0; i < SOUND_CARD_MAX; i++) {

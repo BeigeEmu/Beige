@@ -572,6 +572,12 @@ vinput_has_signal(const vinput_t *vin)
     return vin->cur && vinput_src_has_signal(vin->cur);
 }
 
+int
+vinput_is_snow(const vinput_t *vin)
+{
+    return vin->cur && (vin->cur->kind == VSRC_SNOW);
+}
+
 void
 vinput_close(vinput_t *vin)
 {
@@ -659,4 +665,22 @@ vinput_line(const vinput_t *vin, int line)
     else if (line >= (vin->lines >> 1))
         line = (vin->lines >> 1) - 1;
     return vin->buf + ((line << 1) + vin->field) * VINPUT_WIDTH * 2;
+}
+
+/* The bar as the Bt848's (from 86Box): 9 lines, 28 levels darker, 4 lines
+   further down each field. */
+const uint8_t *
+vinput_line_hum(const vinput_t *vin, int line, uint8_t *buf)
+{
+    const uint8_t *src = vinput_line(vin, line);
+    const unsigned n   = (unsigned) vin->lines >> 1;
+    const unsigned bar = ((vin->frame * 2u + (unsigned) vin->field) * 4u) % n;
+
+    if (!vinput_is_snow(vin) || (line < 0) || (((((unsigned) line) + n - bar) % n) >= 9u))
+        return src;
+    for (int x = 0; x < VINPUT_WIDTH * 2; x += 2) {
+        buf[x]     = (src[x] > (16 + 28)) ? (uint8_t) (src[x] - 28) : 16;
+        buf[x + 1] = src[x + 1];
+    }
+    return buf;
 }

@@ -57,6 +57,7 @@ private slots:
 
 private:
     void updateProcessorThreads();
+    void updateDebugRegisterControl();
     /* Beige: the custom BIOS file row (Machine tab). */
     void    setupCustomBios();
     void    updateBiosLine(int machineId);
@@ -75,6 +76,7 @@ private:
 
     int                  machine_cfg_changed;
     int                  ramUnitKiB = 0;
+    int                  cpuMachineId = -1; /* the board the CPU list was last filled for */
     int                  preferredWaitStates = 0;
     bool                 preferSoftFloat = false;
     bool                 preferEcc = false;

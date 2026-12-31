@@ -135,6 +135,7 @@ typedef struct atkbc_t {
     uint8_t do_irq;
     uint8_t aux_delay;
     uint8_t reply_delay;
+    uint8_t io_recovery_clocks;
     uint8_t is_asic;
     uint8_t is_green;
     uint8_t kblock_switch;
@@ -2343,8 +2344,8 @@ write_cmd_toshiba(void *priv, uint8_t val)
                       T3100e, these keystrokes could only be generated
                       using 'Fn'. */
             kbc_at_log("ATkbc: T3100e: Read 'Fn' key\n");
-            if (keyboard_recv(0xb8) || /* Right Alt */
-                keyboard_recv(0x9d))   /* Right Ctrl */
+            if (keyboard_recv(0x138) || /* Right Alt */
+                keyboard_recv(0x11d))   /* Right Ctrl */
                 kbc_delay_to_ob(dev, 0x04, 0, 0x00);
             else
                 kbc_delay_to_ob(dev, 0x00, 0, 0x00);
@@ -2590,10 +2591,14 @@ kbc_at_process_cmd(void *priv)
                 dev->mem[0x2b] = 0x20;
                 dev->mem[0x2c] = 0x15;
 
-                if (dev->ports[0] != NULL)
-                    dev->ports[0]->out_new = -1;
-                if (dev->ports[1] != NULL)
-                    dev->ports[1]->out_new = -1;
+                /* On PS/2 controllers, a byte the device has not sent yet (such as the
+                   keyboard's power-on AAh) survives the self-test. */
+                if (!machine_has_flags_ex(MACHINE_PS2_KBC)) {
+                    if (dev->ports[0] != NULL)
+                        dev->ports[0]->out_new = -1;
+                    if (dev->ports[1] != NULL)
+                        dev->ports[1]->out_new = -1;
+                }
                 kbc_at_queue_reset(dev);
 
                 kbc_at_queue_add(dev, 0x55);
@@ -2811,12 +2816,29 @@ kbc_at_process_cmd(void *priv)
     }
 }
 
+/* Convert the bridge's ISA BCLK recovery setting to guest CPU cycles. */
+static void
+kbc_at_io_recovery(const atkbc_t *dev)
+{
+    if (dev->io_recovery_clocks && (cpu_isa_speed > 0))
+        cycles -= (int) (((uint64_t) dev->io_recovery_clocks * cpu_s->rspeed + cpu_isa_speed - 1) / cpu_isa_speed);
+}
+
+void
+kbc_at_set_io_recovery(void *priv, uint8_t clocks)
+{
+    atkbc_t *dev = (atkbc_t *) priv;
+    dev->io_recovery_clocks = clocks;
+}
+
 static void
 kbc_at_port_1_write(uint16_t port, uint8_t val, void *priv)
 {
     atkbc_t *dev = (atkbc_t *) priv;
     uint8_t kbc_ven = dev->flags & KBC_VEN_MASK;
     uint8_t fast_a20 = (kbc_ven != KBC_VEN_SIEMENS);
+
+    kbc_at_io_recovery(dev);
 
     kbc_at_log("ATkbc: [%04X:%08X] write(%04X) = %02X\n", CS, cpu_state.pc, port, val);
 
@@ -2854,6 +2876,8 @@ kbc_at_port_2_write(uint16_t port, uint8_t val, void *priv)
     atkbc_t *dev = (atkbc_t *) priv;
     uint8_t kbc_ven = dev->flags & KBC_VEN_MASK;
     uint8_t fast_a20 = (kbc_ven != KBC_VEN_SIEMENS);
+
+    kbc_at_io_recovery(dev);
 
     kbc_at_log("ATkbc: [%04X:%08X] write(%04X) = %02X\n", CS, cpu_state.pc, port, val);
 
@@ -2925,6 +2949,8 @@ kbc_at_port_1_read(uint16_t port, void *priv)
     atkbc_t *dev     = (atkbc_t *) priv;
     uint8_t  ret     = 0xff;
 
+    kbc_at_io_recovery(dev);
+
     if (machine_has_flags_ex(MACHINE_PS2_KBC))
         cycles -= ISA_CYCLES(8);
 
@@ -2950,6 +2976,8 @@ kbc_at_port_2_read(uint16_t port, void *priv)
 {
     atkbc_t *dev     = (atkbc_t *) priv;
     uint8_t  ret     = 0xff;
+
+    kbc_at_io_recovery(dev);
 
     if (machine_has_flags_ex(MACHINE_PS2_KBC))
         cycles -= ISA_CYCLES(8);

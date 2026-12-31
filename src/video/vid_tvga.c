@@ -408,6 +408,7 @@ tvga_recalctimings(svga_t *svga)
             case 24:
                 svga->render = svga_render_24bpp_highres;
                 svga->hdisp /= 3;
+                svga->clocks_per_dot = 3;
                 break;
 
             default:

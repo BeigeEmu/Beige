@@ -358,11 +358,12 @@ spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t
                     sdram_data->cas   = 0x06; /* CAS 3/2 supported */
                     sdram_data->tclk3 = sdram_data->tac3 = 0x00;
                 } else if (machines[machine].init == machine_at_acerm21a_init) {
-                    /* The Acer M21A / AOpen DX2G+ defaults to ECC memory mode in
-                       BIOS Setup and expects 72-bit ECC SDRAM DIMMs (SPD byte 0x0B
-                       >= 0x02), otherwise POST A2 halts with "RAM Parity Error". */
+                    /* The Acer M21A's BIOS turns ECC on by default and wants
+                       72-bit ECC modules: with others it stops at "RAM Parity
+                       Error" on every start. The board always gets them, whatever
+                       the ECC memory setting says. */
                     sdram_data->data_width_lsb = 72;
-                    sdram_data->config         = 0x02; /* ECC */
+                    sdram_data->config         = SPD_CONFIG_ECC;
                     sdram_data->ecc_width      = 8;
                 }
 

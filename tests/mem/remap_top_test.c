@@ -2,6 +2,7 @@
 #include "../../src/mem/mem.c"
 
 uint32_t    mem_size;
+void (*mem_vga_window_set)(const mem_mapping_t *map); /* vid_svga.c has the emulator's */
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int         cpu_16bitbus, is286 = 1, is6117, cpu_use_exec;
 int         cpu_pc98_hooks;

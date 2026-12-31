@@ -38,6 +38,7 @@ extern "C" {
 #include <beige/device.h>
 #include <beige/video.h>
 #include <beige/vid_pc98_wab.h>
+#include <beige/vid_capture.h>
 // #include <beige/vid_xga_device.h>
 #include <beige/machine.h>
 #include <beige/plat.h>
@@ -52,6 +53,7 @@ extern "C" {
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/scsi_tape.h>
+#include <beige/md.h>
 #include <beige/fdd.h>
 #include <beige/fdc_ext.h>
 #include <beige/hdc.h>
@@ -59,6 +61,7 @@ extern "C" {
 #include <beige/isartc.h>
 #include <beige/isamem.h>
 #include <beige/isarom.h>
+#include <beige/pcmcia.h>
 #include <beige/lpt.h>
 #include <beige/midi.h>
 #include <beige/network.h>
@@ -114,6 +117,13 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     // Server type for this instance (Standard should always be used instead of Legacy)
     socket_server_type = VMManagerServerSocket::ServerType::Standard;
     socket_server      = new VMManagerServerSocket(config_file, socket_server_type);
+    connect(socket_server, &VMManagerServerSocket::dataReceived, this, &VMManagerSystem::dataReceived);
+    connect(socket_server, &VMManagerServerSocket::windowStatusChanged, this, &VMManagerSystem::windowStatusChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
+    connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
+    connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
+    connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
 
     // NOTE: When unique names or UUIDs are written to the individual VM config file, use that
     // here instead of the auto-generated unique_name
@@ -649,10 +659,11 @@ VMManagerSystem::setupVars()
     auto network_config      = getCategory("Network");
     auto input_config        = getCategory("Input devices");
     auto floppy_cdrom_config = getCategory("Floppy and CD-ROM drives");
-    auto removable_config     = getCategory("Other removable devices");
+    auto removable_config    = getCategory("Other removable devices");
     auto storage_config      = getCategory("Storage controllers");
     auto ports_config        = getCategory("Ports (COM & LPT)");
     auto other_config        = getCategory("Other peripherals");
+    auto pcmcia_config       = getCategory("PCMCIA");
     // auto general_config = getCategory("General");
     // auto config_uuid = QString("Not set");
     // if(!general_config["uuid"].isEmpty()) {
@@ -721,13 +732,15 @@ VMManagerSystem::setupVars()
         video_int           = video_get_video_from_internal_name(video_config["gfxcard"].toUtf8().data()); 
         video_dev           = video_card_getdevice(video_int);
         video_internal_name = video_get_internal_name(video_int);
-    } else
+    } else {
         video_internal_name = video_dev->internal_name;
+        video_int           = video_get_video_from_internal_name((char *) video_internal_name);
+    }
 
     display_table[VMManager::Display::Name::Video] = DeviceConfig::DeviceName(video_dev, video_internal_name, 1);
     addHwCard(tr("Video"), video_dev, video_internal_name, (ci != -1) ? machine_get_vid_device(ci) : nullptr);
 
-    if ((ci != -1) && (QString(video_internal_name) == "internal")) {
+    if ((ci != -1) && (video_int == VID_INTERNAL)) {
         auto internal_device = machine_get_vid_device(ci);
         if (internal_device && device_available(internal_device))
             display_table[VMManager::Display::Name::Video].append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
@@ -760,16 +773,20 @@ VMManagerSystem::setupVars()
     if (video_config.contains("pc98_wab") && (video_config["pc98_wab"].toInt() != 0)) {
         char temp[512];
         device_get_name(&pc98_wab_device, 0, temp);
-        auto wab_config = getCategory(QString(temp));
-        int  wab_model  = PC98_WAB_B3;
-        if (!wab_config["model"].isEmpty())
-            wab_model = wab_config["model"].toInt();
+        const auto wab_config = getCategory(QString(temp));
+        const auto *model = pc98_wab_get_model(wab_config["model"].toUtf8().constData());
+        display_table[VMManager::Display::Name::Video].append(tr(model->description).prepend(VMManagerDetailSection::sectionSeparator));
+    }
 
-        for (const device_config_t *cfg = pc98_wab_device.config; cfg->type != CONFIG_END; ++cfg)
-            if (!strcmp("model", cfg->name))
-                for (auto *sel = cfg->selection; (sel != nullptr) && (sel->description != nullptr) && (strlen(sel->description) > 0); ++sel)
-                    if (sel->value == wab_model)
-                        display_table[VMManager::Display::Name::Video].append(tr(sel->description).prepend(VMManagerDetailSection::sectionSeparator));
+    // Video capture
+    display_table[VMManager::Display::Name::VideoCapture] = QString();
+    if (other_config.contains("capture_card") && (!other_config["capture_card"].isEmpty())) {
+        int             capture_card_int           = capture_card_get_from_internal_name(other_config["capture_card"].toUtf8().data());
+        const device_t *capture_card_dev           = capture_card_get_device(capture_card_int);
+        const char     *capture_card_internal_name = capture_card_get_internal_name(capture_card_int);
+
+        display_table[VMManager::Display::Name::VideoCapture] = DeviceConfig::DeviceName(capture_card_dev, capture_card_internal_name, 1);
+        addHwCard(tr("Video capture"), capture_card_dev, capture_card_internal_name, nullptr);
     }
 
     // Voodoo
@@ -913,10 +930,12 @@ VMManagerSystem::setupVars()
     QStringList rdiskDevices;
     QStringList moDevices;
     QStringList tapeDevices;
+    QStringList mdDevices;
     static auto rdisk_match = QRegularExpression("rdisk_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto zip_match   = QRegularExpression("zip_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption); // Legacy ZIP drive entries
     static auto mo_match    = QRegularExpression("mo_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto tape_match  = QRegularExpression("tape_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
+    static auto md_match    = QRegularExpression("md_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     for (const auto &key : removable_config.keys()) {
         if (key.contains(rdisk_match) || key.contains(zip_match)) {
             auto device_number    = key.split("_").at(1);
@@ -958,11 +977,23 @@ VMManagerSystem::setupVars()
                 tapeDevices.append(QString("%1 %2%3").arg(tape_drive_types[tape_type].vendor, tape_drive_types[tape_type].model, tape_bus));
             }
         }
+        if (key.contains(md_match)) {
+            auto md_parameters = QString(removable_config[key]).split(",");
+            auto md_type       = md_parameters.at(0).toInt();
+            auto md_bus        = md_parameters.value(1).trimmed().toUpper();
+
+            if ((md_type >= 0) && (md_type < KNOWN_MD_DRIVE_TYPES)) {
+                if (!md_bus.isEmpty())
+                    md_bus = QString(" (%1)").arg(md_bus);
+                mdDevices.append(QString("%1 %2%3").arg(md_drive_types[md_type].vendor, md_drive_types[md_type].model, md_bus));
+            }
+        }
     }
 
     display_table[VMManager::Display::Name::RDisk] = rdiskDevices.join(VMManagerDetailSection::sectionSeparator);
     display_table[VMManager::Display::Name::MO]    = moDevices.join(VMManagerDetailSection::sectionSeparator);
     display_table[VMManager::Display::Name::Tape]  = tapeDevices.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::MD]    = mdDevices.join(VMManagerDetailSection::sectionSeparator);
 
     // SCSI controllers
     QStringList scsiControllers;
@@ -974,7 +1005,7 @@ VMManagerSystem::setupVars()
             auto scsi_id            = scsi_card_get_from_internal_name(scsi_internal_name.toUtf8().data());
             auto scsi_device        = scsi_card_getdevice(scsi_id);
             auto scsi_name          = DeviceConfig::DeviceName(scsi_device, scsi_card_get_internal_name(scsi_id), 1);
-            if ((ci != -1) && (scsi_internal_name == "internal")) {
+            if ((ci != -1) && (scsi_id == SCSI_CARD_INTERNAL)) {
                 auto internal_device = machine_get_scsi_device(ci);
                 if (internal_device)
                     scsi_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
@@ -1001,13 +1032,15 @@ VMManagerSystem::setupVars()
             else // futureproofing
                 device_number = key.split("_").at(1);
             auto fdc_internal_name = QString(storage_config[key]);
-            if (!fdc_internal_name.isEmpty() && (fdc_internal_name != "none") && (fdc_internal_name != "internal")) {
-                auto fdc_id     = fdc_card_get_from_internal_name(fdc_internal_name.toUtf8().data());
-                auto fdc_device = fdc_card_getdevice(fdc_id);
-                auto fdc_name   = DeviceConfig::DeviceName(fdc_device, fdc_card_get_internal_name(fdc_id), 1);
-                if (!fdc_name.isEmpty())
-                    storageControllers.append(fdc_name);
-                addHwCard(tr("Storage"), fdc_device, fdc_card_get_internal_name(fdc_id), nullptr);
+            if (!fdc_internal_name.isEmpty()) {
+                auto fdc_id = fdc_card_get_from_internal_name(fdc_internal_name.toUtf8().data());
+                if ((fdc_id != FDC_NONE) && (fdc_id != FDC_INTERNAL)) {
+                    auto fdc_device = fdc_card_getdevice(fdc_id);
+                    auto fdc_name   = DeviceConfig::DeviceName(fdc_device, fdc_card_get_internal_name(fdc_id), 1);
+                    if (!fdc_name.isEmpty())
+                        storageControllers.append(fdc_name);
+                    addHwCard(tr("Storage"), fdc_device, fdc_card_get_internal_name(fdc_id), nullptr);
+                }
             }
         }
         if (key.contains(hdc_match)) {
@@ -1017,13 +1050,15 @@ VMManagerSystem::setupVars()
             else
                 device_number = key.split("_").at(1);
             auto hdc_internal_name = QString(storage_config[key]);
-            if (!hdc_internal_name.isEmpty() && (hdc_internal_name != "none") && (hdc_internal_name != "internal")) {
-                auto hdc_id     = hdc_get_from_internal_name(hdc_internal_name.toUtf8().data());
-                auto hdc_device = hdc_get_device(hdc_id);
-                auto hdc_name   = DeviceConfig::DeviceName(hdc_device, hdc_get_internal_name(hdc_id), 1);
-                if (!hdc_name.isEmpty())
-                    storageControllers.append(hdc_name);
-                addHwCard(tr("Storage"), hdc_device, hdc_get_internal_name(hdc_id), nullptr);
+            if (!hdc_internal_name.isEmpty()) {
+                auto hdc_id = hdc_get_from_internal_name(hdc_internal_name.toUtf8().data());
+                if ((hdc_id != HDC_NONE) && (hdc_id != HDC_INTERNAL)) {
+                    auto hdc_device = hdc_get_device(hdc_id);
+                    auto hdc_name   = DeviceConfig::DeviceName(hdc_device, hdc_get_internal_name(hdc_id), 1);
+                    if (!hdc_name.isEmpty())
+                        storageControllers.append(hdc_name);
+                    addHwCard(tr("Storage"), hdc_device, hdc_get_internal_name(hdc_id), nullptr);
+                }
             }
         }
     }
@@ -1031,10 +1066,12 @@ VMManagerSystem::setupVars()
     // CD-ROM controller
     if (storage_config.contains("cdrom_interface")) {
         auto cdrom_intf_internal_name = storage_config["cdrom_interface"];
-        if (!cdrom_intf_internal_name.isEmpty() && (cdrom_intf_internal_name != "none") && (cdrom_intf_internal_name != "internal")) {
-            auto cdrom_intf_dev      = cdrom_interface_get_from_internal_name(cdrom_intf_internal_name.toUtf8().data());
-            auto cdrom_intf_dev_name = DeviceConfig::DeviceName(cdrom_interface_get_device(cdrom_intf_dev), cdrom_interface_get_internal_name(cdrom_intf_dev), 1);
-            storageControllers.append(cdrom_intf_dev_name);
+        if (!cdrom_intf_internal_name.isEmpty()) {
+            auto cdrom_intf_dev = cdrom_interface_get_from_internal_name(cdrom_intf_internal_name.toUtf8().data());
+            if (cdrom_intf_dev != CDROM_INTERFACE_NONE) {
+                auto cdrom_intf_dev_name = DeviceConfig::DeviceName(cdrom_interface_get_device(cdrom_intf_dev), cdrom_interface_get_internal_name(cdrom_intf_dev), 1);
+                storageControllers.append(cdrom_intf_dev_name);
+            }
         }
     }
 
@@ -1060,7 +1097,7 @@ VMManagerSystem::setupVars()
             auto audio_id            = sound_card_get_from_internal_name(audio_internal_name.toUtf8().data());
             auto audio_device        = sound_card_getdevice(audio_id);
             auto audio_name          = DeviceConfig::DeviceName(audio_device, sound_card_get_internal_name(audio_id), 1);
-            if ((ci != -1) && (QString(audio_internal_name) == "internal")) {
+            if ((ci != -1) && (audio_id == SOUND_INTERNAL)) {
                 auto internal_device = machine_get_snd_device(ci);
                 if (internal_device)
                     audio_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
@@ -1103,7 +1140,7 @@ VMManagerSystem::setupVars()
             auto nic_id            = network_card_get_from_internal_name(nic_internal_name.toUtf8().data());
             auto nic               = network_card_getdevice(nic_id);
             auto nic_name          = DeviceConfig::DeviceName(nic, network_card_get_internal_name(nic_id), 1);
-            if ((ci != -1) && (QString(nic_internal_name) == "internal")) {
+            if ((ci != -1) && (nic_id == NET_INTERNAL)) {
                 auto internal_device = machine_get_net_device(ci);
                 if (internal_device)
                     nic_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
@@ -1148,10 +1185,17 @@ VMManagerSystem::setupVars()
 
     // Input (Tablet)
     if (input_config.contains("tablet_type")) {
-        auto tablet_internal_name                       = input_config["tablet_type"];
-        auto tablet_dev                                 = tablet_get_from_internal_name(tablet_internal_name.toUtf8().data());
-        auto tablet_dev_name                            = DeviceConfig::DeviceName(tablet_get_device(tablet_dev), tablet_get_internal_name(tablet_dev), 0);
-        display_table[VMManager::Display::Name::Tablet] = tablet_dev_name;
+        auto tablet_internal_name = input_config["tablet_type"];
+        auto tablet_dev           = tablet_get_from_internal_name(tablet_internal_name.toUtf8().data());
+        auto tablet_dev_name      = DeviceConfig::DeviceName(tablet_get_device(tablet_dev), tablet_get_internal_name(tablet_dev), 0);
+
+        if ((ci != -1) && (tablet_dev == TABLET_TYPE_INTERNAL)) {
+            auto internal_device = machine_get_tablet_device(ci);
+            if (internal_device)
+                tablet_dev_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
+        }
+        if (tablet_dev != MOUSE_TYPE_NONE)
+            display_table[VMManager::Display::Name::Tablet] = tablet_dev_name;
     }
 
     // Input (joystick)
@@ -1282,6 +1326,50 @@ VMManagerSystem::setupVars()
     }
     display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(VMManagerDetailSection::sectionSeparator);
 
+    display_table[VMManager::Display::Name::PCMCIA] = QString();
+    // PC Cards. The controller key says whether one is fitted, controller_type which;
+    // a machine with its own has that one unless the key says otherwise (config.c).
+    const device_t *pcmcia_own    = (ci != -1) ? machine_get_pcmcia_device(ci) : nullptr;
+    const int       pcmcia_fitted = pcmcia_config.value("controller", "-1").toInt();
+    int             pcmcia_type   = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_fitted > 0)
+        pcmcia_type = pcmcia_controller_get_from_internal_name(pcmcia_config.value("controller_type", "pcic_pd6722").toUtf8().data());
+    else if ((pcmcia_fitted < 0) && (pcmcia_own != nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_INTERNAL;
+    if ((pcmcia_type == PCMCIA_CONTROLLER_INTERNAL) && (pcmcia_own == nullptr))
+        pcmcia_type = PCMCIA_CONTROLLER_NONE;
+    if (pcmcia_type != PCMCIA_CONTROLLER_NONE) {
+        QStringList pcmciaDevices;
+
+        if (pcmcia_type == PCMCIA_CONTROLLER_INTERNAL) {
+            pcmciaDevices.append(QString("%1 (%2)").arg(tr("Internal device"), DeviceConfig::DeviceName(pcmcia_own, pcmcia_own->internal_name, 0)));
+            addHwCard(tr("PC Card"), nullptr, "internal", pcmcia_own);
+        } else {
+            // Not every controller has a device to ask for its name
+            const QString name = tr(pcmcia_controller_get_name(pcmcia_type));
+            pcmciaDevices.append(name);
+            hwCards.append({ tr("PC Card"), name, (uint32_t) (pcmcia_controller_is_pci(pcmcia_type) ? DEVICE_PCI : DEVICE_ISA16), false });
+        }
+
+        for (int s = 0; s < pcmcia_controller_sockets(pcmcia_type); s++) {
+            const QString key  = QString("socket_%1").arg(QChar('a' + s));
+            const int     card = pcmcia_card_get_from_internal_name(pcmcia_config.value(key, "none").toUtf8().data());
+            if (card <= 0)
+                continue;
+
+            const QString name = DeviceConfig::DeviceName(pcmcia_card_get_device(card), pcmcia_card_get_internal_name(card), 0);
+            hwCards.append({ tr("PC Card"), name, (uint32_t) DEVICE_PCMCIA, false });
+
+            QString link;
+            if (pcmcia_card_is_network(card)) {
+                const QString net = pcmcia_config.value(key + "_net_type", "slirp");
+                link              = QString(" (%1)").arg((net == "pcap") ? QStringLiteral("PCap") : ((net == "none") ? tr("None") : QStringLiteral("SLiRP")));
+            }
+            pcmciaDevices.append(name + link);
+        }
+        display_table[VMManager::Display::Name::PCMCIA] = pcmciaDevices.join(VMManagerDetailSection::sectionSeparator);
+    }
+
     setupWorkbenchVars(ci);
 }
 
@@ -1290,13 +1378,6 @@ VMManagerSystem::startServer()
 {
     if (socket_server->startServer()) {
         serverIsRunning = true;
-        connect(socket_server, &VMManagerServerSocket::dataReceived, this, &VMManagerSystem::dataReceived);
-        connect(socket_server, &VMManagerServerSocket::windowStatusChanged, this, &VMManagerSystem::windowStatusChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
-        connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
-        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
-        connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
         return true;
     } else
         return false;
@@ -1372,6 +1453,17 @@ VMManagerSystem::processStatusChanged()
         if (process_status == VMManagerSystem::ProcessStatus::Stopped)
             process_status = VMManagerSystem::ProcessStatus::Running;
     } else if (process->state() == QProcess::ProcessState::NotRunning) {
+        if (serverIsRunning) {
+            /* What the machine said last (a changed global configuration) may
+               still be waiting to be read. */
+            serverIsRunning = false;
+            if (socket_server->socket) {
+                socket_server->socket->waitForReadyRead(0);
+                if (socket_server->socket->bytesAvailable() > 0)
+                    socket_server->serverReceivedMessage();
+            }
+            socket_server->stopServer();
+        }
         process_status  = VMManagerSystem::ProcessStatus::Stopped;
         window_obscured = false;
         settingsOnly    = false;

@@ -47,6 +47,7 @@ always_log(const char *fmt, ...)
 STUB_DATA(cpu_states)
 #ifndef VIRGE_PLAIN_TEST
 STUB_DATA(cpuclock)
+STUB_DATA(tsc)
 #endif
 STUB_FUNC(ddc_close)
 STUB_FUNC(ddc_init)
@@ -55,19 +56,34 @@ STUB_FUNC(device_get_bios_flags)
 STUB_FUNC(device_get_bios_local)
 STUB_FUNC(device_get_config_bios)
 STUB_FUNC(device_get_config_int)
+STUB_FUNC(device_get_config_string)
 STUB_FUNC(dma_bm_read)
 STUB_FUNC(fatal)
 STUB_FUNC(i2c_gpio_close)
 STUB_FUNC(i2c_gpio_get_bus)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_get_scl)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_get_sda)
+#endif
 STUB_FUNC(i2c_gpio_init)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_set)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(io_removehandler)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(io_sethandler)
+#endif
 STUB_FUNC(mem_mapping_add)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(mem_mapping_disable)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(mem_mapping_set_addr)
+#endif
 STUB_FUNC(mem_mapping_set_handler)
 STUB_FUNC(mem_mapping_set_write_l_run)
 STUB_FUNC(pci_add_card)
@@ -77,13 +93,19 @@ STUB_FUNC(pci_irq)
 STUB_FUNC(rom_init)
 STUB_FUNC(rom_present)
 STUB_FUNC(svga_close)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_in)
+#endif
 STUB_FUNC(svga_init)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_out)
+#endif
 STUB_FUNC(svga_read_linear)
 STUB_FUNC(svga_readl_linear)
 STUB_FUNC(svga_readw_linear)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_recalctimings)
+#endif
 STUB_FUNC(svga_render_15bpp_highres)
 STUB_FUNC(svga_render_15bpp_lowres)
 STUB_FUNC(svga_render_16bpp_highres)
@@ -99,9 +121,13 @@ STUB_FUNC(svga_render_32bpp_lowres)
 STUB_FUNC(svga_render_8bpp_highres)
 STUB_FUNC(svga_render_8bpp_lowres)
 STUB_FUNC(svga_render_blank)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_set_ramdac_type)
+#endif
 STUB_FUNC(svga_vert_int_active)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(svga_vert_int_crtc_write)
+#endif
 STUB_FUNC(svga_write_linear)
 STUB_FUNC(svga_writel_linear)
 STUB_FUNC(svga_writew_linear)
@@ -126,7 +152,9 @@ STUB_DATA(video_15to32)
 STUB_DATA(video_16to32)
 #endif
 STUB_FUNC(video_clamp_vram)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(video_force_resize_set_monitor)
+#endif
 STUB_FUNC(video_inform_card)
 STUB_FUNC(video_timing_update)
 STUB_DATA(video_timing_generation)
@@ -148,6 +176,24 @@ STUB_FUNC(saa711x_set_source)
 STUB_FUNC(saa711x_close)
 STUB_FUNC(saa711x_reset)
 STUB_FUNC(saa711x_output_ready)
+STUB_FUNC(saa711x_init)
+STUB_FUNC(saa711x_gpsw)
+STUB_FUNC(saa711x_input_svideo)
+STUB_FUNC(saa7110_width)
+STUB_FUNC(saa7110_line)
+
+/* and its TV tuner board (vid_tvmod.c) */
+STUB_FUNC(tv_module_init)
+STUB_FUNC(tv_module_close)
+STUB_FUNC(tv_module_reset)
+STUB_FUNC(tv_module_update)
+STUB_FUNC(tv_module_add_tuner)
+STUB_FUNC(tv_module_set_audio_proc)
+STUB_FUNC(tv_module_set_socket)
+STUB_FUNC(vinput_init_port)
+STUB_FUNC(vinput_line_hum)
+STUB_FUNC(vinput_src_open)
+STUB_FUNC(vinput_src_close)
 
 /* Beige: the new VGA core (vid_vga_core.c), only reached with virge->core set. */
 STUB_FUNC(vgacore_catch_up)

@@ -17,7 +17,7 @@ extern "C" {
 static int pcjx_test_cart_identity(int) { return 1; }
 #define machine_is_pcjx pcjx_test_cart_identity
 #define malloc(size) ((uint8_t *) malloc(size))
-#include "../../src/device/cartridge.c"
+#include "../../src/device/cart_pcjr.c"
 #undef malloc
 #undef machine_is_pcjx
 }
@@ -93,8 +93,8 @@ protected:
     void TearDown() override
     {
         i8255_device.close(board.ppi);
-        cart_image_close(0);
-        cart_image_close(1);
+        cart_pcjr_close(0);
+        cart_pcjr_close(1);
         pcjx_keyboard_close(&board.keyboard);
     }
     void decode(uint8_t selector, uint8_t first, uint8_t second)
@@ -194,7 +194,7 @@ TEST_F(PcjxBoard, CartridgeTemporaryFinalAndEjectUseLiveResources)
     decode(3, 0xbc, 0x20);
     EXPECT_EQ(read(0xd0000), 0x96);
     EXPECT_EQ(read(0xe0000), 0xff); // Populated FF replaces, not ANDs, base ROM.
-    cart_close(1);
+    cart_pcjr_close(1);
     EXPECT_EQ(read(0xe0000), 0x12);
     EXPECT_EQ(read(0xd0000), 0x96);
     board.rom_present[0] = 0;
@@ -579,10 +579,9 @@ TEST_F(PcjxBoard, ClockHoldStopReservedHourBitAndRemoval)
 } // namespace
 
 extern "C" {
-// cartridge.c asks which machine it is in: the JX, never a Teradrive.
-int  machine = 0;
-int  machine_is_teradrive(int) { return 0; }
-void pc_reset_hard(void) { }
+int machine = 0;
+// The JX's slots (cart_media.c picks them by the machine).
+int cart_read_resource(uint32_t address, uint8_t *value) { return cart_pcjr_backend.read_resource(address, value); }
 uint64_t tsc = 0, TIMER_USEC = 1ULL << 32;
 uint8_t *ram;
 uint32_t mem_size = 512;

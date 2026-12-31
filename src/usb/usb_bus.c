@@ -89,8 +89,12 @@ static mutex_t              *lock;
 static usbn_device_t        *devs[USBN_PORTS];    /* plugged in, emulation side   */
 static usbn_device_t        *plug[USBN_PORTS];    /* waiting to be plugged in     */
 static int                   unplug[USBN_PORTS];  /* waiting to be pulled out     */
-static const usbn_hub_ops_t  *hub;        /* a hub's downstream ports, slots USBN_HUB_BASE on */
-static void                  *hub_priv;
+/* The hubs' downstream ports, slots USBN_HUB_BASE on, four to each. */
+static struct {
+    const usbn_hub_ops_t *ops;    /* NULL: no such hub */
+    void                 *priv;
+    usbn_device_t        *dev;    /* the hub itself, on a controller's port */
+} hubs[USBN_HUBS];
 
 /* The controllers, one per role, each with its own block of slots. */
 typedef struct root_t {
@@ -137,6 +141,12 @@ usbn_port_role(int slot)
     return (slot < USBN_HUB_BASE) ? (slot / USBN_ROOT_PORTS) : -1;
 }
 
+int
+usbn_port_hub(int slot)
+{
+    return (usbn_port_role(slot) == -1) ? ((slot - USBN_HUB_BASE) / USBN_HUB_PORTS) : -1;
+}
+
 /* Release what is plugged into a slot (the bus is going away). */
 static void
 slot_release(int p)
@@ -167,15 +177,14 @@ usbn_set_root(const usbn_root_ops_t *ops, void *priv, int high_speed)
         for (int i = 0; i < USBN_ROOT_PORTS; i++)
             slot_release(r * USBN_ROOT_PORTS + i);
         memset(&roots[r], 0, sizeof(root_t));
-        /* The last controller gone: the hub's ports with it. */
+        /* The last controller gone: the hubs' ports with it. */
         int any = 0;
         for (int i = 0; i < USBN_ROLES; i++)
             any |= (roots[i].ops != NULL);
         if (!any) {
             for (int p = USBN_HUB_BASE; p < USBN_PORTS; p++)
                 slot_release(p);
-            hub      = NULL;
-            hub_priv = NULL;
+            memset(hubs, 0, sizeof(hubs));
         }
         bus_unlock();
         usbn_trace("USB controller removed");
@@ -239,9 +248,11 @@ usbn_port_high_speed(int slot)
     const int r = usbn_port_role(slot);
 
     if (r == -1) {
-        /* Behind the hub: as fast as the controller it is on. */
+        /* Behind a hub: as fast as the controller it is on. */
+        const usbn_device_t *on = hubs[usbn_port_hub(slot)].dev;
+
         for (int p = 0; p < USBN_HUB_BASE; p++) {
-            if (devs[p] && devs[p]->route)
+            if (devs[p] && (devs[p] == on))
                 return usbn_port_high_speed(p);
         }
         return 0;
@@ -271,8 +282,12 @@ usbn_remote_wakeup(usbn_device_t *dev)
         if (r >= 0) {
             if (roots[r].ops && roots[r].ops->resume)
                 roots[r].ops->resume(roots[r].priv, p % USBN_ROOT_PORTS);
-        } else if (hub && hub->resume)
-            hub->resume(hub_priv, p - USBN_HUB_BASE);
+        } else {
+            const int h = usbn_port_hub(p);
+
+            if (hubs[h].ops && hubs[h].ops->resume)
+                hubs[h].ops->resume(hubs[h].priv, (p - USBN_HUB_BASE) % USBN_HUB_PORTS);
+        }
         return;
     }
 }
@@ -280,11 +295,12 @@ usbn_remote_wakeup(usbn_device_t *dev)
 /* Emulation thread only, and without the lock: a hub that goes away does so
    from inside usbn_apply() (unplugged) or usbn_set_root() (the bus). */
 void
-usbn_set_hub(const usbn_hub_ops_t *ops, void *priv)
+usbn_set_hub(int n, const usbn_hub_ops_t *ops, void *priv, usbn_device_t *dev)
 {
-    hub      = ops;
-    hub_priv = ops ? priv : NULL;
-    usbn_trace(ops ? "a hub is on the bus" : "the hub is gone");
+    hubs[n].ops  = ops;
+    hubs[n].priv = ops ? priv : NULL;
+    hubs[n].dev  = ops ? dev : NULL;
+    usbn_trace(ops ? "hub %d is on the bus" : "hub %d is gone", n + 1);
 }
 
 int
@@ -293,7 +309,7 @@ usbn_port_exists(int port)
     const int r = usbn_port_role(port);
 
     if (r == -1)
-        return hub != NULL;
+        return hubs[usbn_port_hub(port)].ops != NULL;
     return (r >= 0) && roots[r].ops && ((port % USBN_ROOT_PORTS) < roots[r].nports);
 }
 
@@ -336,7 +352,7 @@ usbn_bus_ns(int low_speed, int iso, int in, int len)
 
 static const char *const role_keys[USBN_ROLES] = { "onboard", "onboard2", "card", "card2", "card3", "card4" };
 
-/* The config key of a slot: onboard_1, onboard2_2, card_1, hub_4. */
+/* The config key of a slot: onboard_1, onboard2_2, card_1, hub_4, hub2_1. */
 const char *
 usbn_port_key(int slot, char *buf, int len)
 {
@@ -344,8 +360,15 @@ usbn_port_key(int slot, char *buf, int len)
 
     if (r == -2)
         buf[0] = '\0';
-    else if (r == -1)
-        snprintf(buf, len, "hub_%d", slot - USBN_HUB_BASE + 1);
+    else if (r == -1) {
+        const int h = usbn_port_hub(slot);
+        const int n = ((slot - USBN_HUB_BASE) % USBN_HUB_PORTS) + 1;
+
+        if (h > 0)
+            snprintf(buf, len, "hub%d_%d", h + 1, n);
+        else
+            snprintf(buf, len, "hub_%d", n);
+    }
     else
         snprintf(buf, len, "%s_%d", role_keys[r], (slot % USBN_ROOT_PORTS) + 1);
     return buf;
@@ -363,7 +386,7 @@ usbn_port_from_key(const char *key)
     return -1;
 }
 
-/* The slot assigned what ("keyboard", "mouse", "hub"), or -1. */
+/* The slot assigned what ("keyboard", "mouse", "hub", "hub2"), or -1. */
 int
 usbn_assigned(const char *what)
 {
@@ -405,7 +428,7 @@ usbn_migrate(int hub_fitted, int keyboard, int mouse)
             const int r = usbn_port_role(p);
             /* Root ports of the controller that had them, then (not for the
                hub itself) the hub's. */
-            const int ok = (r == -1) ? (hub_fitted && (w > 0)) : ((p >= base) && (p < base + 2));
+            const int ok = (r == -1) ? (hub_fitted && (w > 0) && (usbn_port_hub(p) == 0)) : ((p >= base) && (p < base + 2));
             if (ok && !usbn_port_cfg[p][0]) {
                 snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%s", what[w]);
                 break;
@@ -417,7 +440,7 @@ usbn_migrate(int hub_fitted, int keyboard, int mouse)
 }
 
 /* Called by each controller once per frame, on the emulation thread: its
-   own ports, and (from the first controller) the hub's. */
+   own ports, and (from the first controller) the hubs'. */
 void
 usbn_apply(void *priv)
 {
@@ -435,6 +458,9 @@ usbn_apply(void *priv)
         const int pr = usbn_port_role(p);
         if (!((pr == r) || ((pr == -1) && first)))
             continue;
+        /* Read again each time: unplugging a hub takes its ports away. */
+        const int h  = usbn_port_hub(p);
+        const int hp = (p - USBN_HUB_BASE) % USBN_HUB_PORTS;
         if (unplug[p]) {
             unplug[p] = 0;
             if (devs[p]) {
@@ -442,8 +468,8 @@ usbn_apply(void *priv)
                 char           key[32];
                 if (pr >= 0)
                     roots[r].ops->disconnect(roots[r].priv, p % USBN_ROOT_PORTS);
-                else if (hub)
-                    hub->disconnect(hub_priv, p - USBN_HUB_BASE);
+                else if (hubs[h].ops)
+                    hubs[h].ops->disconnect(hubs[h].priv, hp);
                 devs[p] = NULL;
                 pclog("USB: %s unplugged from %s\n", d->name, usbn_port_key(p, key, sizeof(key)));
                 usbn_trace("%s: %s unplugged", key, d->name);
@@ -451,7 +477,7 @@ usbn_apply(void *priv)
                     d->destroy(d);
             }
         }
-        if (plug[p] && (devs[p] == NULL) && ((pr >= 0) || hub)) {
+        if (plug[p] && (devs[p] == NULL) && ((pr >= 0) || hubs[h].ops)) {
             char key[32];
             devs[p] = plug[p];
             plug[p] = NULL;
@@ -462,7 +488,7 @@ usbn_apply(void *priv)
             if (pr >= 0)
                 roots[r].ops->connect(roots[r].priv, p % USBN_ROOT_PORTS, devs[p]);
             else
-                hub->connect(hub_priv, p - USBN_HUB_BASE, devs[p]);
+                hubs[h].ops->connect(hubs[h].priv, hp, devs[p]);
         }
         if (devs[p] && devs[p]->frame)
             devs[p]->frame(devs[p]);

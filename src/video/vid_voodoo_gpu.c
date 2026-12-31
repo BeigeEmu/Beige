@@ -135,7 +135,6 @@ typedef struct {
 typedef struct {
     int      tex_entry[2];
     uint32_t pixels;
-    int      texels;
     uint32_t draw_offset;
     int      first_span, nspans;
 } vgpu_tri_book_t;
@@ -269,11 +268,8 @@ vgpu_reset_batch(vgpu_t *g)
 static void
 vgpu_book(voodoo_t *voodoo, vgpu_t *g, const vgpu_tri_book_t *b)
 {
-    voodoo->tri_count++;
     tris++;
-    voodoo->pixel_count[0] += b->pixels;
-    voodoo->texel_count[0] += b->pixels * b->texels;
-    voodoo->fbiPixelsIn += b->pixels;
+    atomic_fetch_add(&voodoo->fbiPixelsIn, b->pixels);
     if (!SLI_ENABLED && ((voodoo->params.draw_offset == voodoo->params.front_offset) || (b->draw_offset == voodoo->params.front_offset))) {
         for (int s = 0; s < b->nspans; s++) {
             int real_y = g->spans[b->first_span + s].real_y;
@@ -672,7 +668,6 @@ voodoo_gpu_queue(voodoo_t *voodoo, const voodoo_params_t *cparams)
         b->tex_entry[0] = params->tex_entry[0];
         b->tex_entry[1] = params->tex_entry[1];
         b->pixels       = o->pixels;
-        b->texels       = o->texels;
         b->draw_offset  = params->draw_offset;
         b->first_span   = g->nspans;
         b->nspans       = o->nspans;

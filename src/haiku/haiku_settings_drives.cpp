@@ -101,23 +101,20 @@ BusTracking::NextFreeLptPort() const
     return next_free(lpt_tracking, 4);
 }
 
-/* The first free channel on a board with a controller, or failing that the
-   first free one listed. */
+/* The first free usable channel on a board with a controller. */
 uint8
 BusTracking::NextFreeIdeChannel() const
 {
     bus_owner_t owners[IDE_BUS_MAX];
-    const int   channels = drives_ide_plan(owners) * 2;
+    const int   owned    = drives_ide_plan(owners);
+    const int   channels = owned * 2;
 
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < channels; i++) {
-            const int    element = ((i << 3) >> 6);
-            const uint64 mask    = 0xffULL << ((i << 3) & 0x3f);
-            const bool   owned   = owners[i >> 1].onboard || (owners[i >> 1].device != nullptr);
+    for (int i = 0; i < channels; i++) {
+        const int    element = ((i << 3) >> 6);
+        const uint64 mask    = 0xffULL << ((i << 3) & 0x3f);
 
-            if (((pass == 1) || owned) && !(ide_tracking[element] & mask))
-                return (uint8) i;
-        }
+        if (ide_channel_usable(owners, owned, i) && !(ide_tracking[element] & mask))
+            return (uint8) i;
     }
 
     return CHANNEL_NONE;
@@ -664,7 +661,7 @@ drives_populate_bus_channels(Choice *channel, int bus, const BusTracking *sbt, i
         bool enabled = !used(i);
         if ((bus == TAPE_BUS_LPT) && !drives_lpt_port_enabled(i))
             enabled = false;
-        if (is_ide && !owners[i >> 1].onboard && (owners[i >> 1].device == nullptr))
+        if (is_ide && !ide_channel_usable(owners, owned, i))
             enabled = false;
         if (is_scsi && (((i >> 4) >= owned) || (!owners[i >> 4].onboard && (owners[i >> 4].device == nullptr))))
             enabled = false;

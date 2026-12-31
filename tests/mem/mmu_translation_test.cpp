@@ -12,6 +12,10 @@ extern "C" {
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint32_t cpu_features;
 int is486, isibm486;
+int cpu_use_exec;
+void mem_debug_check_addr(uint32_t, int) { }
+void (*mem_vga_window_set)(const mem_mapping_t *map); /* vid_svga.c has the emulator's */
+extern int cpu_lock_active;
 }
 
 class MmuTranslationTest : public testing::TestWithParam<bool> {
@@ -142,7 +146,241 @@ TEST_P(MmuTranslationTest, PriorAbortDoesNotWalkOrOverwriteFaultState)
     EXPECT_EQ(table(), 0x5007u);
 }
 
+/* A page behind a handler: walked once, then once more after any flush. */
+class HandlerPageTest : public MmuTranslationTest {
+protected:
+    static inline uint32_t last;
+    static uint8_t read_b(uint32_t addr, void *) { last = addr; return 0x5a; }
+    static uint32_t read_l(uint32_t addr, void *) { last = addr; return 0x12345678; }
+    static void write_b(uint32_t addr, uint8_t, void *) { last = addr; }
+    static void write_l(uint32_t addr, uint32_t, void *) { last = addr; }
+    mem_mapping_t card{};
+
+    void SetUp() override
+    {
+        MmuTranslationTest::SetUp();
+        is_cpu_thread = 1;
+        resetreadlookup();
+        cr0          = 0x80000000;
+        rammask      = 0xffffffff;
+        card.read_b  = read_b;
+        card.read_l  = read_l;
+        card.write_b = write_b;
+        card.write_l = write_l;
+        for (uint32_t a = 0xa0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = &card;
+        table(0xa0007);
+    }
+
+    void TearDown() override
+    {
+        for (uint32_t a = 0xa0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = nullptr;
+        cr0 = 0;
+        MmuTranslationTest::TearDown();
+    }
+};
+
+TEST_P(HandlerPageTest, TranslationKeptUntilAFlush)
+{
+    EXPECT_EQ(readmembl(linear), 0x5a);
+    EXPECT_EQ(last, 0xa0234u);
+    table(0xb0007);
+    EXPECT_EQ(readmemll(linear), 0x12345678u);
+    EXPECT_EQ(last, 0xa0234u);
+    flushmmucache_nopc();
+    EXPECT_EQ(readmembl(linear), 0x5a);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
+TEST_P(HandlerPageTest, FirstWriteWalksAndSetsDirty)
+{
+    readmembl(linear);
+    EXPECT_EQ(table() & 0x60, 0x20u);
+    writememll(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(table() & 0x60, 0x60u);
+    table(0xb0007);
+    writemembl(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(table() & 0x60, 0u);
+}
+
+TEST_P(HandlerPageTest, SupervisorOrReadOnlyPageIsWalkedEachTime)
+{
+    table(0xa0003);
+    readmembl(linear);
+    table(0xb0003);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
+/* Each processor has its own, and one processor's flush reaches the others'. */
+TEST_P(HandlerPageTest, EachProcessorKeepsItsOwn)
+{
+    readmembl(linear);
+    table(0xb0007);
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xa0234u);
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    flushmmucache_nopc();
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    readmembl(linear);
+    EXPECT_EQ(last, 0xb0234u);
+}
+
+#ifdef LOOKUP_HI_FIRST
+/* readlookup2_hi and writelookup2_hi: the same entries without those of the
+   first pages, each processor's own, made when compiled code first uses them. */
+TEST_P(MmuTranslationTest, HighTablesFollowTheOthers)
+{
+    static std::array<uint8_t, 0x20000> own_ram{};
+    static std::array<page_t, 32>       own_pages{};
+    const auto                          empty = (uintptr_t) LOOKUP_INV;
+
+    is_cpu_thread = 1;
+    ram           = own_ram.data();
+    pages         = own_pages.data();
+    pages_sz      = own_pages.size();
+    mem_atomic_init();
+    resetreadlookup();
+    addreadlookup(0x40000, 0x4000);
+    mem_lookup_hi_start();
+    EXPECT_EQ(readlookup2_hi[0x40], readlookup2[0x40]);
+    EXPECT_NE(readlookup2_hi[0x40], empty);
+
+    addreadlookup(0x3000, 0x5000);
+    addreadlookup(0x41000, 0x5000);
+    addwritelookup(0x3000, 0x5000);
+    addwritelookup(0x41000, 0x5000);
+    EXPECT_NE(readlookup2[3], empty);
+    EXPECT_EQ(readlookup2_hi[3], empty);
+    EXPECT_EQ(writelookup2_hi[3], empty);
+    EXPECT_EQ(readlookup2_hi[0x41], readlookup2[0x41]);
+    EXPECT_NE(readlookup2_hi[0x41], empty);
+    EXPECT_EQ(writelookup2_hi[0x41], writelookup2[0x41]);
+
+    cpu_state.pc_index = 1;
+    mem_tlb_select(1);
+    EXPECT_EQ(readlookup2_hi[0x41], empty);
+    addreadlookup(0x42000, 0x6000);
+    EXPECT_EQ(readlookup2_hi[0x42], readlookup2[0x42]);
+    cpu_state.pc_index = 0;
+    mem_tlb_select(0);
+    EXPECT_EQ(readlookup2_hi[0x42], empty);
+    EXPECT_NE(readlookup2_hi[0x41], empty);
+
+    flushmmucache_nopc();
+    EXPECT_EQ(readlookup2_hi[0x40], empty);
+    EXPECT_EQ(readlookup2_hi[0x41], empty);
+    EXPECT_EQ(writelookup2_hi[0x41], empty);
+    ram   = nullptr;
+    pages = nullptr;
+}
+#endif
+
+/* The VGA window compiled code writes to: looked at at the second write in a
+   row to the card, and gone before anything else reaches a handler. */
+class VgaWindowTest : public HandlerPageTest {
+protected:
+    static inline int looked_at;
+    static void set(const mem_mapping_t *) { looked_at++; vga_window.len = 0x10000; }
+    mem_mapping_t other{};
+
+    void SetUp() override
+    {
+        HandlerPageTest::SetUp();
+        other = card;
+        cr0   = 0;
+        for (uint32_t a = 0xb0000; a < 0xc0000; a += MEM_GRANULARITY_SIZE)
+            read_mapping[a >> MEM_GRANULARITY_BITS] = write_mapping[a >> MEM_GRANULARITY_BITS] = &other;
+        looked_at          = 0;
+        mem_vga_window_set = set;
+        flushmmucache_nopc();
+    }
+
+    void TearDown() override
+    {
+        vga_window_drop();
+        mem_vga_window_set = nullptr;
+        cpu_lock_active    = 0;
+        HandlerPageTest::TearDown();
+    }
+
+    void open()
+    {
+        writemembl(0xa0000, 1);
+        EXPECT_EQ(vga_window.len, 0u);
+        writememll(0xa0010, 1);
+        EXPECT_EQ(vga_window.len, 0x10000u);
+        EXPECT_EQ(last, 0xa0010u);
+    }
+};
+
+TEST_P(VgaWindowTest, OpensAtTheSecondWriteAndStays)
+{
+    open();
+    writemembl(0xa1234, 1);
+    writemembl(0xaffff, 1);
+    EXPECT_EQ(readmembl(0xa0003), 0x5a);
+    EXPECT_EQ(looked_at, 1);
+    EXPECT_EQ(vga_window.len, 0x10000u);
+}
+
+TEST_P(VgaWindowTest, AnotherMappingEndsIt)
+{
+    open();
+    writemembl(0xb0000, 1);
+    EXPECT_EQ(vga_window.len, 0u);
+    open();
+    readmemll(0xb0000);
+    EXPECT_EQ(vga_window.len, 0u);
+    open();
+    EXPECT_EQ(looked_at, 3);
+}
+
+TEST_P(VgaWindowTest, AFlushEndsItAndForgetsTheMapping)
+{
+    open();
+    flushmmucache_nopc();
+    EXPECT_EQ(vga_window.len, 0u);
+    EXPECT_EQ(vga_window.map, nullptr);
+}
+
+TEST_P(VgaWindowTest, NotForAPartOfTheWindow)
+{
+    write_mapping[0xac000 >> MEM_GRANULARITY_BITS] = &other;
+    writemembl(0xa0000, 1);
+    writemembl(0xa0000, 1);
+    EXPECT_EQ(looked_at, 0);
+}
+
+TEST_P(VgaWindowTest, NotWithPagingOrSeveralProcessors)
+{
+    cpu_lock_active = 1;
+    for (int i = 0; i < 4; i++)
+        writemembl(0xa0000, 1);
+    EXPECT_EQ(looked_at, 0);
+    cpu_lock_active = 0;
+    flushmmucache_nopc();
+    cr0 = 0x80000000;
+    for (int i = 0; i < 4; i++)
+        writemembl(linear, 1);
+    EXPECT_EQ(last, 0xa0234u);
+    EXPECT_EQ(looked_at, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(PagingModes, VgaWindowTest, testing::Bool());
 INSTANTIATE_TEST_SUITE_P(PagingModes, MmuTranslationTest, testing::Bool());
+INSTANTIATE_TEST_SUITE_P(PagingModes, HandlerPageTest, testing::Bool());
 
 /* The dispatcher enters a compiled block without looking again when none of its
    bytes is marked dirty. */

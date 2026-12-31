@@ -373,6 +373,7 @@ extern const device_t opti55x_noide_device;
 
 /* Philips */
 extern const device_t philips_device;
+extern const device_t philips_p3120_device;
 
 /* Sanyo */
 extern const device_t sanyo_device;
@@ -417,6 +418,7 @@ extern const device_t sl82c461_device;
 /* UMC */
 extern const device_t umc_8886f_device;
 extern const device_t umc_8886af_device;
+#define UMC_8886_KBC_IO_RECOVERY 0x80000000U
 extern const device_t umc_8886bf_device;
 extern const device_t umc_8890_device;
 extern const device_t umc_hb4_device;

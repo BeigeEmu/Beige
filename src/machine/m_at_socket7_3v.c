@@ -630,7 +630,7 @@ machine_at_atlantis_init(const machine_t *model)
 
     device_add(&i430fx_device);
     device_add(&piix_device);
-    device_add_params(&pc87306_device, (void *) PCX730X_AMI);
+    device_add_params(&pc87306_device, (void *) (PCX730X_AMI | PC87306_CS1_POWER_OFF));
     device_add(&intel_flash_bxt_ami_device);
 
     return ret;
@@ -784,7 +784,7 @@ machine_at_thor_init(const machine_t *model)
 
     device_add(&i430fx_device);
     device_add(&piix_device);
-    device_add_params(&pc87306_device, (void *) PCX730X_AMI);
+    device_add_params(&pc87306_device, (void *) (PCX730X_AMI | PC87306_CS1_POWER_OFF));
     device_add(&intel_flash_bxt_ami_device);
 
     return ret;
@@ -910,7 +910,7 @@ machine_at_endeavor_init(const machine_t *model)
 
     device_add(&i430fx_device);
     device_add(&piix_device);
-    device_add_params(&pc87306_device, (void *) PCX730X_AMI);
+    device_add_params(&pc87306_device, (void *) (PCX730X_AMI | PC87306_CS1_POWER_OFF));
     device_add(&intel_flash_bxt_ami_device);
 
     return ret;
@@ -1019,7 +1019,7 @@ machine_at_monaco_init(const machine_t *model)
 
     device_add(&i430fx_device);
     device_add(&piix_device);
-    device_add_params(&pc87306_device, (void *) PCX730X_AMI);
+    device_add_params(&pc87306_device, (void *) (PCX730X_AMI | PC87306_CS1_POWER_OFF));
     device_add(&intel_flash_bxt_ami_device);
 
     return ret;
@@ -1103,7 +1103,7 @@ machine_at_ms5119_init(const machine_t *model)
     device_add(&i430fx_device);
     device_add(&piix_device);
     device_add_params(machine_get_kbc_device(machine), (void *) model->kbc_params);
-    device_add_params(&w837x7_device, (void *) (W83787F | W837X7_KEY_89));
+    device_add_params(&w837x7_device, (void *) (W83787F | W837X7_KEY_88));
     device_add(&sst_flash_29ee010_device);
 
     return ret;
@@ -1320,16 +1320,80 @@ machine_at_sjptm_init(const machine_t *model)
     return ret;
 }
 
+static const device_config_t acerv35n_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "acerv35n",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Acer BIOS 2.1 - Release 1.0 C0 R1",
+                .internal_name = "acerv35n_c0r1",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { "roms/machines/acerv35n/r01-c0.bin", "" }
+            },
+            {
+                .name          = "Acer BIOS 2.1 - Release 1.0 D1",
+                .internal_name = "acerv35n_d1",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { "roms/machines/acerv35n/v35n_d1.bin", "" }
+            },
+            {
+                .name          = "Acer BIOS 2.1 - Release 1.0 D1 Service BIOS 1",
+                .internal_name = "acerv35n",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 131072,
+                .files         = { "roms/machines/acerv35n/v35nd1s1.bin", "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t acerv35n_device = {
+    .name          = "Acer V35N",
+    .internal_name = "acerv35n",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = acerv35n_config
+};
+
 int
 machine_at_acerv35n_init(const machine_t *model)
 {
-    int ret;
+    int         ret = 0;
+    const char *fn;
 
-    ret = bios_load_linear("roms/machines/acerv35n/v35nd1s1.bin",
-                           0x000e0000, 131072, 0);
-
-    if (bios_only || !ret)
+    /* No ROMs available */
+    if (!device_available(model->device))
         return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000e0000, 131072, 0);
+    device_context_restore();
 
     machine_at_common_init(model);
 
@@ -1377,6 +1441,77 @@ machine_at_ap53_init(const machine_t *model)
     device_add(&piix3_device);
     device_add_params(machine_get_kbc_device(machine), (void *) model->kbc_params);
     device_add_params(&fdc37c669_device, (void *) 0);
+    device_add(&intel_flash_bxt_device);
+
+    return ret;
+}
+
+static const device_config_t s1562s_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "s1562s",
+        .bios           = {
+            {
+                .name          = "AwardBIOS v4.51PG - Revision 3.02",
+                .internal_name = "s1562s",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .size          = 131072,
+                .files         = { "roms/machines/s1562s/s56aw302.bin", "" }
+            },
+            {
+                .name          = "AwardBIOS v4.51PG - Revision 2.22",
+                .internal_name = "s1562s_222",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .size          = 131072,
+                .files         = { "roms/machines/s1562s/tomcat15.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t s1562s_device = {
+    .name          = "Tyan Tomcat I (S1562S)",
+    .internal_name = "s1562s",
+    .config        = s1562s_config
+};
+
+int
+machine_at_s1562s_init(const machine_t *model)
+{
+    if (!device_available(model->device))
+        return 0;
+
+    device_context(model->device);
+    const char *fn = device_get_bios_file(model->device, device_get_config_bios("bios"), 0);
+    int ret = bios_load_linear(fn, 0x000e0000, 131072, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 0, 0, 0, 0);
+    /* Award assigns devices 14h through 11h to PIRQ A through D. */
+    pci_register_slot(0x14, PCI_CARD_NORMAL,      1, 2, 3, 4);
+    pci_register_slot(0x13, PCI_CARD_NORMAL,      2, 3, 4, 1);
+    pci_register_slot(0x12, PCI_CARD_NORMAL,      3, 4, 1, 2);
+    pci_register_slot(0x11, PCI_CARD_NORMAL,      4, 1, 2, 3);
+
+    device_add(&i430hx_device);
+    device_add(&piix3_device);
+    device_add_params(machine_get_kbc_device(machine), (void *) model->kbc_params);
+    device_add_params(&fdc37c6xx_device, (void *) FDC37C665);
     device_add(&intel_flash_bxt_device);
 
     return ret;

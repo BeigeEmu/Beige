@@ -24,6 +24,7 @@
 #include <stdatomic.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include <beige/automation.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/cpu_lock.h>
@@ -516,6 +517,14 @@ io_debug_check_addr(uint16_t port)
         cpu_trap |= 4;
 }
 
+int
+io_board_delays_reads(int m)
+{
+    return (machines[m].init == machine_xt_ibm5550_init) ||
+           (machines[m].init == machine_xt_ibm5550m_init) ||
+           (machines[m].init == machine_xt_ibm5535_init);
+}
+
 /* Not inlined, so that inb() saves no register on its short path. */
 static __attribute__((noinline)) uint8_t
 inb_slow(uint16_t port)
@@ -574,9 +583,7 @@ inb_slow(uint16_t port)
     }
 
     m     = machine;
-    delay = (machines[m].init == machine_xt_ibm5550_init) ||
-            (machines[m].init == machine_xt_ibm5550m_init) ||
-            (machines[m].init == machine_xt_ibm5535_init);
+    delay = io_board_delays_reads(m);
     io_fast_machine = delay ? -2 : m;
     if (!cpu_pc98_vx_bus_active() && (!found || delay))
         cycles -= io_delay;
@@ -588,6 +595,8 @@ inb_slow(uint16_t port)
 #endif
 
     io_cycle = 0;
+    if (automation_io_read_logged(port))
+        automation_io_log(port, 1, ret, 0, found);
     io_log("[%04X:%08X] (%i, %i, %04i) in b(%04X) = %02X\n", CS, cpu_state.pc, in_smm, found, qfound, port, ret);
 
     if ((port & 0xfff8) == 0x0200)
@@ -600,6 +609,7 @@ uint8_t
 inb(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h); inb_slow() runs under it too */
+    vga_window_drop();
 #ifndef ENABLE_IO_LOG
     uint8_t ret;
     io_t   *p;
@@ -616,11 +626,11 @@ inb(uint16_t port)
     /* One handler and nothing else to do for this read: no I/O breakpoint
        armed, no PCI configuration window open, no Amstrad latch, a board
        without the I/O delay on served ports, no chipset claim on the port,
-       and fast_in (reads bytes, not 0200-0207). Every other read takes
-       inb_slow(). The three tests that inb_slow() makes after the handler
+       port reads not logged (iolog), and fast_in (reads bytes, not
+       0200-0207). Every other read takes inb_slow(). The three tests that inb_slow() makes after the handler
        are made before it here, so no byte read handler may write
        amstrad_latch or machine. */
-    if (!(cpu_dr_armed | (pci_flags & (FLAG_CONFIG_IO_ON | FLAG_CONFIG_DEV0_IO_ON)) | (amstrad_latch & 0x80000000) | (machine ^ io_fast_machine) | (io_claimed[port >> 3] & (1 << (port & 7))))) {
+    if (!(cpu_dr_armed | (pci_flags & (FLAG_CONFIG_IO_ON | FLAG_CONFIG_DEV0_IO_ON)) | (amstrad_latch & 0x80000000) | (machine ^ io_fast_machine) | (io_claimed[port >> 3] & (1 << (port & 7))) | automation_io_reads)) {
         p = io[port];
         if (p && p->fast_in && !p->next) {
             ret      = p->inb(port, p->priv);
@@ -680,6 +690,7 @@ static void
 outb_body(uint16_t port, uint8_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;
@@ -736,6 +747,8 @@ outb_body(uint16_t port, uint8_t val)
     }
 
     io_cycle = 0;
+    if (automation_io_logged(port))
+        automation_io_log(port, 1, val, 1, found);
     io_log("[%04X:%08X] (%i, %i, %04i) outb(%04X, %02X)\n", CS, cpu_state.pc, in_smm, found, qfound, port, val);
 
     if ((port & 0xfff8) == 0x0200)
@@ -746,6 +759,7 @@ uint16_t
 inw(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t    *p;
     io_t    *q;
     uint16_t ret    = 0xffff;
@@ -837,6 +851,8 @@ inw(uint16_t port)
     }
 
     io_cycle = 0;
+    if (automation_io_read_logged_range(port, 2))
+        automation_io_log(port, 2, ret, 0, found);
     io_log("[%04X:%08X] (%i, %i, %04i) in w(%04X) = %04X\n", CS, cpu_state.pc, in_smm, found, qfound, port, ret);
 
     if ((port & 0xfff8) == 0x0200)
@@ -861,6 +877,7 @@ static void
 outw_body(uint16_t port, uint16_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;
@@ -934,6 +951,8 @@ outw_body(uint16_t port, uint16_t val)
     }
 
     io_cycle = 0;
+    if (automation_io_logged_range(port, 2))
+        automation_io_log(port, 2, val, 1, found);
     io_log("[%04X:%08X] (%i, %i, %04i) outw(%04X, %04X)\n", CS, cpu_state.pc, in_smm, found, qfound, port, val);
 
     if ((port & 0xfff8) == 0x0200)
@@ -944,6 +963,7 @@ uint32_t
 inl(uint16_t port)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t    *p;
     io_t    *q;
     uint32_t ret = 0xffffffff;
@@ -1062,6 +1082,8 @@ inl(uint16_t port)
         cycles -= (io_delay * (io_delay_multi ? 4 : 1));
 
     io_cycle = 0;
+    if (automation_io_read_logged_range(port, 4))
+        automation_io_log(port, 4, ret, 0, found);
     io_log("[%04X:%08X] (%i, %i, %04i) in l(%04X) = %08X\n", CS, cpu_state.pc, in_smm, found, qfound, port, ret);
 
     if ((port & 0xfff8) == 0x0200)
@@ -1086,6 +1108,7 @@ static void
 outl_body(uint16_t port, uint32_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    vga_window_drop();
     io_t   *p;
     io_t   *q;
     uint8_t found  = 0;
@@ -1176,6 +1199,8 @@ outl_body(uint16_t port, uint32_t val)
     }
 
     io_cycle = 0;
+    if (automation_io_logged_range(port, 4))
+        automation_io_log(port, 4, val, 1, found);
     io_log("[%04X:%08X] (%i, %i, %04i) outl(%04X, %08X)\n", CS, cpu_state.pc, in_smm, found, qfound, port, val);
 
     if ((port & 0xfff8) == 0x0200)

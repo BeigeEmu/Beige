@@ -49,7 +49,6 @@
 int codegen_block_cycles = 0;
 
 /* Read by the K5 model; cpu.c is not linked here. Real mode. */
-uint16_t cpu_cur_status = 0;
 
 void
 fatal(const char *fmt, ...)
@@ -75,9 +74,7 @@ int timing_mm  = 3;
 int timing_int = 4;
 int timing_bnt = 1;
 
-cpu_state_t cpu_state;
-uint32_t    pccache;
-uint8_t    *pccache2;
+cpu_state_t cpu_states[1];
 
 static CPU  harness_cpu;
 CPU        *cpu_s = &harness_cpu;

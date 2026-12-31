@@ -868,15 +868,20 @@ ide_hd_identify(const ide_t *ide)
             d_tracks = 16383;
     }
 
+    /* A disk too big for CHS reports 16383 cylinders, 63 sectors and 16 heads,
+       or 15 on some real drives (IBM IC25N020ATDA04), so keep a configured 15. */
+    const uint32_t big_hpc = ((ide->hpc == 15) && (ide->spt == 63)) ? 15 : 16;
+    const uint32_t big_chs = 16383 * big_hpc * 63;
+
     /* Specify default CHS translation */
     if (full_size <= 16514064) {
         ide->buffer[1] = d_tracks; /* Tracks in default CHS translation. */
         ide->buffer[3] = d_hpc;    /* Heads in default CHS translation. */
         ide->buffer[6] = d_spt;    /* Heads in default CHS translation. */
     } else {
-        ide->buffer[1] = 16383; /* Tracks in default CHS translation. */
-        ide->buffer[3] = 16;    /* Heads in default CHS translation. */
-        ide->buffer[6] = 63;    /* Heads in default CHS translation. */
+        ide->buffer[1] = 16383;   /* Tracks in default CHS translation. */
+        ide->buffer[3] = big_hpc; /* Heads in default CHS translation. */
+        ide->buffer[6] = 63;      /* Sectors in default CHS translation. */
     }
     ide_log("Default CHS translation: %i, %i, %i\n", ide->buffer[1], ide->buffer[3], ide->buffer[6]);
 
@@ -938,7 +943,7 @@ ide_hd_identify(const ide_t *ide)
             if (full_size <= 16514064)
                 ide->buffer[54] = (full_size / ide->cfg_hpc) / ide->cfg_spt;
             else
-                ide->buffer[54] = (16514064 / ide->cfg_hpc) / ide->cfg_spt;
+                ide->buffer[54] = (big_chs / ide->cfg_hpc) / ide->cfg_spt;
             ide->buffer[55] = ide->cfg_hpc;
             ide->buffer[56] = ide->cfg_spt;
         } else {
@@ -4667,6 +4672,31 @@ ide_plan(ide_owner_t owners[IDE_BUS_MAX], int mach, const int hdc[], const int s
     }
 
     return shown;
+}
+
+/* Whether an IDE channel (board << 1 | dev) is usable on the controller that
+   owns its board. Unowned boards are not usable; a device without
+   ide_channels() allows both channels on every board it owns. */
+int
+ide_channel_usable(const ide_owner_t owners[IDE_BUS_MAX], int count, int channel)
+{
+    const int board = channel >> 1;
+
+    if ((channel < 0) || (board >= count) || (board >= IDE_BUS_MAX))
+        return 0;
+
+    const ide_owner_t *owner = &owners[board];
+    if (!owner->onboard && (owner->device == NULL))
+        return 0;
+
+    if ((owner->device != NULL) && (owner->device->ide_channels != NULL)) {
+        device_context_inst(owner->device, owner->instance);
+        const uint32_t mask = owner->device->ide_channels(owner->device);
+        device_context_restore();
+        return (mask & (1u << channel)) != 0;
+    }
+
+    return 1;
 }
 
 /* Whether the boards the machine brought up are the ones the plan gives,

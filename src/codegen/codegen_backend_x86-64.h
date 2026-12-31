@@ -59,6 +59,10 @@ extern int codegen_fx_recording;
    the block (codegen_lazy_stubs_emit). A backend without it writes them
    back before each of those uops. */
 #define CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+/* Accesses can make the limit test of a segment with base 0 on their slow
+   path (uop_t's late_limits). A backend without it makes every test before
+   the access. */
+#define CODEGEN_BACKEND_HAS_LATE_LIMITS
 void codegen_lazy_stubs_emit(codeblock_t *block);
 /* CMP_IMM_JZ_DEST_COLD, TEST_IMM_JZ_DEST_COLD and FCMP_JWITHIN_DEST_COLD, the
    branches over a cold region (UOP_TYPE_COLD). A backend without them writes
@@ -87,4 +91,15 @@ int codegen_backend_link_miss_reason(const struct codegen_link_slot_t *slot);
 void codegen_link_exit(codeblock_t *block);
 /* 0: blocks end with the plain return and the loop never links them. */
 extern int codegen_block_link;
+/* The emitters report every call and every store at a fixed address: before
+   those that can change what the link routine's short way leaves out, the
+   code clears cpu_state.link_short (build_link_routine()). */
+#    define CODEGEN_BACKEND_HAS_LINK_SHORT
+void            codegen_link_call(codeblock_t *block, const void *dest);
+void            codegen_link_store(codeblock_t *block, const void *p, int size);
+extern int      codegen_link_short;
+extern uint64_t codegen_link_short_wrong;
+#else
+#    define codegen_link_call(block, dest) ((void) 0)
+#    define codegen_link_store(block, p, size) ((void) 0)
 #endif

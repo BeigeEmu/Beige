@@ -96,6 +96,8 @@ if(APPLE AND VCPKG_TOOLCHAIN)
     find_package(Qt6Widgets/Qt6QMacStylePlugin REQUIRED)
     find_package(Qt6Gui/Qt6QICOPlugin REQUIRED)
     find_package(Qt6Gui/Qt6QICNSPlugin REQUIRED)
+    find_package(Qt6Network/QSecureTransportBackendPlugin)
+    find_package(Qt6Network/QTlsBackendOpenSSLPlugin)
 endif()
 
 if (UNIX)
@@ -511,6 +513,7 @@ if (LIBRASHADER)
 endif()
 
 if(WIN32)
+    target_link_libraries(ui PRIVATE setupapi)
     if(STATIC_BUILD)
         # needed for static builds
         if(TARGET Qt${QT_MAJOR}::QModernWindowsStylePlugin)
@@ -536,12 +539,14 @@ if(WIN32)
             endif()
         endif()
     else()
-        install(CODE "
-            get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-            execute_process(
-                COMMAND $<TARGET_FILE:Qt${QT_MAJOR}::windeployqt>
-                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:Beige>\")
-        ")
+        if(WINDOWS_PORTABLE_INSTALL)
+            install(CODE "
+                get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \${CMAKE_INSTALL_PREFIX} ABSOLUTE)
+                execute_process(
+                    COMMAND $<TARGET_FILE:Qt${QT_MAJOR}::windeployqt>
+                    \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/$<TARGET_FILE_NAME:Beige>\")
+            ")
+        endif()
 
         # The Qt plugins live in the vcpkg tree rather than next to the
         # binary, so point Qt at them to make the build tree runnable
@@ -599,6 +604,14 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     install_qt_plugin("Qt${QT_MAJOR}::QMacStylePlugin" RUNTIME_PLUGINS ${prefix})
     install_qt_plugin("Qt${QT_MAJOR}::QICOPlugin" RUNTIME_PLUGINS ${prefix})
     install_qt_plugin("Qt${QT_MAJOR}::QICNSPlugin" RUNTIME_PLUGINS ${prefix})
+
+    if(QT_MAJOR EQUAL 6)
+        if(TARGET Qt${QT_MAJOR}::QSecureTransportBackendPlugin)
+            install_qt5_plugin("Qt${QT_MAJOR}::QSecureTransportBackendPlugin" RUNTIME_PLUGINS ${prefix})
+        elseif(TARGET Qt${QT_MAJOR}::QTlsBackendOpenSSLPlugin)
+            install_qt5_plugin("Qt${QT_MAJOR}::QTlsBackendOpenSSLPlugin" RUNTIME_PLUGINS ${prefix})
+        endif()
+    endif()
 
     # Install libraries that are loaded at runtime and not linked
     install_bundle_library("${GHOSTSCRIPT_LIB}" "libgs.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})

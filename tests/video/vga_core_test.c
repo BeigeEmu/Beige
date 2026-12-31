@@ -3189,6 +3189,124 @@ test_write_marks(void)
     }
 }
 
+/* vga_window (cpu.h): what compiled code does with a write to A0000-AFFFF
+   while vgacore_window_set() lets it, against the handlers, in random states
+   of the registers that matter. Memory, block marks and cycles must be the
+   same; the font marks may cover more, and the current line must be drawn. */
+static void
+test_window(void)
+{
+    static const uint32_t sizes[3] = { 64 << 10, 256 << 10, 1024 << 10 };
+    static uint8_t        before[1024 << 10];
+    static uint8_t        want[1024 << 10];
+    static uint64_t       marks[VC_BUCKETS];
+    static uint64_t       want_marks[VC_BUCKETS];
+    static uint64_t       fonts[VC_FONT];
+    static uint64_t       want_fonts[VC_FONT];
+    mem_mapping_t         map       = { .write_b = vgacore_write, .write_w = vgacore_writew, .write_l = vgacore_writel, .priv = &sv };
+    int                   opened[4] = { 0 };
+
+    for (int n = 0; n < 6000; n++) {
+        const uint32_t  flags = ((n % 7) == 6) ? VGACORE_EGA : (((n % 3) == 1) ? VGACORE_PACKED_C4 : 0);
+        vgacore_priv_t *p;
+        uint8_t        *v;
+        int             ok = 1;
+
+        setup_vram = sizes[(n / 3) % 3];
+        setup(flags);
+        if (n & 1)
+            set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+        else
+            set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+        sv.timing.write_b = 3;
+        sv.timing.write_w = 5;
+        sv.timing.write_l = 9;
+        /* A few of the registers as a program might have them */
+        for (int k = rnd() % 3; k > 0; k--) {
+            switch (rnd() % 8) {
+                case 0:
+                    sv.gdcreg[1] = rnd() & 0x0f;
+                    break;
+                case 1:
+                    sv.gdcreg[3] = rnd() & 0x1f;
+                    break;
+                case 2:
+                    sv.gdcreg[5] = (sv.gdcreg[5] & ~3) | (rnd() & 3);
+                    break;
+                case 3:
+                    sv.gdcreg[6] = rnd() & 0x0f;
+                    break;
+                case 4:
+                    sv.gdcreg[8] = rnd();
+                    break;
+                case 5:
+                    sv.seqregs[4] = rnd() & 0x0e;
+                    break;
+                case 6:
+                    sv.miscout ^= 0x02;
+                    break;
+                default:
+                    sv.write_bank = (rnd() % 20) << ((rnd() & 1) ? 16 : 12);
+                    break;
+            }
+        }
+        if (rnd() % 4)
+            sv.seqregs[2] = (rnd() & 1) ? 0x0f : (1 << (rnd() & 3));
+        else
+            sv.seqregs[2] = rnd() & 0x0f;
+
+        p = core_priv(CORE(&sv));
+        v = sv.vram;
+        for (uint32_t i = 0; i < setup_vram; i++)
+            v[i] = i * 7;
+        run_lines(3);
+        p->line_skip = 1;
+        vga_window_drop();
+        vgacore_window_set(&map);
+        if (!vga_window.len) {
+            CHECK(p->line_skip == 1, "a window not taken changes nothing");
+            continue;
+        }
+        CHECK(p->line_skip == 0, "the current line is drawn");
+        opened[(vga_window.spread == 0) ? 0 : (vga_window.turn ? 1 : 2)]++;
+        for (int i = 0; (i < 12) && ok; i++) {
+            const int      size = 1 << (rnd() % 3);
+            const uint32_t val  = rnd();
+            const uint32_t off  = (rnd() & 0xffff) & ~(size - 1);
+            uint32_t       at   = vga_window.base + off + (3 * (off & vga_window.spread)) + ((off >> 12) & vga_window.turn);
+            int            cost;
+
+            memcpy(before, v, setup_vram);
+            memcpy(marks, p->bucket_gen, sizeof(marks));
+            memcpy(fonts, p->font_gen, sizeof(fonts));
+            cycles = 1000;
+            if (size == 1)
+                vgacore_write(0xa0000 + off, val, &sv);
+            else if (size == 2)
+                vgacore_writew(0xa0000 + off, val, &sv);
+            else
+                vgacore_writel(0xa0000 + off, val, &sv);
+            cost = 1000 - cycles;
+            memcpy(want, v, setup_vram);
+            memcpy(want_marks, p->bucket_gen, sizeof(marks));
+            memcpy(want_fonts, p->font_gen, sizeof(fonts));
+            memcpy(v, before, setup_vram);
+            memcpy(p->bucket_gen, marks, sizeof(marks));
+            memcpy(p->font_gen, fonts, sizeof(fonts));
+
+            vga_window.marks[at >> vga_window.shift] = vga_window.mark;
+            for (int b = 0; b < size; b++)
+                vga_window.vram[at + (b * ((vga_window.spread & 1) ? 4 : 1))] = val >> (b << 3);
+            ok = (cost == vga_window.charge[size >> 1]) && !memcmp(want, v, setup_vram) && !memcmp(want_marks, p->bucket_gen, sizeof(marks)) &&
+                 !memcmp(want_fonts, p->font_gen, sizeof(fonts));
+            CHECK(ok, "state %d: %d bytes at %04x, place %x: cost %d for %d", n, size, off, at, vga_window.charge[size >> 1], cost);
+        }
+    }
+    vga_window_drop();
+    setup_vram = 256 << 10;
+    CHECK(opened[0] && opened[1] && opened[2], "each kind of window came up: packed %d, IBM's chain 4 %d, one plane %d", opened[0], opened[1], opened[2]);
+}
+
 /* ---- Video Seven's, Headland's and NCR's parts -------------------------- */
 
 static int      ptr_calls[2];
@@ -4161,6 +4279,7 @@ main(void)
     test_frame_limit();
     test_write_model();
     test_write_marks();
+    test_window();
     test_draw_shortcuts();
     test_ext();
     test_ext2();

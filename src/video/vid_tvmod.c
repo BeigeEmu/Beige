@@ -105,6 +105,7 @@ tv_module_std(const tv_module_t *m, int fm)
         case TV_PLAN_PAL_I:
             return 0x000a;
         case TV_PLAN_PAL_DK:
+        case TV_PLAN_PAL_DK_CN:
             return 0x0004;
         case TV_PLAN_NTSC_AIR:
         case TV_PLAN_NTSC_CABLE:

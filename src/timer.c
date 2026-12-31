@@ -4,6 +4,7 @@
 #include <wchar.h>
 #include <beige/beige.h>
 #include "cpu.h"
+#include <beige/mem.h>
 #include <beige/timer.h>
 #include <beige/cpu_lock.h>
 #include <beige/nv/vid_nv_rivatimer.h>
@@ -121,6 +122,8 @@ timer_process(void)
     BQL_ASSERT("timer_process");
     if (!timer_head)
         return;
+
+    vga_window_drop();
 
     while (1) {
         pc_timer_t *timer = timer_head;

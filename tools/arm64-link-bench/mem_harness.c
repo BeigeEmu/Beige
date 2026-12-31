@@ -55,6 +55,47 @@ codegen_allocator_veneer(const void *src, const void *dst)
     return NULL;
 }
 
+/* The late routines (codegen_build_late_routine()), as codegen_ir.c keeps
+   them: [ordered][routine][kind] */
+void *h_late[2][LATE_ROUTINES][LATE_NR];
+
+void
+codegen_late_routines_init(codeblock_t *block, int set, void *const routines[LATE_ROUTINES])
+{
+    for (int c = 0; c < LATE_ROUTINES; c++) {
+        for (int k = 0; k < LATE_NR; k++)
+            h_late[set][c][k] = codegen_build_late_routine(block, routines[c], k, ((c % 6) == 1) ? 2 : 4);
+    }
+}
+
+void *
+codegen_mem_late_rout(void *routine, const uop_t *uop)
+{
+    (void) routine;
+    (void) uop;
+    return NULL;
+}
+
+int h_faults[2]; /* #GP, #SS */
+
+void
+x86gpf(char *s, uint16_t error)
+{
+    (void) s;
+    (void) error;
+    h_faults[0]++;
+    cpu_state.abrt = 1;
+}
+
+void
+x86ss(char *s, uint16_t error)
+{
+    (void) s;
+    (void) error;
+    h_faults[1]++;
+    cpu_state.abrt = 1;
+}
+
 /* The routines, [ordered][n]: loads byte, word, long, word_ea, long_ea,
    quad, single, double; then stores byte, word, long, quad, single, double */
 void    *h_mem_rout[2][14];
@@ -131,6 +172,54 @@ h_mem_setup(void)
     page_lookup                     = h_pl;
     codegen_in_recompile            = 0;
     cpu_dr_armed                    = 0;
+}
+
+/* The VGA window (vga_window, cpu.h): kind 0 packed, 1 IBM's chain 4, 2 one
+   plane. h_ram[] is its memory, h_marks[] its marks (changed or marks). */
+uint64_t h_marks[64];
+void    *h_pages[256]; /* page_lookup and writelookup2 for A0000 */
+
+void
+h_vga_setup(int kind, int wide, uint32_t base)
+{
+    static uintptr_t none[256];
+
+    for (int i = 0; i < 256; i++) {
+        none[i]    = (uintptr_t) -1;
+        h_pages[i] = NULL;
+    }
+    writelookup2         = none;
+    page_lookup          = (page_t **) h_pages;
+    memset(h_marks, 0, sizeof(h_marks));
+    memset(h_ram, 0, sizeof(h_ram));
+    vga_window.vram      = &h_ram[0][0];
+    vga_window.changed   = (uint8_t *) h_marks;
+    vga_window.marks     = wide ? h_marks : NULL;
+    vga_window.mark      = 0x1122334455667788ULL;
+    vga_window.shift     = wide ? 8 : 12;
+    vga_window.frames    = 0x5a;
+    vga_window.base      = base;
+    vga_window.spread    = (kind == 0) ? 0 : ((kind == 1) ? ~3u : ~0u);
+    vga_window.turn      = (kind == 1) ? 0x0c : 0;
+    vga_window.len       = 0x10000;
+    vga_window.charge[0] = 3;
+    vga_window.charge[1] = 5;
+    vga_window.charge[2] = 9;
+    cycles               = 1000;
+}
+
+uint32_t
+h_cycles(void)
+{
+    return (uint32_t) cycles;
+}
+
+void
+h_limits(uint32_t ds_low, uint32_t ss_low)
+{
+    cpu_state.seg_ds.limit_low = ds_low;
+    cpu_state.seg_ss.limit_low = ss_low;
+    h_faults[0] = h_faults[1] = 0;
 }
 
 void    *h_ram_p      = h_ram;
@@ -284,4 +373,63 @@ uint64_t
 h_ptr_state(int cpu)
 {
     return (uint64_t) (uintptr_t) &cpu_states[cpu];
+}
+
+/* The x87 uops under RC other than nearest (uop_t.fp_rc): op 0 FADD, 1 FSUB,
+   2 FMUL, 3 FSQRT, 4 none, then FROUND_S with pc24, D8 and D9 in and D10 out
+   (which the caller reads from D8); op 5 is the single store's address in W0
+   and value in D8 */
+void
+h_x87_rc_build(int op, int pc24, int rc_jit)
+{
+    static uop_t uops[4];
+    const int    d8 = REG_V8 | IREG_SIZE_D;
+    const int    d9 = REG_V9 | IREG_SIZE_D;
+    int          n  = 0;
+
+    memset(uops, 0, sizeof(uops));
+    for (int c = 0; c < 4; c++) {
+        uops[c].type            = UOP_INVALID;
+        uops[c].fp_rc           = rc_jit;
+        uops[c].dest_reg_a_real = d8;
+        uops[c].src_reg_a_real  = d8;
+        uops[c].src_reg_b_real  = d9;
+    }
+    if (op < 4)
+        uops[n++].type = (op == 0) ? UOP_FADD : ((op == 1) ? UOP_FSUB : ((op == 2) ? UOP_FMUL : UOP_FSQRT));
+    if (pc24)
+        uops[n++].type = UOP_FROUND_S;
+
+    codegen_mem_ordered = 0;
+    block_write_data    = codeblock_allocator_get_ptr(NULL);
+    block_pos           = 0;
+    h_inl_abort         = block_write_data;
+    codegen_exit_rout   = h_inl_abort;
+    codegen_addlong(&h_dummy, 0x14000000);
+    h_inl = &block_write_data[block_pos];
+    codegen_mem_cold_reset();
+    host_arm64_STP_PREIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, -16);
+    if (op == 5) {
+        uops[0].type           = UOP_MEM_STORE_SINGLE;
+        uops[0].src_reg_a_real = REG_W19 | IREG_SIZE_L;
+        uops[0].src_reg_b_real = REG_W20 | IREG_SIZE_L;
+        uops[0].src_reg_c_real = d8;
+        codegen_mem_store_single = h_mem_rout[0][12];
+        codegen_MEM_STORE_SINGLE(&h_dummy, &uops[0]);
+    } else
+        for (int c = 0; c < n; c++)
+            uop_handlers[uops[c].type & UOP_MASK](&h_dummy, &uops[c]);
+    host_arm64_LDP_POSTIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, 16);
+    host_arm64_RET(&h_dummy, REG_X30);
+    h_inl_fast = &block_write_data[block_pos];
+    codegen_mem_cold_emit(&h_dummy);
+    h_inl_end = &block_write_data[block_pos];
+}
+
+/* What codegen_set_rounding_mode() stores (codegen_backend_arm64.c) */
+void
+h_set_rc(int rc)
+{
+    cpu_state.new_fp_control = rc << 3;
+    cpu_state.old_fp_control = 0;
 }

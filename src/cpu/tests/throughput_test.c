@@ -102,7 +102,6 @@ int codegen_block_cycles = 0;
    read and this stands in for it. Real mode: the dumps were taken under an
    operating system, but no form in the corpus is one the K5 prices
    differently by mode. */
-uint16_t cpu_cur_status = 0;
 
 void
 fatal(const char *fmt, ...)
@@ -132,9 +131,7 @@ int timing_mm  = 3;
 int timing_int = 4;
 int timing_bnt = 1;
 
-cpu_state_t cpu_state;
-uint32_t    pccache;
-uint8_t    *pccache2;
+cpu_state_t cpu_states[1];
 
 static CPU  harness_cpu;
 CPU        *cpu_s = &harness_cpu;

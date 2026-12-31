@@ -83,6 +83,7 @@ enum : uint32 {
     MSG_SOFTFLOAT      = 'smsf',
     MSG_DYNAREC        = 'smdy',
     MSG_DEBUG_REGS     = 'smdr',
+    MSG_OVERRIDE_INT   = 'smoi',
     MSG_TIME_SYNC      = 'smts',
     MSG_DATE_MODE      = 'smdm',
     MSG_YEARS_OFFSET   = 'smyo',
@@ -212,7 +213,7 @@ public:
         , softfloat_warning(new BStringView("softfloat_warning", "High performance impact"))
         , override_interpreter(new BCheckBox("override_interpreter",
                                              "Use the 486 interpreter for 286 and 386 processors",
-                                             new BMessage(MSG_SETTINGS_IGNORE)))
+                                             new BMessage(MSG_OVERRIDE_INT)))
         , legacy_808x(new BCheckBox("legacy_808x", "Use the legacy 8088/8086/V20/V30 cores",
                                     new BMessage(MSG_SETTINGS_IGNORE)))
         , pentium_f00f(new BCheckBox("pentium_f00f", "Pentium F00F erratum", new BMessage(MSG_SETTINGS_IGNORE)))
@@ -325,6 +326,7 @@ public:
         pentium_f00f->SetValue(cpu_pentium_f00f ? B_CONTROL_ON : B_CONTROL_OFF);
         weitek->SetValue(weitek_fpu ? B_CONTROL_ON : B_CONTROL_OFF);
         debug_regs->SetValue(cpu_debug_regs_486 ? B_CONTROL_ON : B_CONTROL_OFF);
+        UpdateDebugRegs();
 
         set_shown(softfloat_warning, false);
         set_shown(debug_regs_warning, cpu_debug_regs_486 != 0);
@@ -454,11 +456,15 @@ public:
             case MSG_DEBUG_REGS:
                 set_shown(debug_regs_warning, debug_regs->Value() == B_CONTROL_ON);
                 return true;
+            case MSG_OVERRIDE_INT:
+                UpdateDebugRegs();
+                return true;
             case MSG_DYNAREC:
 #ifdef USE_DYNAREC
                 want_dynarec = dynarec->Value() == B_CONTROL_ON;
                 accurate_fpu->SetEnabled(dynarec->Value() == B_CONTROL_ON);
                 block_link->SetEnabled(dynarec->Value() == B_CONTROL_ON);
+                UpdateDebugRegs();
 #endif
                 return true;
             case MSG_TIME_SYNC:
@@ -767,16 +773,23 @@ private:
         const int m      = SelectedMachine();
         const int before = cpu_family->Value(static_cast<int32>(cpu_f - cpu_families));
         const int speed  = cpu_speed->Value(cpu);
+        const bool carry = (cpus_for < 0) || (cpus_for == m) || cpu_family_carries_over(&cpu_families[before], cpus_for, m);
 
+        cpus_for = m;
         cpu_family->Clear();
+        int base = -1;
         for (int i = 0; cpu_families[i].package != 0; i++) {
             if (cpu_family_is_eligible(&cpu_families[i], m)) {
                 char label[256];
+                if ((base < 0) && cpu_family_is_base(&cpu_families[i], m))
+                    base = i;
                 snprintf(label, sizeof(label), "%s %s", cpu_families[i].manufacturer, cpu_families[i].name);
                 cpu_family->Add(label, i);
             }
         }
-        cpu_family->Select(before);
+        /* The machine's basic series, not just the first that fits (a V30 on
+           a 286 machine), when the one before does not go on it. */
+        cpu_family->Select(((carry && cpu_family->Has(before)) || (base < 0)) ? before : base);
         FillSpeeds((cpu_family->Value(0) == before) ? speed : 0);
     }
 
@@ -789,11 +802,30 @@ private:
 
         cpu_speed->Clear();
         for (int i = 0; family->cpus[i].cpu_type != 0; i++) {
-            if (cpu_is_eligible(family, i, m))
+            if (!cpu_is_eligible(family, i, m))
+                continue;
+            if (cpu_follows_board(m)) {
+                char mhz[16];
+                snprintf(mhz, sizeof(mhz), "%u", (unsigned) (cpu_board_speed(m, &family->cpus[i]) / 1000000));
+                cpu_speed->Add(mhz, i);
+            } else
                 cpu_speed->Add(family->cpus[i].name, i);
         }
         cpu_speed->Select(preferred);
         CpuSpeedChanged();
+    }
+
+    /* The 386 interpreter always checks the debug registers; only the 486
+       interpreter and the recompiler make the checks optional. */
+    void UpdateDebugRegs()
+    {
+        const uint32_t type   = cpu_families[cpu_family->Value(0)].cpus[cpu_speed->Value(0)].cpu_type;
+        bool           use486 = !override_interpreter->IsEnabled() || (override_interpreter->Value() == B_CONTROL_ON);
+
+#if defined(USE_DYNAREC) && !defined(USE_GDBSTUB)
+        use486 = use486 || (dynarec->Value() == B_CONTROL_ON);
+#endif
+        debug_regs->SetEnabled((type >= CPU_386SX) && use486);
     }
 
     void CpuSpeedChanged()
@@ -833,6 +865,7 @@ private:
         override_interpreter->SetEnabled(!((type < CPU_286) || (type == CPU_IBM486SLC) || (type == CPU_IBM486BL)
                                            || !strcmp(family->manufacturer, "Cyrix")
                                            || !strcmp(family->manufacturer, "ST") || (type > CPU_486DLC)));
+        UpdateDebugRegs();
 
         /* More processors where the board has the sockets and the processor
            can share a bus; the count chosen is kept while they change. */
@@ -896,12 +929,11 @@ private:
                 original[option->name] = { value != nullptr, value ? value : "" };
             }
         }
-        const bool skip = config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0;
         if (!haiku_device_configure(Window(), device, 0))
             return;
         original_config.emplace(device, original); /* the first time's stay */
-        if (skip != (config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0))
-            FillCpus();
+        if (cpu_follows_board(SelectedMachine())) /* its CPU mode sets the speeds */
+            FillSpeeds(0);
         UpdateBiosNote();
 
         /* The PB810's BIOS choice affects the video, and the IBM 5140's optional
@@ -996,7 +1028,7 @@ private:
             bool            choice = false; /* of BIOS, in Configure: its size can change */
             if ((dev != nullptr) && (dev->config != nullptr)) {
                 for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
-                    choice |= (c->type == CONFIG_BIOS);
+                    choice |= (c->type == CONFIG_BIOS) && (c->bios_fits == nullptr);
             }
             if (choice || !bios_sizes.count(m))
                 bios_sizes[m] = machine_get_bios_size(m);
@@ -1171,6 +1203,7 @@ private:
     BTextControl   *years_offset_field = nullptr;
     BTextControl   *fixed_year_field   = nullptr;
     int             divisor            = 1024;
+    int             cpus_for           = -1; /* the board the CPU list was last filled for */
     bool            memory_shown       = false;
 
     /* What the user chose, kept while a machine or processor that cannot

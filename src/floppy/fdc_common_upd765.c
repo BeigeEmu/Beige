@@ -1205,7 +1205,20 @@ fdc_soft_reset(fdc_t *fdc)
             timer_disable(&fdc->timer);
             fdc->interrupt = 0;
         } else {
-            timer_set_delay_u64(&fdc->timer, 8 * TIMER_USEC);
+            /* The interrupt after a reset is raised by the first loop of the
+               drive polling, not by the reset itself: the 82077AA datasheet
+               (8.2) has software disable polling "within 250 us of the
+               trailing edge of reset (@ 1 Mbps)" to get no interrupt, and the
+               loop is slower at lower data rates. Linux 2.2 releases the
+               BIOS's reset when it opens the controller and starts its own
+               reset pulse some 40 us later; a reset interrupt arriving in
+               between was taken for the completion of that second reset, so
+               the second reset's own interrupt then found no handler waiting,
+               the driver counted it as unexpected and gave up on the
+               controller ("reset set in interrupt", "no floppy controllers
+               found"). */
+            const int kbps = (fdc->bit_rate > 0) ? fdc->bit_rate : 250;
+            timer_set_delay_u64(&fdc->timer, (250000 / kbps) * TIMER_USEC);
             fdc->interrupt = -1;
         }
 
@@ -1459,8 +1472,10 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                     if (fdc->power_down || (val & 0x80))
                         fdc_soft_reset(fdc);
                 }
-                if (fdc->flags & FDC_FLAG_DSR_RATE)
+                if (fdc->flags & FDC_FLAG_DSR_RATE) {
                     fdc->rate = val & 0x03;
+                    fdc_rate(fdc, fdc->drive);
+                }
                 fdc->dsr = val & 0x7f;
                 return;
             case 5: /*Command register*/
@@ -2120,6 +2135,8 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                     fdc->noprec = !!(val & 0x04);
                 } else
                     fdc->rate = val & 0x03;
+                /* Steps already follow the new rate, not only the next transfer. */
+                fdc_rate(fdc, fdc->drive);
                 return;
 
             default:
@@ -2340,9 +2357,10 @@ fdc_read(uint16_t addr, void *priv)
                     break;
                 }
                 if (fdc->paramstogo) {
-                    /* The result phase takes INT down. The PIC only sees the
-                       edge, but a host that latches the line sees the level. */
-                    if (fdc->flags & FDC_FLAG_HOSTED)
+                    /* The result phase takes INT down. A host that latches
+                       the line sees the level, and an 8259 drops a request
+                       it has not acknowledged. */
+                    if (fdc->flags & (FDC_FLAG_HOSTED | FDC_FLAG_RESULT_CLEARS_INT))
                         fdc_irq(fdc, 0);
                     fdc->stat &= ~0x80;
                     fdc_log("%i parameters to go\n", fdc->paramstogo);

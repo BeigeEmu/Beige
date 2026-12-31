@@ -44,6 +44,15 @@ With GCC and `BUILD_TESTING=ON`, build `ega_secondary_tests` and run
 It checks secondary switch-sense values and monochrome EGA port isolation;
 it does not boot a machine or test POST.
 
+# Gravis UltraSound voices
+
+Build `gus_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^gus$' --output-on-failure`.
+It sets voices up through the card's ports and checks what the card plays:
+a 16-bit sample with a low byte of 0 is as loud as the 8-bit sample of its
+high byte, and its low byte counts. The rest of the emulator is stubbed; it
+does not boot a machine.
+
 # Everex ISA memory
 
 Build `isamem_everex_tests` with `BUILD_TESTING=ON`, then run
@@ -123,6 +132,15 @@ protection, user permissions, large pages and preservation of prior aborts.
 `CodePageStoreTest` checks which stores to a page holding code mark it dirty: a
 changed value always, an unchanged one only while a block is being compiled.
 These are translation/state checks, not host-performance measurements.
+
+# Network cards
+
+Build `net_3c501_tests`, `net_3c503_tests`, `net_cs8900_tests`,
+`net_i8255x_tests` and `network_reset_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^net_(3c501|3c503|cs8900|i8255x)$|^network_reset$' --output-on-failure`.
+The first four drive a card through its registers; the last checks the number
+each card is attached under after a hard reset, with a controller on the board
+too. None of them needs a guest or a network.
 
 # Network packet buffering
 
@@ -255,7 +273,7 @@ The same fixture checks zero-step SEEK completion with `FDC_FLAG_IRQ_ON_NOOP_SEE
 
 # Cartridges
 
-The cartridge tests compile `src/device/cartridge.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
+The cartridge tests compile `src/device/cart_media.c` and `src/device/cart_pcjr.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
 
 Build the `cartridge_tests` target with `BUILD_TESTING=ON`, then run:
 
@@ -338,7 +356,7 @@ A 50×50 native square occupied 100×100 host pixels at 2× scale, with a 1280×
 
 # Cartridges
 
-The cartridge tests compile `src/device/cartridge.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
+The cartridge tests compile `src/device/cart_media.c` and `src/device/cart_pcjr.c` as C and exercise raw and headered image loading, replacement/ejection, overlap and address bounds, and hard-reset reloads. They use real temporary image files with a small external-memory mapping adapter; they do not emulate CPU execution, RAM/BIOS arbitration, or the real memory mapping cache.
 
 Build the `cartridge_tests` target with `BUILD_TESTING=ON`, then run:
 
@@ -399,6 +417,23 @@ ctest --test-dir build --output-on-failure -R '^Ini'
 
 Build with AddressSanitizer to check the long-name cases for memory errors.
 
+# Automation I/O log
+
+`Io.Handlers` checks what `src/io.c` tells the log of each port access: the
+size, the ports asked for, reads only on request, and the big lock held, since
+several processors can log.
+
+The optional `automation/iolog_smoke.py` runs an emulator build with
+`AUTOMATION=ON` headless against a UNIX socket (so not on Windows) and checks
+the `iolog` command: the port filter, the 24-byte record layout,
+`read`/`clear`/`off`, the `reads` keyword and, with `--wrap`, the ring's
+wrap-around. It needs no guest OS: the `iow`/`ior` commands make the port
+accesses themselves. Run:
+
+```sh
+python3 tests/automation/iolog_smoke.py --emulator <build>/src/Beige --roms <roms>
+```
+
 # Mach64 BIOS monitor detection
 
 `Mach64.Display` checks the on-chip DAC comparator used by ATI BIOS CRT
@@ -438,3 +473,34 @@ variant selectors, the None ROM address, and board operation without a mapping.
 These check the documented functional subset; they are not a conformance claim
 for every WD33C93B target-mode command, queued concurrent I/O, or nanosecond
 bus timing.
+
+# Tape drives
+
+`fdd_tape_tests` (`ctest -R '^fdd_tape$'`) checks that a floppy tape drive is
+timed with the data rate of its controller. `scsi_tape_tests` (`-R
+'^scsi_tape$'`, not on Windows) writes to a SCSI tape kept in a file and to one
+that is a block device.
+
+# DiskOnChip
+
+Build `nand_tests`, `diskonchip_tests`, `diskonchip_format_tests`, `isarom_tests` and `ts3x00_diskonchip_tests` with `BUILD_TESTING=ON`, then run `ctest --test-dir build --output-on-failure -R '^(nand|diskonchip|diskonchip_format|isarom|ts3x00_diskonchip)$'`.
+
+They cover the NAND flash and its image file, the controller, what is in a new chip, and the sockets of the ISA ROM cards and of the TS-3x00 boards. They need no firmware files: the tests make their own.
+
+# PC-98
+
+Build `tests/all` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build --output-on-failure -R '^(pc98_|PC98_118_DeviceConfig$|Upd7220$|sc98$|wd33c93b$)'`.
+`Upd7220` checks the model-specific reset, cursor and write-mask behaviour of
+the uPD7220, uPD7220A and uPD72020, extended addressing, external sync and
+dual-port VRAM timing; `pc98_graphics` checks both GDCs of each PC-98 model
+with the character generator, EGC and PEGC, and the vector and arc cursor masks
+against uPD72020 measurements. `pc98_bios_patch_sasi_rom` exists
+only when `roms/machines/pc9801/sasi.rom` is there at configure time.
+
+The GDCs' microcode option ("Use GDC microcode", off by default) needs your
+own `roms/video/upd7220/upd7220.bin`: 256 bytes, 128 little-endian 14-bit
+words, CRC32 `b984efea`. Without it the emulator logs so and uses its own
+command processor. The tests use small synthetic programs; for the checks with
+the ROM set `UPD7220_TEST_ROM` to its absolute path and run
+`ctest --test-dir build -R '^(Upd7220|pc98_graphics|pc98_video_mapping)$'`.

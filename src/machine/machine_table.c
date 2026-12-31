@@ -204,6 +204,20 @@ const machine_filter_t machine_chipsets[] = {
     { NULL,                         0                                   }
 };
 
+/* The multiplier is hardwired to 3 or 4.5. */
+static const machine_cpu_fit_t cobalt3k_fits[] = {
+    { "k6_2",  300000000, 3.0 },
+    { "k6_2",  450000000, 4.5 },
+    { "k6_2p", 300000000, 3.0 },
+    { "k6_2p", 450000000, 4.5 },
+    { "k6_3",  300000000, 3.0 },
+    { "k6_3",  450000000, 4.5 },
+    { "k6_3p", 300000000, 3.0 },
+    { "k6_3p", 450000000, 4.5 },
+    { "mii",   300000000, 3.0 },
+    { NULL }
+};
+
 /*
    NOTE: The AMI MegaKey tests were done on a real Intel Advanced/ATX
      (thanks, MrKsoft for running my AMIKEY.COM on it), but the
@@ -3224,6 +3238,9 @@ const machine_t machines[] = {
             .min_multi   = 0,
             .max_multi   = 0
         },
+        /* No PC bus and none of the wait states of the turbo XTs: the interrupt
+           test of its ROM counts loops against the timer. */
+        .cpu_io_cycles = 4,
         .bus_flags = MACHINE_PC,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_FDC | MACHINE_KEYBOARD | MACHINE_MOUSE | MACHINE_JAPANESE | MACHINE_UART_PRI,
         .ram       = {
@@ -3414,7 +3431,8 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            .fits        = CPU_FITS({ "8086_mazovia", 4772728, 1.0 })
         },
         .bus_flags = MACHINE_PC,
         .flags     = MACHINE_FLAGS_NONE,
@@ -3481,10 +3499,11 @@ const machine_t machines[] = {
         .kbc_p1                   = 0xff,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
-        .device                   = NULL,
+        .device                   = &m24_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &ogc_m24_device,
+        .mouse_device             = &m24_kbd_device,
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "Olivetti M21", "Olivetti M24SP", "AT&T PC 6300", "" }
@@ -3511,7 +3530,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_PC,
-        .flags     = MACHINE_KEYBOARD | MACHINE_MFM,
+        .flags     = MACHINE_KEYBOARD | MACHINE_MOUSE | MACHINE_MFM,
         .ram       = {
             .min  = 128,
             .max  = 640,
@@ -3533,6 +3552,7 @@ const machine_t machines[] = {
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
+        .mouse_device             = &m24_kbd_device,
         .snd_device               = NULL,
         .net_device               = NULL,
         .aliases                  = { "AT&T PC 6300 WGS", "" }
@@ -3844,7 +3864,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_PC,
-        .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_SOUND | MACHINE_SOUND_FIXED | MACHINE_SASI,
+        .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_MOUSE | MACHINE_SOUND | MACHINE_SOUND_FIXED | MACHINE_SASI | MACHINE_CARTRIDGE,
         .ram       = {
             .min  = 64, /* Mindset DOS 2.11 can't boot with 32KB of RAM */
             .max  = 512, /* Schematics decode 00000h-7FFFFh and BIOS v1.07 probes up to 512 KB;
@@ -6310,7 +6330,9 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            /* Only shipped with a 12 MHz 286. */
+            .fits        = CPU_FITS({ "286", 12500000, 1.0 })
         },
         .bus_flags = MACHINE_BUS_PS2,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_SOUND | MACHINE_KEYBOARD,
@@ -6358,7 +6380,13 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            /* 8 and 10 MHz only: the bus tolerance would admit a 9.54 MHz V30. */
+            .fits        = CPU_FITS(
+                { "necv30", 8000000,   1.0 },
+                { "necv30", 10000000,  1.0 },
+                { "286",    8000000,   1.0 },
+                { "286",    10000000,  1.0 })
         },
         .bus_flags = MACHINE_PC98,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_UART_PRI,
@@ -6409,7 +6437,27 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 0
+            .max_multi   = 0,
+            /* The V30 and 286 at 8 and 10 MHz, and the 386SX and 386DX. */
+            .fits        = CPU_FITS(
+                { "necv30",  8000000,  1.0 },
+                { "necv30",  10000000, 1.0 },
+                { "286",     8000000,  1.0 },
+                { "286",     10000000, 1.0 },
+                { "i386sx",  16000000, 1.0 },
+                { "i386sx",  20000000, 1.0 },
+                { "i386sx",  25000000, 1.0 },
+                { "i386sx",  33333333, 1.0 },
+                { "am386sx", 16000000, 1.0 },
+                { "am386sx", 20000000, 1.0 },
+                { "am386sx", 25000000, 1.0 },
+                { "am386sx", 33333333, 1.0 },
+                { "i386dx",  16000000, 1.0 },
+                { "i386dx",  20000000, 1.0 },
+                { "i386dx",  25000000, 1.0 },
+                { "i386dx",  33333333, 1.0 },
+                { "am386dx", 25000000, 1.0 },
+                { "am386dx", 33333333, 1.0 })
         },
         .bus_flags = MACHINE_PC98,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_UART_PRI,
@@ -9186,15 +9234,16 @@ const machine_t machines[] = {
         .available_flag    = MACHINE_AVAILABLE,
         .gpio_acpi_handler = NULL,
         .cpu               = {
-            /* 386DX socket: 386DX/Am386DX plus Cx486DLC/DRx2 and RapidCAD. */
+            /* The front switch selects the 386DX bus clock, before any CPU multiplier. */
             .package     = CPU_PKG_386DX,
             .block       = CPU_BLOCK_NONE,
             .min_bus     = 16000000,
-            .max_bus     = 40000000,
+            .max_bus     = 20000000,
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi   = 0,
-            .max_multi   = 2.0
+            .max_multi   = 2.0,
+            .board       = machine_pc9801da_cpu_board
         },
         .bus_flags = MACHINE_PC98,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_SOUND | MACHINE_SOUND_FIXED | MACHINE_SCSI | MACHINE_UART_PRI,
@@ -9624,7 +9673,7 @@ const machine_t machines[] = {
         .gpio_acpi_handler = NULL,
         .cpu               = {
             .package     = CPU_PKG_386DX | CPU_PKG_SOCKET3,
-            .block       = CPU_BLOCK(CPU_P24T),
+            .block       = CPU_BLOCK(CPU_P24T, CPU_Cx5x86),
             .min_bus     = 25000000,
             .max_bus     = 50000000,
             .min_voltage = 3300,
@@ -11313,6 +11362,53 @@ const machine_t machines[] = {
         .ide_device               = &ide_ali5213_device,
         .aliases                  = { "" }
     },
+    {
+        .name              = "[SiS 496] EPoX GXA486SPM",
+        .internal_name     = "gxa486spm",
+        .type              = MACHINE_TYPE_SOCKET3_PCI,
+        .chipset           = MACHINE_CHIPSET_SIS_496,
+        .init              = machine_at_gxa486spm_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET3,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 25000000,
+            .max_bus     = 50000000,
+            .min_voltage = 3300,
+            .max_voltage = 5000,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PS2_PCIV,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 1024,
+            .max  = 262144,
+            .step = 1024
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = MACHINE_DMA_DISABLED | MACHINE_DMA_1 | MACHINE_DMA_3,
+        .default_jumpered_ecp_dma = 3,
+        .kbc_device               = &kbc_at_device,
+        .kbc_params               = KBC_VEN_VIA | 0x00424600,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
     /* This has an AMIKey-2, which is an updated version of type 'H'. */
     {
         .name              = "[ALi M1429G] Kaimei SA-486 VL-BUS M.B.",
@@ -12162,7 +12258,7 @@ const machine_t machines[] = {
         .gpio_acpi_handler = NULL,
         .cpu               = {
             .package     = CPU_PKG_SOCKET3,
-            .block       = CPU_BLOCK(CPU_Cx486S, CPU_Cx486DX, CPU_Cx5x86),
+            .block       = CPU_BLOCK(CPU_Cx486S, CPU_Cx486DX, CPU_Cx5x86, CPU_P24T),
             .min_bus     = 25000000,
             .max_bus     = 50000000,
             .min_voltage = 3300,
@@ -13122,8 +13218,7 @@ const machine_t machines[] = {
         .aliases                  = { "PC-9821AP2", "PC98AP2", "" }
     },
     /* NEC PC-9821An: the Ap2's board with a Pentium 90 (60 MHz x 1.5) in a
-       296-pin socket, C-BUS with two A-Mate local-bus slots, no PCI.  The
-       CPU choices (P90, WinChip 2 240) are listed in cpu_is_eligible(). */
+       296-pin socket, C-BUS with two A-Mate local-bus slots, no PCI. */
     {
         .name              = "[C-BUS] NEC PC-9821An",
         .internal_name     = "pc9821an",
@@ -13142,7 +13237,39 @@ const machine_t machines[] = {
             .min_voltage = 3520,
             .max_voltage = 3520,
             .min_multi = 1.5,
-            .max_multi = 4.0
+            .max_multi = 4.0,
+            /* No board setting for the bus or the 1.5x strap, and the 296-hole
+               socket takes no 320-pin OverDrive. */
+            .fits = CPU_FITS(
+                /* These drop in; the WinChips read the 1.5x strap as 4x. */
+                { "pentium_p54c", 90000000,  1.5 },
+                { "winchip",      240000000, 4.0 },
+                { "winchip2",     240000000, 4.0 },
+                { "k5_ssa5",      90000000,  1.5 },
+                { "k5_5k86",      90000000,  1.5 },
+                /* These need a multiplier or A20 interposer. */
+                { "pentium_p54c", 120000000, 2.0 },
+                { "pentium_p54c", 150000000, 2.5 },
+                { "k5_5k86",      105000000, 1.75 },
+                { "cx6x86",       120000000, 2.0 },
+                /* 66 MHz parts, which run at 60 MHz times their multiplier. The
+                   new-core K6-2, K6-III and "+" give CACHE ERROR
+                   (pc9821_cache.c). */
+                { "pentium_p54c", 200000000, 3.0 },
+                { "pentium_p55c", 200000000, 3.0 },
+                { "pentium_p55c", 233333333, 3.5 },
+                { "winchip2a",    233333333, 3.5 },
+                { "mii",          233333333, 3.5 },
+                { "k6_m6",        233333333, 3.5 },
+                { "k6_m7",        233333333, 3.5 },
+                { "k6_2",         333333333, 5.0 },
+                { "k6_2",         366666666, 5.5 },
+                { "k6_2",         400000000, 6.0 },
+                { "k6_2p",        366666666, 5.5 },
+                { "k6_2p",        400000000, 6.0 },
+                { "k6_3",         366666666, 5.5 },
+                { "k6_3p",        366666666, 5.5 }),
+            .board = machine_pc9821an_cpu_board
         },
         .bus_flags = MACHINE_PC98,
         .flags     = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_IDE | MACHINE_SOUND | MACHINE_SOUND_FIXED | MACHINE_UART_PRI,
@@ -13192,7 +13319,14 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi = 2,
-            .max_multi = 3
+            .max_multi = 3,
+            /* NEC's BX4/U2 has a DX2-66, the DX4-100 is its documented ODP, and
+               the 83 MHz Pentium OverDrive matches its 33 MHz bus. */
+            .fits = CPU_FITS(
+                { "i486dx2",       66666666,  2.0 },
+                { "i486dx2_slenh", 66666666,  2.0 },
+                { "idx4",          100000000, 3.0 },
+                { "pentium_p24t",  83333333,  2.5 })
         },
         .bus_flags = MACHINE_PC98,
         .flags = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_UART_PRI,
@@ -13246,7 +13380,13 @@ const machine_t machines[] = {
             .min_voltage = 0,
             .max_voltage = 0,
             .min_multi = 2,
-            .max_multi = 3
+            .max_multi = 3,
+            /* The measured Xe10 has an Am486DX4 (reset signature 0432h, no
+               CPUID), which the firmware's 063Dh strap turns into a DX4-100. */
+            .fits = CPU_FITS(
+                { "idx4",         100000000, 3.0 },
+                { "am486dx4",     100000000, 3.0 },
+                { "pentium_p24t", 83333333,  2.5 })
         },
         .bus_flags = MACHINE_PC98,
         .flags = MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_FDC | MACHINE_MOUSE | MACHINE_LPT_PRI | MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_UART_PRI | MACHINE_UART_QUA,
@@ -13344,7 +13484,7 @@ const machine_t machines[] = {
         .gpio_acpi_handler = NULL,
         .cpu               = {
             .package     = CPU_PKG_SOCKET3,
-            .block       = CPU_BLOCK_NONE,
+            .block       = CPU_BLOCK(CPU_P24T, CPU_Cx5x86),
             .min_bus     = 25000000,
             .max_bus     = 50000000,
             .min_voltage = 3300,
@@ -13562,6 +13702,53 @@ const machine_t machines[] = {
         .sio_device               = NULL,
         .sio_params               = 0x00000000,
         .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+    {
+        .name              = "[ALi M1489] PC Chips M918i / Amptron DX-9300",
+        .internal_name     = "m918i",
+        .type              = MACHINE_TYPE_SOCKET3_PCI,
+        .chipset           = MACHINE_CHIPSET_ALI_M1489,
+        .init              = machine_at_m918i_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET3,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 20000000,
+            .max_bus     = 50000000,
+            .min_voltage = 3300,
+            .max_voltage = 5000,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PCI,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 1024,
+            .max  = 65536,
+            .step = 1024
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = MACHINE_DMA_DISABLED | MACHINE_DMA_1 | MACHINE_DMA_3,
+        .default_jumpered_ecp_dma = 3,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00005500,
+        .nvr_device               = &nvr_at_device,
+        .nvr_params               = NVR_AT,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x000004f0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
         .device                   = NULL,
@@ -14800,6 +14987,53 @@ const machine_t machines[] = {
         .net_device               = NULL,
         .aliases                  = { "" }
     },
+    {
+        .name              = "[UMC 8881] Chicony CH-880C",
+        .internal_name     = "ch880c",
+        .type              = MACHINE_TYPE_SOCKET3_PCI,
+        .chipset           = MACHINE_CHIPSET_UMC_UM8881,
+        .init              = machine_at_ch880c_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET3,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 25000000,
+            .max_bus     = 50000000,
+            .min_voltage = 3300,
+            .max_voltage = 5000,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PCI,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 1024,
+            .max  = 262144,
+            .step = 1024
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = MACHINE_DMA_DISABLED | MACHINE_DMA_1 | MACHINE_DMA_3,
+        .default_jumpered_ecp_dma = 3,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00004800,
+        .nvr_device               = &nvr_at_device,
+        .nvr_params               = NVR_AT,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
     /* Compaq Presario 7100 Series, using MiTAC/Trigon PL4600C (486). */
     /* Has a VIA VT82C42N KBC. */
     {
@@ -14890,6 +15124,54 @@ const machine_t machines[] = {
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
         .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .ide_device               = &ide_cmd640_pci_legacy_only_device,
+        .aliases                  = { "" }
+    },
+    {
+        .name              = "[UMC 8881] PC Chips M919 rev. 3.4B/F / Amptron DX-9700",
+        .internal_name     = "m91934",
+        .type              = MACHINE_TYPE_SOCKET3_PCI,
+        .chipset           = MACHINE_CHIPSET_UMC_UM8881,
+        .init              = machine_at_m91934_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET3,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 25000000,
+            .max_bus     = 50000000,
+            .min_voltage = 3300,
+            .max_voltage = 5000,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PCIV,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 1024,
+            .max  = 262144,
+            .step = 1024
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = MACHINE_DMA_DISABLED | MACHINE_DMA_1 | MACHINE_DMA_3,
+        .default_jumpered_ecp_dma = 3,
+        .kbc_device               = NULL, /* UMC UM8886 on-chip KBC. */
+        .kbc_params               = 0x00004800,
+        .nvr_device               = &nvr_at_device,
+        .nvr_params               = NVR_AT,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x000004f0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &m91934_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
@@ -19407,7 +19689,7 @@ const machine_t machines[] = {
         .kbc_p1                   = 0x00000cf0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
-        .device                   = NULL,
+        .device                   = &acerv35n_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
@@ -19606,6 +19888,54 @@ const machine_t machines[] = {
         .snd_device               = NULL,
         .net_device               = NULL,
         .pcmcia_device            = &pcic_vg469_onboard_device,
+        .aliases                  = { "" }
+    },
+
+    {
+        .name              = "[i430HX] Tyan Tomcat I (S1562S)",
+        .internal_name     = "s1562s",
+        .type              = MACHINE_TYPE_SOCKET7_3V,
+        .chipset           = MACHINE_CHIPSET_INTEL_430HX,
+        .init              = machine_at_s1562s_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET5_7,
+            .block       = CPU_BLOCK(CPU_K5, CPU_5K86, CPU_WINCHIP, CPU_WINCHIP2),
+            .min_bus     = 50000000,
+            .max_bus     = 66666667,
+            .min_voltage = 3300,
+            .max_voltage = 3520,
+            .min_multi   = 1.5,
+            .max_multi   = 3.0
+        },
+        .bus_flags = MACHINE_PS2_PCI,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 8192,
+            .max  = 524288,
+            .step = 2048
+        },
+        .nvrmask                  = 127,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = &kbc_at_device,
+        .kbc_params               = KBC_VEN_GENERIC,
+        .nvr_device               = &nvr_at_device,
+        .nvr_params               = NVR_AT,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &s1562s_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
         .aliases                  = { "" }
     },
 
@@ -21873,7 +22203,9 @@ const machine_t machines[] = {
             .min_voltage = 1900,
             .max_voltage = 2800,
             .min_multi   = 1.5,
-            .max_multi   = 5.5
+            .max_multi   = 5.5,
+            /* CPU_Cx6x86MX would also block the MII. */
+            .block_family = CPU_BLOCK_FAMILY("cx6x86mx")
         },
         .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_USB,
         .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_VIDEO | MACHINE_NIC | MACHINE_USB | MACHINE_UART_DUAL,
@@ -23307,7 +23639,8 @@ const machine_t machines[] = {
             .min_voltage = 2000,
             .max_voltage = 2800,
             .min_multi   = 3.0,
-            .max_multi   = 4.5
+            .max_multi   = 4.5,
+            .fits        = cobalt3k_fits
         },
         .bus_flags = (MACHINE_PS2_NOISA & ~(MACHINE_BUS_XT_KBD | MACHINE_BUS_AT_KBD | MACHINE_BUS_PS2_PORTS)) | MACHINE_BUS_USB,
         .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_NIC_PRI | MACHINE_NIC_SEC | MACHINE_USB | MACHINE_UART_DUAL | MACHINE_UART_TER,
@@ -23356,7 +23689,8 @@ const machine_t machines[] = {
             .min_voltage = 2000,
             .max_voltage = 2800,
             .min_multi   = 3.0,
-            .max_multi   = 4.5
+            .max_multi   = 4.5,
+            .fits        = cobalt3k_fits
         },
         .bus_flags = (MACHINE_PS2_NOISA & ~(MACHINE_BUS_XT_KBD | MACHINE_BUS_AT_KBD | MACHINE_BUS_PS2_PORTS)) | MACHINE_BUS_USB,
         .flags     = MACHINE_AGP_INTERNAL | MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_VIDEO_FIXED | MACHINE_KEYBOARD | MACHINE_NIC_PRI | MACHINE_NIC_SEC | MACHINE_USB | MACHINE_UART_DUAL | MACHINE_UART_TER,
@@ -30440,6 +30774,15 @@ machine_get_vid_device(int m)
 }
 
 const device_t *
+machine_get_mouse_device(int m)
+{
+    if (machines[m].mouse_device)
+        return (machines[m].mouse_device);
+
+    return (NULL);
+}
+
+const device_t *
 machine_get_tablet_device(int m)
 {
     if (machines[m].tablet_device)
@@ -30626,6 +30969,8 @@ machine_has_jumpered_ecp_dma(int m, int dma)
 {
     if (dma == DMA_ANY)
         return !!(machines[m].jumpered_ecp_dma & MACHINE_DMA_JUMPERS_MASK);
+    else if (dma & MACHINE_DMA_EXT_CONFIG) /* flag rather than a channel number */
+        return !!(machines[m].jumpered_ecp_dma & dma);
     else
         return !!(machines[m].jumpered_ecp_dma & (1 << dma));
 }

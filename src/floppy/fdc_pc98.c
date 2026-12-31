@@ -163,8 +163,25 @@ pc98_fdc_density_for_drive(pc98_fdc_t *d, int is_2hd, unsigned drive)
      * per-drive latch is still honoured when 1.44 MB access is explicitly
      * requested, but normal 1 MB access works even if firmware never probes
      * the 3-mode extension port. */
-    if (drive < 2u && fdd_get_flags(d->fdc->fdd[drive]) && !fdd_is_525(d->fdc->fdd[drive]))
-        densel_polarity = !!d->fdc_3mode_144[drive];
+    /* On the VX the external pair always uses the 1 MB interface settings.
+     * A 3.5-inch NEC drive needs the 360 rpm DENSEL polarity independently
+     * of the internal FDE and 04BEh three-mode selection. */
+    const int vx_external = d->model == PC98_MODEL_VX && drive >= 2u && drive < 4u;
+    if (vx_external)
+        is_2hd = 1;
+
+    if (drive < 4u && fdd_get_flags(d->fdc->fdd[drive])) {
+        void *drive_state = d->fdc->fdd[drive];
+        if (fdd_is_525(drive_state)) {
+            /* Select the drive's logical HD input after its wiring inversion. */
+            if (d->model == PC98_MODEL_VX)
+                densel_polarity = !fdd_type_invert_densel(fdd_get_type(drive_state));
+        } else if (vx_external) {
+            densel_polarity = 0;
+        } else if (drive < 2u) {
+            densel_polarity = !!d->fdc_3mode_144[drive];
+        }
+    }
 
     d->fdc->rate     = is_2hd ? 0 : 2; /* 500 kbit/s : 250 kbit/s */
     d->fdc->bit_rate = is_2hd ? 500 : 250;
@@ -296,10 +313,11 @@ pc98_fdc_apply_core_route(pc98_fdc_t *d)
     fdc_set_dma_ch(d->fdc, bank ? 2 : 3);
 }
 
-/* Switch register read back at 94h (1MB) or CCh (640KB).  TYP0/TYP1 describe
- * the installed drive pairs; the VX's internal pair is 1MB/640KB dual-mode and
- * there is no external pair. NEC documents reading CCh READY after selecting
- * the unit with SENSE DRIVE STATUS (Hardware Technical Databook, §§8.2–8.3). */
+/* Switch register read back at 94h (1MB) or CCh (640KB). TYP0/TYP1 describe
+ * drive types, not presence. The VX's internal pair is 1MB/640KB dual-mode
+ * and its external pair is fixed at 1MB. NEC documents reading CCh READY
+ * after selecting the unit with SENSE DRIVE STATUS (Hardware Technical
+ * Databook, §§8.2–8.3). */
 static uint8_t
 pc98_fdc_switch_value(pc98_fdc_t *d, int port_640)
 {
@@ -309,7 +327,7 @@ pc98_fdc_switch_value(pc98_fdc_t *d, int port_640)
         v |= PC98_FDC_SW_640;
         if (d->fdc) {
             const int drive = real_drive(d->fdc, d->fdc->drive);
-            if (drive < 2 && fdd_is_ready(d->fdc->fdd[drive]))
+            if (drive < (d->model == PC98_MODEL_VX ? 4 : 2) && fdd_is_ready(d->fdc->fdd[drive]))
                 v |= PC98_FDC_SW_RDY;
         }
     }
@@ -403,6 +421,12 @@ pc98_fdc_motor_update(pc98_fdc_t *d)
     for (unsigned drive = 0; drive < 2u; drive++)
         fdd_set_motor_enable(d->fdc->fdd[drive],
                              on && fdd_get_flags(d->fdc->fdd[drive]));
+
+    /* The VX external pair has no 640KB MTON control. Reconcile its motors
+     * here too, after fdd_reset() has installed the drive timers. */
+    if (d->model == PC98_MODEL_VX)
+        for (unsigned drive = 2; drive < 4u; drive++)
+            fdd_set_motor_enable(d->fdc->fdd[drive], !!fdd_get_flags(d->fdc->fdd[drive]));
 }
 
 /* Both interfaces reset the uPD765 through bit 7 of their control register,
@@ -460,6 +484,8 @@ pc98_fdc_apply_ctrl(pc98_fdc_t *d, uint8_t val,
     uint8_t dor = 0x08u; /* DMA and interrupt requests enabled */
     if (d->motor_on)
         dor |= 0x30u;
+    if (d->model == PC98_MODEL_VX)
+        dor |= 0xc0u; /* The generic reset path also updates the external motor pins. */
 
     /* Cancel the physical command on its OLD IRQ/DMA route before dropping
      * the route pin.  Retargeting first leaves the old channel's DRQ asserted. */
@@ -591,25 +617,40 @@ pc98_fdc_seek_busy(const pc98_fdc_t *d)
     return busy;
 }
 
+static int
+pc98_fdc_busy(const pc98_fdc_t *d)
+{
+    return d->fdc_in_params || d->wrapper_seek_need || d->fdc_route_lock || (d->fdc->stat & 0x10u);
+}
+
+static void
+pc98_fdc_sis_irq(pc98_fdc_t *d, unsigned bank)
+{
+    /* A transfer may have discarded the queued completions. */
+    if (!d || !d->sis_q_n[bank])
+        return;
+
+    /* A command may have started since the READY poll. If we interrupt
+     * SENSE DRIVE STATUS, the PC-98 BIOS IRQ handler reads ST3 before the
+     * caller can and misses the media change. Keep the attention queued. */
+    if ((d->sis_q[bank][0][0] & 0xc0u) == 0xc0u && pc98_fdc_busy(d)) {
+        timer_set_delay_u64(&d->seek_irq_timer[bank], 500ULL * TIMER_USEC);
+        return;
+    }
+
+    picint(1u << (bank ? 11 : 10));
+}
+
 static void
 pc98_seek_irq_640_tick(void *priv)
 {
-    pc98_fdc_t *d = (pc98_fdc_t *) priv;
-
-    /* A transfer command can supersede an undrained synthetic seek queue.
-     * Do not let its old timer turn into a ghost IRQ after the queue has been
-     * discarded. */
-    if (d && d->sis_q_n[0])
-        picint(1u << 10);
+    pc98_fdc_sis_irq((pc98_fdc_t *) priv, 0);
 }
 
 static void
 pc98_seek_irq_1mb_tick(void *priv)
 {
-    pc98_fdc_t *d = (pc98_fdc_t *) priv;
-
-    if (d && d->sis_q_n[1])
-        picint(1u << 11);
+    pc98_fdc_sis_irq((pc98_fdc_t *) priv, 1);
 }
 
 /* The uPD765 interrupts with ST0 IC=11 when a drive's READY changes (data
@@ -651,7 +692,7 @@ pc98_fdc_ready_poll(void *priv)
     }
 
     /* Changes during a command are reported once the controller is idle. */
-    if (d->fdc_in_params || d->wrapper_seek_need || d->fdc_route_lock || (d->fdc->stat & 0x10u))
+    if (pc98_fdc_busy(d))
         return;
 
     /* A host swap ejects and inserts while paused, so READY may look

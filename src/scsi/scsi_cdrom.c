@@ -660,7 +660,7 @@ scsi_cdrom_update_request_length(scsi_cdrom_t *dev, int len, const int block_len
                 const double dlen     = ((double) dev->max_transfer_len) / ((double) block_len);
                 dev->max_transfer_len = ((uint16_t) floor(dlen)) * block_len;
             } else if ((dev->drv->bus_type == CDROM_BUS_ATAPI) && cdrom_drive_types[dev->drv->type].single_sector_pio) {
-                /* NECCDD.SYS expects a fresh DRQ after each sector on the early NEC 260. */
+                /* NEC_IDE.SYS and NECCDD.SYS expect a fresh DRQ for each CDR-260 sector. */
                 dev->max_transfer_len = block_len;
             } else {
                 /* Round it to the nearest 2048 bytes. */
@@ -1272,6 +1272,18 @@ scsi_cdrom_check_range(scsi_cdrom_t *dev, const int type, const int vendor_type)
     return 0;
 }
 
+/* ATAPI (SFF-8020i): READ CD with LBA FFFFFFFFh and only sub-channel
+   data selected polls the current playback position without stopping audio. */
+static int
+scsi_cdrom_is_current_subch(const uint8_t *cdb)
+{
+    return ((cdb[0] == GPCMD_READ_CD) || (cdb[0] == GPCMD_READ_CD_OLD) ||
+            (cdb[0] == GPCMD_PLAY_CD)) &&
+           (cdb[2] == 0xff) && (cdb[3] == 0xff) &&
+           (cdb[4] == 0xff) && (cdb[5] == 0xff) &&
+           (cdb[9] == 0x00) && ((cdb[10] & 0x07) != 0x00);
+}
+
 static int
 scsi_cdrom_read_data(scsi_cdrom_t *dev, const int msf, const int type, const int flags,
                      const int vendor_type)
@@ -1288,6 +1300,9 @@ scsi_cdrom_read_data(scsi_cdrom_t *dev, const int msf, const int type, const int
     else if (!scsi_cdrom_check_range(dev, type, vendor_type))
         ret = -1;
     else {
+        const int poll       = scsi_cdrom_is_current_subch(dev->current_cdb);
+        const int audio_read = dev->drv->audio_read;
+
         ret = 1;
         for (int i = 0; (i < num) && (ret > 0) && (dev->sector_len > 0); i++) {
             ret = cdrom_readsector_raw(dev->drv, dev->buffer + dev->buffer_pos,
@@ -1313,13 +1328,21 @@ scsi_cdrom_read_data(scsi_cdrom_t *dev, const int msf, const int type, const int
                 }
 
                 dev->sector_pos++;
-                dev->drv->seek_pos = dev->sector_pos;
+                if (!poll)
+                    dev->drv->seek_pos = dev->sector_pos;
 
                 dev->sector_len--;
                 dev->sectors_num++;
 
                 dev->buffer_pos += temp_len;
             }
+        }
+
+        if (poll) {
+            /* The disc plays on: the position stays that of the sound, not of the sector read here. */
+            dev->drv->audio_read    = audio_read;
+            dev->drv->cached_sector = -1;
+            dev->drv->subc_sector   = -1;
         }
     }
 
@@ -1504,6 +1527,23 @@ scsi_cdrom_swap_in_progress(const scsi_cdrom_t *dev)
     return ((tsc - dev->transition_start) < (((TIMER_USEC >> 16) * SCSI_CDROM_SWAP_US) >> 16));
 }
 
+/*
+   A disc swapped for another is reported as a drive without a disc first,
+   then as the UNIT ATTENTION condition, so that a host polling the drive
+   (Windows does for AutoPlay, every 4 seconds on 2000) sees the old disc go.
+   A host which doesn't poll would find the new disc already there. Drivers
+   which only look at the drive when it's accessed (XDVD2) take a drive
+   without a disc at that point as a read error, so go straight to the
+   UNIT ATTENTION condition if nothing was heard from the host for this long.
+ */
+#define SCSI_CDROM_POLL_US 5000000ULL
+
+static int
+scsi_cdrom_host_silent(const uint64_t since)
+{
+    return ((tsc - since) >= (((TIMER_USEC >> 16) * SCSI_CDROM_POLL_US) >> 16));
+}
+
 static void
 scsi_cdrom_insert(void *priv)
 {
@@ -1533,6 +1573,7 @@ scsi_cdrom_insert(void *priv)
         dev->drv->cd_status |= CD_STATUS_TRANSITION;
         dev->transition_start = tsc;
         dev->swap_hold        = dev->drv->swapped;
+        dev->host_silent      = scsi_cdrom_host_silent(dev->last_command);
         dev->drv->swapped     = 0;
         scsi_cdrom_log(dev->log, "Media transition\n");
     }
@@ -1568,6 +1609,8 @@ static int
 scsi_cdrom_pre_execution_check(scsi_cdrom_t *dev, const uint8_t *cdb)
 {
     int       ready;
+
+    dev->last_command = tsc;
 
     if ((cdb[0] != GPCMD_REQUEST_SENSE) && (dev->cur_lun == SCSI_LUN_USE_CDB) &&
         (cdb[1] & 0xe0)) {
@@ -1607,6 +1650,10 @@ scsi_cdrom_pre_execution_check(scsi_cdrom_t *dev, const uint8_t *cdb)
         ready = 1;
         goto skip_ready_check;
     }
+
+    if ((dev->drv->cd_status & CD_STATUS_TRANSITION) && !scsi_cdrom_swap_in_progress(dev) &&
+        (dev->host_silent || scsi_cdrom_host_silent(dev->transition_start)))
+        scsi_cdrom_insert((void *) dev);
 
     if (dev->drv->cd_status & CD_STATUS_TRANSITION) {
         if ((cdb[0] == GPCMD_TEST_UNIT_READY) || (cdb[0] == GPCMD_REQUEST_SENSE) ||
@@ -1750,12 +1797,15 @@ scsi_cdrom_reset(scsi_common_t *sc)
     scsi_cdrom_t *dev = (scsi_cdrom_t *) sc;
 
     if (dev != NULL) {
+        const int legacy_atapi = scsi_cdrom_on_ide(dev->drv) && cdrom_is_legacy_atapi(dev->drv->type);
+
         scsi_cdrom_rezero(dev);
-        dev->tf->status   = 0;
-        dev->callback     = 0.0;
+        /* The CDR-260 shares the IDE task file and resets with an ATA signature. */
+        dev->tf->status = legacy_atapi ? (READY_STAT | DSC_STAT) : 0;
+        dev->callback   = 0.0;
         scsi_cdrom_set_callback(dev);
         dev->tf->phase          = 1;
-        dev->tf->request_length = 0xeb14;
+        dev->tf->request_length = legacy_atapi ? 0 : 0xeb14;
         dev->packet_status      = PHASE_NONE;
         dev->unit_attention     = 0xff;
         dev->cur_lun            = SCSI_LUN_USE_CDB;
@@ -3509,10 +3559,11 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                                           (cdb[4] << 8) | cdb[5];
                     }
 
-                    if (((cdb[9] & 0xf8) == 0x08) || ((cdb[9] == 0x00) &&
-                        ((cdb[10] & 0x07) != 0x00))) {
-                        /* Illegal mode */
-                        scsi_cdrom_invalid_field(dev, cdb[9]);
+                    if (((cdb[9] & 0xf8) == 0x08) ||
+                        ((cdb[9] == 0x00) && (((cdb[10] & 0x07) == 0x03) ||
+                                              ((cdb[10] & 0x07) > 0x04)))) {
+                        /* Illegal mode or reserved sub-channel selection. */
+                        scsi_cdrom_invalid_field(dev, (cdb[9] == 0x00) ? cdb[10] : cdb[9]);
                         ret = 0;
                     } else if ((cdb[9] == 0x00) && ((cdb[10] & 0x07) == 0x00))
                         /*
@@ -3520,6 +3571,16 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                            non-data command.
                          */
                         dev->sector_len = 0;
+                    else if (!msf && scsi_cdrom_is_current_subch(cdb) && (dev->sector_len > 0)) {
+                        if (dev->drv->cd_status == CD_STATUS_PLAYING)
+                            dev->sector_pos = dev->drv->audio_handed ?
+                                              dev->drv->audio_sector : dev->drv->seek_pos;
+                        else {
+                            scsi_cdrom_error_common(dev, SENSE_ILLEGAL_REQUEST,
+                                                    ASC_PLAY_NOT_IN_PROGRESS, 0x00, 0x00000000);
+                            ret = 0;
+                        }
+                    }
                     break;
 
                 default:
@@ -3534,11 +3595,13 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     dev->packet_len = max_len * alloc_length;
                     scsi_cdrom_buf_alloc(dev, dev->packet_len);
 
-                    dev->drv->seek_diff = ABS((int) (pos - dev->sector_pos));
-                    dev->drv->seek_pos  = dev->sector_pos;
+                    if (!scsi_cdrom_is_current_subch(cdb)) {
+                        dev->drv->seek_diff = ABS((int) (pos - dev->sector_pos));
+                        dev->drv->seek_pos  = dev->sector_pos;
 
-                    /* Any of these commands stop the audio playing. */
-                    cdrom_stop(dev->drv);
+                        /* Any of these commands stop the audio playing. */
+                        cdrom_stop(dev->drv);
+                    }
 
                     if (dev->use_cdb_9 &&
                         ((dev->current_cdb[0] == GPCMD_READ_10) ||
@@ -3822,11 +3885,11 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 4;
                     b += 4;
 
-                    for (uint8_t i = 0; i < max_profiles; i++) {
+                    for (int i = 0; i < max_profiles; i++) {
                         b[0] = (local_profiles[i] >> 8) & 0xff;
                         b[1] = local_profiles[i] & 0xff;
 
-                        if (ret == (int)i)
+                        if (ret == i)
                             b[2] |= 1;
 
                         alloc_length += 4;

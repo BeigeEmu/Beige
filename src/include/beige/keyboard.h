@@ -348,6 +348,7 @@ extern void         kbc_at_handler(int set, uint16_t port, void *priv);
 extern void         kbc_at_set_irq(int num, uint16_t irq, void *priv);
 /* Beige: see kbc_at.c; NULL unless an OHCI routes the KBC's IRQs. */
 extern int        (*kbc_at_irq_gate)(uint16_t mask, int set);
+extern void         kbc_at_set_io_recovery(void *priv, uint8_t clocks);
 extern void         kbc_at_set_p2_write_hook(void *priv,
                                              void (*p2_write_hook)(void *priv,
                                                                    uint8_t old_p2,

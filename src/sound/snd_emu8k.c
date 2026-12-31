@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -5,6 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#ifdef _WIN32
+#    include <io.h>
+#else
+#    include <unistd.h>
+#endif
 #define _USE_MATH_DEFINES
 #include <math.h>
 #define HAVE_STDARG_H
@@ -2408,6 +2414,77 @@ int32_t old_pitch[32] = { 0 };
 int32_t old_cut[32]   = { 0 };
 int32_t old_vol[32]   = { 0 };
 #endif
+/* Whether a voice that has just run a sample repeats it until the next register
+   write, with only the address and the LFOs still moving. */
+static inline int
+emu8k_voice_is_steady(const emu8k_voice_t *voice, int render)
+{
+    const int vol = voice->vol_envelope.state;
+    const int mod = voice->mod_envelope.state;
+
+    if ((voice->volumeslide.last != voice->vtft_vol_target) || (render && voice->cvcf_curr_volume))
+        return 0;
+
+    return !voice->env_engine_on ||
+        (((vol == ENV_STOPPED) || (vol == ENV_SUSTAIN)) && ((mod == ENV_STOPPED) || (mod == ENV_SUSTAIN)) &&
+         !voice->fixed_lfo1_vibrato && !voice->fixed_lfo2_vibrato && !voice->fixed_lfo1_tremolo);
+}
+
+static inline void
+emu8k_lfo_skip(emu8k_mem_internal_t *count, int64_t speed, int32_t *delay_samples, int samples)
+{
+    const int delayed = (*delay_samples < samples) ? *delay_samples : samples;
+
+    *delay_samples -= delayed;
+    count->addr += (uint64_t) speed * (samples - delayed);
+    count->int_address &= 0xFFFF;
+}
+
+/* The oscillator's step of one sample. */
+static inline void
+emu8k_advance_voice(emu8k_voice_t *voice, uint64_t step)
+{
+    voice->addr.addr += step;
+    if (voice->addr.addr >= voice->loop_end.addr) {
+        voice->addr.int_address -= (voice->loop_end.int_address - voice->loop_start.int_address);
+        voice->addr.int_address &= EMU8K_MEM_ADDRESS_MASK;
+    }
+}
+
+/* Runs a steady voice for some samples. What the envelopes derive from the
+   LFOs is left to the sample after them. */
+static void
+emu8k_voice_skip(emu8k_voice_t *voice, int samples)
+{
+    const uint64_t step = (uint64_t) voice->cpf_curr_pitch << 18;
+
+    if (voice->env_engine_on) {
+        emu8k_lfo_skip(&voice->lfo1_count, voice->lfo1_speed, &voice->lfo1_delay_samples, samples);
+        emu8k_lfo_skip(&voice->lfo2_count, voice->lfo2_speed, &voice->lfo2_delay_samples, samples);
+    }
+
+    if (voice->loop_end.int_address == voice->loop_start.int_address) {
+        voice->addr.addr += samples * step;
+        voice->addr.int_address &= EMU8K_MEM_ADDRESS_MASK;
+        return;
+    }
+
+    while (samples > 0) {
+        if (voice->addr.addr < voice->loop_end.addr) {
+            /* The samples before the loop's end only add the step. */
+            const uint64_t room = voice->loop_end.addr - 1 - voice->addr.addr;
+            if ((samples * step) <= room) {
+                voice->addr.addr += samples * step;
+                return;
+            }
+            voice->addr.addr += (room / step) * step;
+            samples -= (int) (room / step);
+        }
+        emu8k_advance_voice(voice, step);
+        samples--;
+    }
+}
+
 static void /* AWE32Emu: one chunk; emu8k_update() below splits at state dump frames */
 emu8k_update_chunk(emu8k_t *emu8k, const int target)
 {
@@ -2797,17 +2874,19 @@ emu8k_update_chunk(emu8k_t *emu8k, const int target)
             -In programs that use the awe, they generally set the loop address as "loopaddress -1" to compensate for the above.
             (Note: I am already using address+1 in the interpolators so these things are already as they should.)
             */
-            emu_voice->addr.addr += ((uint64_t) emu_voice->cpf_curr_pitch) << 18;
-            if (emu_voice->addr.addr >= emu_voice->loop_end.addr) {
-                emu_voice->addr.int_address -= (emu_voice->loop_end.int_address - emu_voice->loop_start.int_address);
-                emu_voice->addr.int_address &= EMU8K_MEM_ADDRESS_MASK;
-            }
+            emu8k_advance_voice(emu_voice, (uint64_t) emu_voice->cpf_curr_pitch << 18);
 
             /* TODO: How and when are the target and current values updated */
             emu_voice->cpf_curr_pitch       = emu_voice->ptrx_pit_target;
             emu_voice->cvcf_curr_volume     = emu8k_vol_slide(&emu_voice->volumeslide, emu_voice->vtft_vol_target);
             emu_voice->cvcf_curr_filt_ctoff = emu_voice->vtft_filter_target;
             emu_voice->filt_oct_curr        = emu_voice->filt_oct_target; /* AWE32Emu */
+
+            /* A steady voice: only its last sample runs in full, for the registers it leaves. */
+            if ((pos + 2 < target) && emu8k_voice_is_steady(emu_voice, render)) {
+                emu8k_voice_skip(emu_voice, target - pos - 2);
+                pos = target - 2;
+            }
         }
 
         /* Update EMU voice registers. */
@@ -2880,7 +2959,17 @@ emu8k_state_dump_open(emu8k_t *emu8k)
     const char *step = getenv("EMU8K_STATE_STEP");
     emu8k->state_frame = 0;
     emu8k->state_step  = (step && atoi(step) > 0) ? atoi(step) : 4410;
-    emu8k->state_dump  = (path && *path) ? fopen(path, "w") : NULL;
+    emu8k->state_dump  = NULL;
+    if (!path || !*path)
+        return;
+
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return;
+
+    emu8k->state_dump = fdopen(fd, "w");
+    if (!emu8k->state_dump)
+        close(fd);
 }
 
 static void

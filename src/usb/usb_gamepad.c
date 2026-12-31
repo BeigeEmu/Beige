@@ -9,7 +9,7 @@
  *          USB joysticks, game pads and wheels: upstream 86Box's (its
  *          usb_hid.c, PR 10112), on our USB bus through usb_devbridge.c.
  *          Each pad goes on the port it is assigned in Settings > Ports >
- *          USB ("gamepad1", "gamepad2"). The joystick side is
+ *          USB ("gamepad1" to "gamepad4"). The joystick side is
  *          src/game/joystick_usb.c.
  *
  * Authors: skiretic, <skiretic@proton.me>
@@ -1563,6 +1563,32 @@ hid_pad_close(void *priv)
         .internal_name = "usb_gamepad_2",                      \
         .flags         = DEVICE_USB,                           \
         .local         = HID_PAD_LOCAL(model, 1),              \
+        .init          = hid_pad_init,                         \
+        .close         = hid_pad_close,                        \
+        .reset         = NULL,                                 \
+        .available     = NULL,                                 \
+        .speed_changed = NULL,                                 \
+        .force_redraw  = NULL,                                 \
+        .config        = NULL                                  \
+    };                                                         \
+    const device_t var##_3_device = {                          \
+        .name          = pad_name " (third pad)",              \
+        .internal_name = "usb_gamepad_3",                      \
+        .flags         = DEVICE_USB,                           \
+        .local         = HID_PAD_LOCAL(model, 2),              \
+        .init          = hid_pad_init,                         \
+        .close         = hid_pad_close,                        \
+        .reset         = NULL,                                 \
+        .available     = NULL,                                 \
+        .speed_changed = NULL,                                 \
+        .force_redraw  = NULL,                                 \
+        .config        = NULL                                  \
+    };                                                         \
+    const device_t var##_4_device = {                          \
+        .name          = pad_name " (fourth pad)",             \
+        .internal_name = "usb_gamepad_4",                      \
+        .flags         = DEVICE_USB,                           \
+        .local         = HID_PAD_LOCAL(model, 3),              \
         .init          = hid_pad_init,                         \
         .close         = hid_pad_close,                        \
         .reset         = NULL,                                 \

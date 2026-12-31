@@ -28,6 +28,7 @@
 #include <Path.h>
 #include <SeparatorView.h>
 #include <StringView.h>
+#include <TabView.h>
 #include <TextControl.h>
 #include <Window.h>
 
@@ -60,6 +61,7 @@ extern "C" {
 #include <beige/network.h>
 #include <beige/scsi.h>
 #include <beige/version.h>
+#include <beige/vid_pc98_wab.h>
 #ifdef USE_RTMIDI
 #    include <beige/midi_rtmidi.h>
 #endif
@@ -73,6 +75,8 @@ enum : uint32 {
     MSG_DC_BROWSE   = 'dcbr', /* "index": the file entry */
     MSG_DC_GENERATE = 'dcgn', /* "index": the MAC entry */
     MSG_DC_FILE     = 'dcfp', /* from the file panel, with "index" */
+    MSG_DC_SWITCH   = 'dcsw', /* an option with CONFIG_GROUP_SWITCH changed */
+    MSG_DC_TYPED    = 'dcty', /* "index": the name of a file was typed */
 };
 
 /* One row of the dialog: the config entry, its control and, once OK was
@@ -82,6 +86,13 @@ struct ConfigEntry {
     std::unique_ptr<Choice> choice;
     BCheckBox              *check = nullptr;
     BTextControl           *text  = nullptr;
+    BButton                *browse  = nullptr; /* CONFIG_FNAME */
+    BStringView            *warning = nullptr; /* CONFIG_FNAME with file_fits: below the file */
+    ConfigEntry            *group_switch = nullptr; /* the option with CONFIG_GROUP_SWITCH before it, on its page */
+    std::vector<int>        roms;      /* CONFIG_BIOS with bios_fits: those whose files are present */
+    int                     wanted = -1; /* and the one that was configured or chosen last */
+    bool                    unused = false; /* its switch has greyed it out */
+    std::string             last_file; /* CONFIG_FNAME: the name that was looked at last */
     std::vector<std::string> paths; /* CONFIG_SERPORT: the path of each pop-up value */
     std::string             selected; /* the current string value */
     int                     value = 0; /* the current int value */
@@ -316,6 +327,8 @@ private:
     void Build();
     void AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntry &e);
     void ApplyBiosLimits();
+    void ApplySwitches();
+    void SelectByFile(int32 index);
     void Browse(int32 index);
     void FileChosen(BMessage *message);
     bool Accept();
@@ -360,21 +373,62 @@ DeviceConfigWindow::Build()
     label->SetFont(be_bold_font);
     label->SetAlignment(B_ALIGN_CENTER);
     label->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    /* Wide enough for the title bar's text, its button and borders. */
+    label->SetExplicitMinSize(BSize(be_bold_font->StringWidth(Title()) + 40, B_SIZE_UNSET));
 
     BButton *ok     = new BButton("ok", "OK", new BMessage(MSG_DC_OK));
     BButton *cancel = new BButton("cancel", "Cancel", new BMessage(MSG_DC_CANCEL));
 
-    BLayoutBuilder::Grid<> grid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
-    int                    row = 0;
+    /* Each CONFIG_ADVANCED starts a page, as in Qt. Without one there are no tabs,
+       and no General page if the first option already starts another. */
+    struct Page {
+        std::string name;
+        BGridView  *view;
+        int         row;
+    };
+    std::vector<Page> pages;
+    const auto        add_page = [&pages](const char *title) {
+        pages.push_back({ title, new BGridView(title, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING), 0 });
+    };
 
-    for (ConfigEntry &e : state->entries)
-        AddConfig(grid, row, e);
+    ConfigEntry *group_switch = nullptr;
+
+    for (ConfigEntry &e : state->entries) {
+        const char *title = e.config->description;
+
+        if ((e.config->type & CONFIG_TYPE_MASK) == CONFIG_ADVANCED) {
+            add_page(((title != nullptr) && (title[0] != '\0')) ? title : "Advanced");
+            group_switch = nullptr;
+            continue;
+        }
+        if (pages.empty())
+            add_page("General");
+
+        BLayoutBuilder::Grid<> grid(pages.back().view);
+        e.group_switch = group_switch;
+        AddConfig(grid, pages.back().row, e);
+        if (e.config->type & CONFIG_GROUP_SWITCH)
+            group_switch = &e;
+    }
+    if (pages.empty())
+        add_page("General");
+
+    BView *options = pages[0].view;
+    if (pages.size() > 1) {
+        BTabView *tabs = new BTabView("tabs", B_WIDTH_FROM_LABEL);
+        for (Page &page : pages) {
+            page.view->GridLayout()->SetInsets(B_USE_DEFAULT_SPACING);
+            tabs->AddTab(page.view);
+            tabs->TabAt(tabs->CountTabs() - 1)->SetLabel(page.name.c_str());
+        }
+        options = tabs;
+    }
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(label)
         .Add(new BSeparatorView(B_HORIZONTAL))
-        .Add(grid.View())
+        .Add(options)
         .Add(new BSeparatorView(B_HORIZONTAL))
         .AddGroup(B_HORIZONTAL)
             .AddGlue()
@@ -384,6 +438,7 @@ DeviceConfigWindow::Build()
 
     SetDefaultButton(ok);
     ApplyBiosLimits();
+    ApplySwitches();
 }
 
 void
@@ -394,12 +449,14 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
     const float            wide   = be_plain_font->StringWidth("M") * 24;
     const int32            index  = (int32) (&e - state->entries.data());
 
-    switch (config->type) {
+    const uint32           changed = (config->type & CONFIG_GROUP_SWITCH) ? (uint32) MSG_DC_SWITCH : (uint32) MSG_DC_IGNORE;
+
+    switch (config->type & ~CONFIG_UI_MASK) {
         default:
             return;
 
         case CONFIG_BINARY:
-            e.check = new BCheckBox(config->name, config->description, nullptr);
+            e.check = new BCheckBox(config->name, config->description, new BMessage(changed));
             e.check->SetValue(e.value > 0 ? B_CONTROL_ON : B_CONTROL_OFF);
             grid.Add(e.check, 1, row);
             break;
@@ -429,7 +486,7 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
         case CONFIG_SELECTION:
         case CONFIG_HEX16:
         case CONFIG_HEX20:
-            e.choice.reset(new Choice(config->name, label.c_str(), MSG_DC_IGNORE));
+            e.choice.reset(new Choice(config->name, label.c_str(), changed));
             for (const device_config_selection_t *sel = config->selection;
                  (sel->description != nullptr) && (sel->description[0] != '\0'); ++sel)
                 e.choice->Add(sel->description, sel->value);
@@ -452,17 +509,24 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
                 int rows    = 0;
                 int current = -1;
                 int q       = 0;
+                bool with_files = false;
                 for (const device_config_bios_t *bios = config->bios;
                      (bios->name != nullptr) && (bios->internal_name != nullptr) && (bios->name[0] != '\0')
                      && (bios->internal_name[0] != '\0') && (bios->files_no != 0);
                      ++bios, ++q) {
                     int p = 0;
+                    with_files |= (bios->files_no > 0);
                     for (int d = 0; d < bios->files_no; d++)
                         p += !!rom_present(const_cast<char *>(bios->files[d]));
                     if ((bios->files_no == -1) || (p == bios->files_no)) {
                         e.choice->Add(bios->name, q);
-                        if ((current == -1) || (e.selected == bios->internal_name))
+                        e.roms.push_back(q);
+                        /* Not a "none" at the end in place of one whose files are missing. */
+                        if ((e.selected == bios->internal_name)
+                            || ((current == -1) && ((bios->files_no > 0) || !with_files)))
                             current = q;
+                        if (e.selected == bios->internal_name)
+                            e.wanted = q;
                         rows++;
                     }
                 }
@@ -470,6 +534,13 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
                 if (rows == 0) {
                     e.choice.reset();
                     return;
+                }
+                if (current == -1) {
+                    /* The pop-up always shows one, so say that it is no choice yet. */
+                    e.choice->Clear();
+                    e.choice->Add("(files missing)", -1);
+                    for (int rom : e.roms)
+                        e.choice->Add(config->bios[rom].name, rom);
                 }
                 e.choice->Select(current);
                 state->bios = &e;
@@ -497,16 +568,47 @@ DeviceConfigWindow::AddConfig(BLayoutBuilder::Grid<> &grid, int &row, ConfigEntr
                 msg->AddInt32("index", index);
                 e.text = new BTextControl(config->name, label.c_str(), e.selected.c_str(), nullptr);
                 e.text->TextView()->SetExplicitMinSize(BSize(wide, B_SIZE_UNSET));
-                BButton *browse = new BButton("browse", "Browse" B_UTF8_ELLIPSIS, msg);
+                e.last_file = e.selected;
+                if ((config->value_of_file != nullptr) || (config->file_fits != nullptr)) {
+                    BMessage *typed = new BMessage(MSG_DC_TYPED);
+                    typed->AddInt32("index", index);
+                    e.text->SetMessage(typed);
+                }
+                e.browse = new BButton("browse", "Browse" B_UTF8_ELLIPSIS, msg);
                 grid.Add(e.text->CreateLabelLayoutItem(), 0, row)
                     .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING, 1, row)
                         .Add(e.text->CreateTextViewLayoutItem())
-                        .Add(browse)
+                        .Add(e.browse)
                     .End();
+                if (config->file_fits != nullptr) {
+                    e.warning = new BStringView("warning", "");
+                    e.warning->SetHighUIColor(B_FAILURE_COLOR);
+                    grid.Add(e.warning, 1, ++row);
+                }
                 break;
             }
 
         case CONFIG_STRING:
+            if ((state->device == &pc98_wab_device) && !strcmp(config->name, "model")) {
+                /* The board models by name; the A2 is for the A-MATE machines only. */
+                const pc98_wab_model_t *selected = pc98_wab_get_model(e.selected.c_str());
+                const bool              has_a2   = pc98_wab_supports_a2(SettingsPage::CurrentMachine());
+                int                     current  = 0;
+
+                e.choice.reset(new Choice(config->name, label.c_str(), MSG_DC_IGNORE));
+                for (const pc98_wab_model_t *model = pc98_wab_models; model->device != nullptr; model++) {
+                    if ((model->device == &pc9821a_e11_device) && !has_a2)
+                        continue;
+                    const int32 value = (int32) e.paths.size();
+                    e.paths.push_back(model->device->internal_name);
+                    e.choice->Add(model->description, value);
+                    if ((model == selected) || ((model->device == &pc98_wab_b3_device) && (selected->device == &pc9821a_e11_device) && !has_a2))
+                        current = value;
+                }
+                e.choice->Select(current);
+                grid.AddMenuField(e.choice->field, 0, row);
+                break;
+            }
             e.text = new BTextControl(config->name, label.c_str(), e.selected.c_str(), nullptr);
             e.text->TextView()->SetExplicitMinSize(BSize(be_plain_font->StringWidth("M") * 12, B_SIZE_UNSET));
             grid.AddTextControl(e.text, 0, row);
@@ -638,6 +740,86 @@ DeviceConfigWindow::ApplyBiosLimits()
     }
 }
 
+/* What the options with CONFIG_GROUP_SWITCH leave to the ones after them (Qt's
+   GreyOutRest, FilterRoms and WarnOfFile; here both kinds are only greyed out). */
+void
+DeviceConfigWindow::ApplySwitches()
+{
+    for (ConfigEntry &e : state->entries) {
+        const ConfigEntry *sw = e.group_switch;
+        if (sw == nullptr)
+            continue;
+
+        const int32 value = (sw->check != nullptr) ? (sw->check->Value() == B_CONTROL_ON)
+                                                   : (sw->choice ? sw->choice->Value(sw->value) : 0);
+        const bool  known = (sw->check != nullptr) || (sw->choice && sw->choice->Has(value));
+        const bool  used  = known && ((value != 0) != !!(e.config->type & CONFIG_GROUP_OTHER));
+
+        e.unused = !used;
+
+        /* Only the ROMs that go with the choice. If the wanted one is not among
+           them, the default, or else the first that has files. */
+        if (e.choice && (e.config->type == CONFIG_BIOS) && (e.config->bios_fits != nullptr)) {
+            int current    = -1;
+            int by_default = -1;
+            int first      = -1;
+
+            e.choice->Clear();
+            for (int rom : e.roms) {
+                const device_config_bios_t &bios = e.config->bios[rom];
+
+                if (known && !e.config->bios_fits(value, bios.internal_name))
+                    continue;
+                if (rom == e.wanted)
+                    current = rom;
+                if (!strcmp(e.config->default_string, bios.internal_name))
+                    by_default = rom;
+                if ((first == -1) && (bios.files_no > 0))
+                    first = rom;
+            }
+            if (current == -1)
+                current = (by_default != -1) ? by_default : first;
+            if (current == -1)
+                e.choice->Add("(files missing)", -1);
+            for (int rom : e.roms) {
+                if (!known || e.config->bios_fits(value, e.config->bios[rom].internal_name))
+                    e.choice->Add(e.config->bios[rom].name, rom);
+            }
+            e.choice->Select(current);
+        }
+
+        if (e.choice)
+            e.choice->SetEnabled(used);
+        if (e.check != nullptr)
+            e.check->SetEnabled(used);
+        if (e.text != nullptr)
+            e.text->SetEnabled(used);
+        if (e.browse != nullptr)
+            e.browse->SetEnabled(used);
+        if (e.warning != nullptr)
+            e.warning->SetText((used && !e.config->file_fits(value, e.text->Text())) ? "This file is not for the selected model." : "");
+    }
+}
+
+/* Choosing a file selects what it is for in the switch, if that shows. */
+void
+DeviceConfigWindow::SelectByFile(int32 index)
+{
+    if ((index < 0) || (index >= (int32) state->entries.size()) || (state->entries[index].text == nullptr))
+        return;
+
+    ConfigEntry      &e    = state->entries[index];
+    const std::string name = e.text->Text();
+
+    if ((e.group_switch != nullptr) && e.group_switch->choice && (e.config->value_of_file != nullptr) && (name != e.last_file)) {
+        const int value = e.config->value_of_file(name.c_str());
+        if ((value >= 0) && e.group_switch->choice->Has(value))
+            e.group_switch->choice->Select(value);
+    }
+    e.last_file = name;
+    ApplySwitches();
+}
+
 void
 DeviceConfigWindow::Browse(int32 index)
 {
@@ -692,6 +874,7 @@ DeviceConfigWindow::FileChosen(BMessage *message)
 
     if (path.InitCheck() == B_OK)
         state->entries[index].text->SetText(path.Path());
+    SelectByFile(index);
 }
 
 /* Reads every control into its entry; false (and nothing kept) when a
@@ -704,7 +887,7 @@ DeviceConfigWindow::Accept()
             e.result_int = (e.check->Value() == B_CONTROL_ON) ? 1 : 0;
         else if (e.choice) {
             e.result_int = e.choice->Value((e.config->type == CONFIG_BIOS) ? -1 : e.value);
-            if (e.config->type == CONFIG_SERPORT)
+            if ((e.config->type == CONFIG_SERPORT) || (e.config->type == CONFIG_STRING))
                 e.result_str = ((e.result_int >= 0) && (e.result_int < (int32) e.paths.size()))
                     ? e.paths[e.result_int] : e.selected;
         } else if (e.text != nullptr) {
@@ -741,7 +924,19 @@ DeviceConfigWindow::MessageReceived(BMessage *message)
             break;
 
         case MSG_DC_BIOS:
+            for (ConfigEntry &e : state->entries) {
+                if (e.choice && (e.config->type == CONFIG_BIOS) && !e.unused && (e.choice->Value(-1) >= 0))
+                    e.wanted = e.choice->Value(-1);
+            }
             ApplyBiosLimits();
+            break;
+
+        case MSG_DC_SWITCH:
+            ApplySwitches();
+            break;
+
+        case MSG_DC_TYPED:
+            SelectByFile(message->GetInt32("index", -1));
             break;
 
         case MSG_DC_BROWSE:
@@ -859,7 +1054,7 @@ haiku_device_configure(BWindow *parent, const device_t *device, int instance)
         if ((e.check == nullptr) && !e.choice && (e.text == nullptr))
             continue;
 
-        switch (e.config->type) {
+        switch (e.config->type & ~CONFIG_UI_MASK) {
             case CONFIG_BINARY:
             case CONFIG_SPINNER:
             case CONFIG_MIDI_OUT:
@@ -887,7 +1082,8 @@ haiku_device_configure(BWindow *parent, const device_t *device, int instance)
                 break;
 
             case CONFIG_BIOS:
-                if ((state.bios_rows > 0) && (e.result_int >= 0)) {
+                /* Greyed out by its switch, it is not a choice. */
+                if ((state.bios_rows > 0) && (e.result_int >= 0) && !e.unused) {
                     const char *bios_name = e.config->bios[e.result_int].internal_name;
                     if (e.selected != bios_name) {
                         config_set_string(section, name, const_cast<char *>(bios_name));

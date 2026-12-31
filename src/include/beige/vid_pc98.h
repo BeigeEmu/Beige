@@ -76,6 +76,7 @@ typedef struct pc98_video_t {
     uint8_t pegc_palette_index;
     uint8_t pegc_palette[256][3]; /* indexed RGB, 8 bits per component */
     bool    has_pegc;
+    bool    has_pegc_planar;
     bool    pegc_palette_active;
     bool    pegc_packed_mode;
     bool    pegc_linear_enabled;
@@ -112,13 +113,12 @@ typedef struct pc98_video_t {
     pc98_model_t model;
 } pc98_video_t;
 
-void pc98_video_init(pc98_video_t *v);
+void pc98_video_init(pc98_video_t *v, pc98_model_t model);
 void pc98_video_destroy(pc98_video_t *v);
 void pc98_video_reset(pc98_video_t *v);
 
-/* Install FONT.ROM together with MAME's assembled 0x80000-byte raw Kanji
- * region (24256c-x01.bin through x04).  The raw ROMs provide JIS symbol,
- * hiragana and katakana rows that are not present in FONT.ROM alone. */
+/* The VX/DA use the assembled 24256C ROMs for CG rows 01h-07h.
+ * Pass NULL for a complete PC-9821 font dump. */
 int pc98_video_install_font_set(pc98_video_t *v, const uint8_t *dump, size_t size,
                                 const uint8_t *raw_kanji, size_t raw_size);
 
@@ -184,7 +184,7 @@ void     pc98_pegc_vram_write32(pc98_video_t *v, uint32_t off, uint32_t val);
 uint8_t  pc98_video_ext2_ff_in(const pc98_video_t *v);
 void     pc98_video_ext2_ff_out(pc98_video_t *v, uint8_t data);
 
-/* Helpers exposed for unit testing and a future Beige memory-map wrapper. */
+/* EGC raster operations and VRAM bus cycles. */
 uint16_t pc98_egc_rop(uint8_t truth, uint16_t src, uint16_t pat, uint16_t dst);
 enum { PC98_VRAM_READ  = 1,
        PC98_VRAM_WRITE = 2 };

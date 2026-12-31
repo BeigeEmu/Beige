@@ -194,6 +194,22 @@ int vinput_field_lines(const vinput_t *vin) { (void) vin; return 0; }
 double vinput_field_period(const vinput_t *vin) { (void) vin; return 1.0; }
 void vinput_next_field(vinput_t *vin) { (void) vin; }
 const uint8_t *vinput_line(const vinput_t *vin, int line) { (void) vin; (void) line; return NULL; }
+const uint8_t *vinput_line_hum(const vinput_t *vin, int line, uint8_t *buf) { (void) vin; (void) line; (void) buf; return NULL; }
+vinput_t *vinput_init_port(int pal) { (void) pal; return NULL; }
+vinput_src_t *vinput_src_open(const char *url, int pal) { (void) url; (void) pal; return NULL; }
+void vinput_src_close(vinput_src_t *src) { (void) src; }
+void *saa711x_init(void *i2c, int type) { (void) i2c; (void) type; return NULL; }
+int saa711x_gpsw(void *priv) { (void) priv; return 0; }
+int saa711x_input_svideo(void *priv) { (void) priv; return 0; }
+int saa7110_width(void *priv) { (void) priv; return 0; }
+void saa7110_line(void *priv, const uint8_t *src, uint8_t *dst) { (void) priv; (void) src; (void) dst; }
+tv_module_t *tv_module_init(const char *name, struct vinput_t *vin, int plan, const char *chan_file, int aout) { (void) name; (void) vin; (void) plan; (void) chan_file; (void) aout; return NULL; }
+void tv_module_close(tv_module_t *m) { (void) m; }
+void tv_module_reset(tv_module_t *m) { (void) m; }
+void tv_module_update(tv_module_t *m, int input) { (void) m; (void) input; }
+void tv_module_add_tuner(tv_module_t *m, void *i2c, uint8_t addr, int type) { (void) m; (void) i2c; (void) addr; (void) type; }
+void tv_module_set_audio_proc(tv_module_t *m, tv_audio_proc_t fn, void *priv) { (void) m; (void) fn; (void) priv; }
+void tv_module_set_socket(tv_module_t *m, int input, struct vinput_src_t *src) { (void) m; (void) input; (void) src; }
 void *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
 void saa711x_close(void *priv) { (void) priv; }
 void saa711x_reset(void *priv) { (void) priv; }
@@ -422,6 +438,7 @@ pll(int m, int n, int r)
     } else
         seq(0x12, n | (r << 5));
     seq(0x13, m);
+    seq(0x15, 0x02); /* load it, and keep doing so */
 }
 
 static double
@@ -719,6 +736,34 @@ test_formats(void)
     }
 }
 
+/* CR3A bit 4 selects the enhanced modes by itself: the same pictures whatever GR05 bits 5-6 say, and it
+   leaves GR05 alone. */
+static void
+test_enhanced_gr05(void)
+{
+    static const uint8_t gr05[] = { 0x00, 0x10, 0x40 };
+    char                 what[64];
+
+    BOTH(pll(40, 3, 1));
+    for (unsigned g = 0; g < sizeof(gr05); g++) {
+        for (unsigned f = 0; f < 3; f += 2) { /* 8 and 16 bpp */
+            const int bpp = fmts[f].bpp;
+            const int off = (640 * bytes_of(bpp) + 64) / 8;
+
+            snprintf(what, sizeof(what), "%d bpp, GR05 %02x", bpp, gr05[g]);
+            BOTH(set_mode(byte_dclk(bpp) ? 2 : 1, off, 0x100, fmts[f].cr67, 0));
+            BOTH(crtc(0x3a, 0x00));
+            BOTH(gdc(5, gr05[g]));
+            BOTH(crtc(0x3a, 0x10));
+            CHECK(sv->gdcreg[5] == gr05[g], "GR05 after CR3A: %02x, not %02x", sv->gdcreg[5], gr05[g]);
+            run_frames(2);
+            compare_old(what, 0.0);
+            picture(bpp, 0x400, (uint32_t) off * 8, 640, 480, what);
+        }
+    }
+    BOTH(gdc(5, 0x40));
+}
+
 /* CR43 bit 7: a character clock of 16 DCLKs (at 8 bpp: 16 pixels); the GX2's and MX's SR18 bit 7:
    two pixels a DCLK at 8 bpp. */
 static void
@@ -768,6 +813,22 @@ test_wide_clocks(void)
         BOTH(seq(0x15, 0x00));
         BOTH(crtc(0x67, 0x00));
     }
+}
+
+/* SR15 bit 4 without SR18 bit 7: half the pixel rate, so a line takes twice as long. */
+static void
+test_dclk_div2(void)
+{
+    const double hz = pll_hz(40, 3, 1);
+
+    BOTH(pll(40, 3, 1));
+    BOTH(set_mode(1, 80, 0, 0x00, 0));
+    BOTH(seq(0x15, 0x10));
+    run_frames(2);
+    compare_old("SR15 bit 4", book_line(100, 8, (v->chip == S3_TRIO3D2X) ? hz : (hz / 2.0)));
+    BOTH(seq(0x15, 0x00));
+    run_frames(1);
+    compare_old("SR15 bit 4 off", book_line(100, 8, hz));
 }
 
 /* The start address (CR0C, CR0D, CR31 bits 4-5, CR51 bits 0-1, CR69) and the offset's bits 8-9
@@ -1895,6 +1956,188 @@ test_vga(void)
     CHECK(!((vgacore_t *) main3->svga.vgacore)->ext.no_border, "CR33 bit 5 clear: no border");
 }
 
+/* The locks of the VGA's registers (CR33 bits 1, 4 and 6, CR35 bits 4 and 5), the bank and display
+   start fields that override each other, and the VGA window under GR06, CR31 and 3C3h. All of it on
+   the core the card runs on. */
+static void
+test_vga_side(void)
+{
+    const int locks = v->chip != S3_TRIO3D2X;
+    uint8_t   old[0x19];
+    uint8_t   ar3;
+
+    unlock();
+    crtc(0x33, 0x00);
+    crtc(0x35, 0x00);
+    crtc(0x11, 0x00);
+    for (int i = 0; i <= 0x18; i++)
+        old[i] = crtc_in(i);
+
+    /* CR35 bit 5: the horizontal timing (not CR1 on the GX2 and the MX); bit 4: the vertical one. */
+    crtc(0x35, 0x30);
+    for (int i = 0; i <= 0x18; i++) {
+        static const uint8_t vert[0x19] = { [0x06] = 0xff, [0x07] = 0xad, [0x09] = 0x20, [0x10] = 0xff,
+                                            [0x11] = 0x0f, [0x15] = 0xff, [0x16] = 0xff, [0x17] = 0x04 };
+        uint8_t              lock = (i <= 5) ? 0xff : vert[i];
+        const uint8_t        w    = old[i] ^ ((i == 0x11) ? 0x7f : 0xff);
+
+        if (!locks || ((i == 1) && gx2core()))
+            lock = 0x00;
+        crtc(i, w);
+        CHECK(crtc_in(i) == ((old[i] & lock) | (w & ~lock)), "CR%02X locked: %02x, was %02x, written %02x", i, crtc_in(i), old[i], w);
+        crtc(0x35, 0x00);
+        crtc(i, old[i]);
+        CHECK(crtc_in(i) == old[i], "CR%02X unlocked: %02x", i, crtc_in(i));
+        crtc(0x35, 0x30);
+    }
+    crtc(0x35, 0x00);
+
+    /* CR33 bit 1 frees bits 1 and 6 of CR7 from CR11 bit 7. */
+    crtc(0x07, 0x00);
+    crtc(0x11, 0x80);
+    crtc(0x07, 0xff);
+    CHECK(crtc_in(0x07) == 0x10, "CR7 under CR11 bit 7: %02x", crtc_in(0x07));
+    crtc(0x33, 0x02);
+    crtc(0x07, 0xff);
+    CHECK(crtc_in(0x07) == (locks ? 0x52 : 0x10), "CR7 with CR33 bit 1: %02x", crtc_in(0x07));
+    crtc(0x33, 0x00);
+    crtc(0x07, 0x00);
+    CHECK((crtc_in(0x07) & 0x42) == (locks ? 0x42 : 0x00), "CR7 protected again: %02x", crtc_in(0x07));
+    crtc(0x11, 0x00);
+    crtc(0x07, old[0x07]);
+    crtc(0x11, old[0x11]);
+
+    /* CR33 bit 4 locks the DAC, bit 6 the palette: a locked write still turns the flip-flop. */
+    out(0x3c6, 0xff);
+    crtc(0x33, 0x10);
+    out(0x3c6, 0x0f);
+    CHECK(in(0x3c6) == (locks ? 0xff : 0x0f), "the DAC mask locked: %02x", in(0x3c6));
+    crtc(0x33, 0x00);
+    out(0x3c6, 0xff);
+    attr(3, 0x15);
+    crtc(0x33, 0x40);
+    attr(3, 0x2a);
+    ar3 = sv->attrregs[3];
+    CHECK(ar3 == (locks ? 0x15 : 0x2a), "AR03 locked: %02x", ar3);
+    in(0x3da);
+    out(0x3c0, 0x03);
+    out(0x3c0, 0x2a);
+    out(0x3c0, 0x33); /* an index: overscan is AR11, with bit 5 */
+    out(0x3c0, 0x00);
+    CHECK((sv->attraddr & 0x1f) == 0x13, "the flip-flop after a locked write: index %02x", sv->attraddr);
+    crtc(0x33, 0x00);
+    attr(3, 3);
+
+    /* CR31 bit 0 at 0: no bank. CR6A over CR35 and CR51. */
+    seq(4, 0x0e);
+    gdc(6, 0x05);
+    crtc(0x31, 0x08);
+    crtc(0x35, 0x05);
+    CHECK(sv->write_bank == (locks ? 0u : 0x50000u), "the bank with CR31 bit 0 clear: %x", sv->write_bank);
+    crtc(0x31, 0x09);
+    CHECK(sv->write_bank == 0x50000u, "the bank from CR35: %x", sv->write_bank);
+    crtc(0x6a, 0x03);
+    CHECK((sv->write_bank == 0x30000u) && (sv->read_bank == 0x30000u), "the bank from CR6A: %x", sv->write_bank);
+    crtc(0x6a, 0x00);
+    crtc(0x35, 0x00);
+
+    /* The start address: CR69, or with it 0 CR31 bits 4-5 and CR51 bits 0-1. Each keeps what was written. */
+    crtc(0x31, 0x18);
+    crtc(0x51, 0x02);
+#define START_HI() (legacy ? (sv->memaddr_latch >> 16) : (((vgacore_t *) sv->vgacore)->ext.start_hi >> 16))
+    crtc(0x67, 0x00);
+    svga_recalctimings(sv);
+    CHECK(START_HI() == 0x9, "the start from CR31 and CR51: %x", START_HI());
+    crtc(0x69, 0x02);
+    CHECK(START_HI() == 0x2, "the start from CR69: %x", START_HI());
+    CHECK((crtc_in(0x31) == 0x18) && (crtc_in(0x51) == 0x02), "CR31 %02x, CR51 %02x", crtc_in(0x31), crtc_in(0x51));
+    crtc(0x31, 0x08);
+    crtc(0x51, 0x00);
+    CHECK((START_HI() == 0x2) && (crtc_in(0x69) == 0x02), "CR69 kept: %x, %02x", START_HI(), crtc_in(0x69));
+    crtc(0x69, 0x00);
+    CHECK(START_HI() == 0x0, "the start at 0: %x", START_HI());
+#undef START_HI
+
+    /* CR31 bit 3: A0000h, whatever GR06 and the RAM enable's writes say. */
+    gdc(6, 0x0e);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000) && (sv->mapping.size == 0x10000), "the window with CR31 bit 3: %x", sv->mapping.base);
+    out(0x3c2, 0x2d);
+    out(0x3c2, 0x2f);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the window after 3C2h: %x", sv->mapping.base);
+    crtc(0x31, 0x00);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "the window from GR06: %x", sv->mapping.base);
+    /* The old memory-mapped registers at A0000h leave the text window alone, and take the graphics one. */
+    crtc(0x53, 0x10);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "the text window beside MMIO");
+    gdc(6, 0x05);
+    CHECK(!sv->mapping.enable && v->mmio_mapping.enable && (v->mmio_mapping.base == 0xa0000), "MMIO over the graphics window");
+    crtc(0x53, 0x08);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the graphics window back");
+
+    /* 3C3h: the ViRGE and the VX turn the VGA off with it. */
+    out(0x3c3, 0x00);
+    if ((v->chip == S3_VIRGE) || (v->chip == S3_VIRGEVX)) {
+        CHECK(!(in(0x3c3) & 0x01) && !sv->mapping.enable, "the VGA off");
+        gdc(6, 0x0e);
+        gdc(6, 0x05);
+        CHECK(!sv->mapping.enable, "GR06 with the VGA off");
+    } else
+        CHECK(sv->mapping.enable, "3C3h on a card without it");
+    out(0x3c3, 0x01);
+    CHECK(sv->mapping.enable && (sv->mapping.base == 0xa0000), "the VGA back on");
+}
+
+/* The clocks of the standard modes as the BIOSes program them: Misc Output 3-2 = 11b, SR12 and SR13, and SR15 bit 1
+   held, or a pulse of bit 5 before or after the clock is selected; then back to the two VGA clocks. */
+static void
+test_mode_clocks(void)
+{
+    /* 25.2, 28.3, 31.5, 36, 40, 44.9, 50, 65, 75, 78.75, 94.5, 108 and 135 MHz, about: M, N, R */
+    static const uint8_t sets[][3] = {
+        { 95, 4, 3 }, { 77, 3, 3 }, { 64, 3, 2 }, { 8, 2, 0 }, { 43, 2, 2 }, { 23, 2, 1 }, { 40, 1, 2 },
+        { 107, 4, 2 }, { 40, 2, 1 }, { 20, 2, 0 }, { 64, 3, 1 }, { 28, 2, 0 }, { 64, 5, 0 }
+    };
+    char what[64];
+
+#define DOT(s) ((s)->vgacore ? ((vgacore_t *) (s)->vgacore)->dot_clock : (cpuclock * 4294967296.0 / (double) (s)->clock))
+#define DOT_IS(hz)                                                                                                        \
+    do {                                                                                                                  \
+        CHECK(fabs(DOT(sv) - (hz)) <= ((hz) * 0.001), "%s: the dot clock is %.0f Hz, not %.0f", what, DOT(sv), (hz));       \
+        if (twin)                                                                                                         \
+            CHECK(fabs(DOT(&twin->svga) - (hz)) <= ((hz) * 0.001), "%s: the old code's is %.0f Hz", what, DOT(&twin->svga)); \
+    } while (0)
+    BOTH(seq(0x08, 0x06); seq(0x14, 0x00); seq(0x18, 0x00); seq(0x15, 0x00));
+    for (int way = 0; way < 3; way++) {
+        for (unsigned i = 0; i < sizeof(sets) / sizeof(sets[0]); i++) {
+            const int    m  = sets[i][0];
+            const int    n  = sets[i][1];
+            const int    r  = sets[i][2];
+            const double hz = ((double) (m + 2) / ((double) (n + 2) * (double) (1 << r))) * 14318184.0;
+
+            snprintf(what, sizeof(what), "way %d, SR12/13 for %.2f MHz", way, hz / 1000000.0);
+            if (way < 2)
+                BOTH(out(0x3c2, 0x2f));
+            BOTH(seq(0x12, (gx2core() || (v->chip == S3_TRIO3D2X)) ? (n | ((r & 3) << 6)) : (n | (r << 5))); if (gx2core()) seq(0x29, 0); seq(0x13, m));
+            if (way == 0)
+                BOTH(seq(0x15, 0x02));
+            else
+                BOTH(seq(0x15, 0x20); seq(0x15, 0x00));
+            if (way == 2)
+                BOTH(out(0x3c2, 0x2f));
+            DOT_IS(hz);
+            /* The VGA modes: 28.322 and 25.175 MHz. */
+            snprintf(what, sizeof(what), "way %d, the VGA clocks after %.2f MHz", way, hz / 1000000.0);
+            BOTH(out(0x3c2, 0x27); if (way) { seq(0x15, 0x20); seq(0x15, 0x00); });
+            DOT_IS(28322000.0);
+            BOTH(out(0x3c2, 0x23); if (way) { seq(0x15, 0x20); seq(0x15, 0x00); });
+            DOT_IS(25175000.0);
+        }
+        BOTH(seq(0x15, 0x00));
+    }
+#undef DOT_IS
+#undef DOT
+}
+
 /* A reset puts the registers back; the core draws from them as they are then. */
 static void
 test_reset(void)
@@ -1970,12 +2213,20 @@ main(int argc, char **argv)
         test_io_map();
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        test_mode_clocks();
+        test_vga_side();
+        if (twin) {
+            use(main3);
+            setup_regs();
+        }
         test_banks();
         test_linear();
         if (!legacy) {
             test_formats();
+            test_enhanced_gr05();
             fill_vram();
             test_wide_clocks();
+            test_dclk_div2();
             test_start();
             test_interlace();
             test_ext_counts();

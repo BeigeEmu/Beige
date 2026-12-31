@@ -14,6 +14,7 @@ char            cassette_fname[MAX_IMAGE_PATH_LEN], cassette_mode[512];
 char           *cassette_image_history[CASSETTE_IMAGE_HISTORY];
 unsigned long   cassette_pos, cassette_srate;
 int             cassette_enable, cassette_append, cassette_pcm, cassette_ui_writeprot;
+int             headless;
 char            cart_fns[CART_NUM][MAX_IMAGE_PATH_LEN];
 char           *cart_image_history[CART_NUM][CART_IMAGE_HISTORY];
 
@@ -36,6 +37,10 @@ const device_t lpt_epia_device = { 0 };
 const device_t lpt_bpck_device = { 0 };
 const device_t lpt_frpw_device = { 0 };
 const device_t lpt_friq_device = { 0 };
+
+/* Nor is any machine here a Mindset. */
+int machine_is_mindset(int m) { (void) m; return 0; }
+int mindset_sasi_find_cartridge(char *fn, int size) { (void) fn; (void) size; return 0; }
 
 /* config.c warns about a hard disk over its bus's geometry limits. */
 void
@@ -308,6 +313,38 @@ controller_config(int mach, int legacy, int expected_ide, int expected_tertiary)
     ini_close(config);
 }
 
+/* The classic GUS's memory size: old numbers (256 KB banks) are converted once,
+ * and a saved file says that its numbers are the new ones. */
+static void
+gus_ram_format(void)
+{
+    static const int expected[5] = { 0, 0, 1, 3, 2 };
+
+    for (int old = 0; old <= 4; old++) {
+        config = ini_new();
+        ini_set_int(config, "Gravis UltraSound #1", "gus_ram", old);
+        ini_set_int(config, "Gravis UltraSound (rev 3.7) #2", "gus_ram", old);
+        ini_set_int(config, "Gravis UltraSound MAX #3", "gus_ram", old);
+        for (int pass = 0; pass < 2; pass++) {
+            migrate_gus_ram();
+            CHECK(ini_get_int(config, "Gravis UltraSound #1", "gus_ram", -1) == expected[old]);
+            CHECK(ini_get_int(config, "Gravis UltraSound (rev 3.7) #2", "gus_ram", -1) == expected[old]);
+            CHECK(ini_get_int(config, "Gravis UltraSound MAX #3", "gus_ram", -1) == old);
+            save_gus_ram_format();
+            CHECK(ini_get_int(config, "General", "gus_ram_format", 0) == 1);
+        }
+        ini_close(config);
+    }
+
+    /* No such card: nothing is written. */
+    config = ini_new();
+    ini_set_int(config, "Gravis UltraSound MAX #1", "gus_ram", 1);
+    migrate_gus_ram();
+    save_gus_ram_format();
+    CHECK(ini_get_int(config, "General", "gus_ram_format", 0) == 0);
+    ini_close(config);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -321,6 +358,7 @@ main(int argc, char **argv)
     controller_config(0, 1, HDC_NONE, HDC_NONE);
     controller_config(1, 0, TEST_HDC_IDE, HDC_NONE);
     controller_config(1, 1, TEST_HDC_IDE, TEST_HDC_TERTIARY);
+    gus_ram_format();
     remove(argv[1]);
     printf("SASI configuration persistence: %u checks, %u failures\n", checks, failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

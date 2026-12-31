@@ -772,7 +772,7 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     for (int m = 0; m < len * 2; m += 2)
         cs423x->mic_ring[(cs423x->mic_wr++) & 8191] = (int16_t) ((buffer[m] + buffer[m + 1]) / 2);
     if (cs423x->ad1848.regs[9] & 0x02)
-        rate = cs423x->ad1848.freq;
+        rate = (cs423x->ad1848.rec_freq > 0) ? cs423x->ad1848.rec_freq : cs423x->ad1848.freq;
     else
         rate = cs423x->sb->dsp.sb_freq;
 
@@ -1050,7 +1050,7 @@ cs423x_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     /* Don't output anything if the analog section or DAC is powered down. */
     if (!(dev->regs[2] & 0xb4) && !(dev->indirect_regs[9] & 0x04)) {
-        for (uint16_t c = 0; c < len * 2; c += 2) {
+        for (int c = 0; c < len * 2; c += 2) {
             const double l = low_fir_ad1848_st(&dev->fir, 0, (double) dev->ad1848.buffer[c]);
             const double r = low_fir_ad1848_st(&dev->fir, 1, (double) dev->ad1848.buffer[c + 1]);
 

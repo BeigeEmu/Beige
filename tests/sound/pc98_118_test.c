@@ -373,6 +373,10 @@ void gameport_remap(void *priv, uint16_t addr) { (void) priv; (void) addr; }
 #include "../../src/device/isapnp.c"
 static void *pnp_host;
 int machine;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
+int io_delay, cpu_pc98_hooks;
+int cpu_pc98_vx_bus_active_impl(void) { return 0; }
+int io_board_delays_reads(int m) { (void) m; return 0; }
 static int config_pc98 = 1;
 int machine_has_bus(int m, uintptr_t bus) { (void) m; return config_pc98 && bus == MACHINE_PC98; }
 void *device_get_priv(const device_t *info) { return info == &isapnp_device ? pnp_host : NULL; }

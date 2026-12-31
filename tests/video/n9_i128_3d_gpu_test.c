@@ -486,9 +486,13 @@ test_authentic(void)
         double   q   = w ? cut16(65536.0 / cut16((double) w)) : 0.0;
         double   u   = cut16((double) uw) / 32768.0 * q;
         uint64_t ref = (uint64_t) floor(u * ldexp(1.0, sh));
+        /* close to zero the result is shifted by 32 too few */
+        int      stray = (u < 0.0625) && (u > 0.0) && (uw >= 16) && ((ilogb(cut16((double) uw)) + ilogb(q)) <= 9);
         uint64_t got = n9_auth_coord(uw, w, 1, sh);
         int64_t  aff = (int64_t) n9_auth_coord(uw, w, 0, sh);
 
+        if (stray)
+            ref = (uint64_t) floor((double) (uint32_t) (uint64_t) (u * 68719476736.0) * 0.0625 * ldexp(1.0, sh));
         if ((got != ref) || (aff != (int64_t) floor((double) (int32_t) uw / 32768.0 * ldexp(1.0, sh)))) {
             printf("FAIL authentic, coordinate %08X / %06X * 2^%d: %llX, not %llX\n", uw, w, sh, (unsigned long long) got,
                    (unsigned long long) ref);
@@ -503,15 +507,15 @@ test_authentic(void)
     c.vram_mask = sizeof(vram) - 1;
     for (int auth = 0; auth < 2; auth++) {
         static const float xy[3][2] = { { 0.0f, 0.0f }, { 40.0f, 0.0f }, { 0.0f, 40.0f } };
-        uint32_t           px[10];
+        uint32_t           px[12];
 
         c.authentic = auth;
-        for (int t = 0; t < 10; t++) {
+        for (int t = 0; t < 12; t++) {
             /* 0 white x white, 1 dither 565, 2 dither 1555, 3 bilinear 1555 alpha, 4 modulation, 5 32 bpp blend, 6 decal
                with alpha 0, 7 the highest step of a 5-bit colour, 8 and 9 a clear
-               texel in full fog under an alpha test at 16 and 32 bpp */
+               texel in full fog under an alpha test at 16 and 32 bpp, 10 fogged alpha at 1555, 11 the same with AMSK */
             const int      d32 = (t == 3) || (t == 5) || (t == 6) || (t == 9);
-            const uint32_t fmt = d32 ? 2 : ((t == 2) ? 1 : 3);
+            const uint32_t fmt = d32 ? 2 : (((t == 2) || (t >= 10)) ? 1 : 3);
 
             memset(vram, 0, sizeof(vram));
             memset(r, 0, sizeof(r));
@@ -541,7 +545,12 @@ test_authentic(void)
                 r[DE_ALPHA >> 2]   = 0x10000;
                 r[DE_FOG_COL >> 2] = 0xffffffff;
             }
-            if ((t == 3) || (t == 4) || (t == 6) || (t >= 8)) {
+            if (t >= 10) {
+                r[DE_3DCNTRL >> 2] |= (t == 11) ? 0x4000000 : 0;
+                r[DE_ACNTRL >> 2]  = 0;
+                r[DE_FOG_COL >> 2] = 0x00ffffff;
+            }
+            if ((t == 3) || (t == 4) || (t == 6) || (t == 8) || (t == 9)) {
                 /* 4x4, 1555, all white and opaque (6, 8, 9: clear) */
                 r[DE_TEXCNTRL >> 2] = 0x11220001 | ((t == 4) ? 0x20 : 0);
                 if (t == 6)
@@ -577,12 +586,15 @@ test_authentic(void)
             expect("32 bpp blend", px[5], 0x9d5e5e5e);
             expect("decal, alpha 0", px[6], 0);
             expect("1555 vertex colours", px[7], 0xdeff);
-            expect("fogged hole at 16 bpp", px[8], 0);
-            expect("fogged hole at 32 bpp", px[9], 0xffffffff);
         } else {
             expect("off: white x white at 565", px[0], 0xffff);
             expect("off: 1555 texel at 32 bpp", px[3], 0xffffffff);
         }
+        /* the alpha test comes before the fog, which takes alpha along at every depth but with AMSK */
+        expect("fogged hole at 16 bpp", px[8], 0);
+        expect("fogged hole at 32 bpp", px[9], 0);
+        expect("fogged alpha at 1555", px[10], 0x7fff);
+        expect("AMSK at 1555", px[11], 0xffff);
     }
 }
 

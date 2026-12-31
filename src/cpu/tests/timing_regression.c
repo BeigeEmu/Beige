@@ -94,9 +94,7 @@ int timing_mm  = 3;
 int timing_int = 4;
 int timing_bnt = 1;
 
-cpu_state_t cpu_state;
-uint32_t    pccache;
-uint8_t    *pccache2;
+cpu_state_t cpu_states[1];
 
 /* Set per model before its run, so that the two models which branch on the
    CPU type take the branch belonging to the model being measured rather than

@@ -123,7 +123,7 @@ plat_get_string(int i)
         case STRING_UNSUPPORTED_TITLE:
             return "Unsupported Hardware";
         case STRING_UNSUPPORTED_TEXT:
-            return "Hardware in this machine profile is not supported by this current build of 86Box.";
+            return "Hardware in this machine profile is not supported by this current build of Beige.";
         case STRING_UNSUPPORTED_OTHERS:
             return "(and %i others)";
         case STRING_UNSUPPORTED_REPLACE:
@@ -242,7 +242,7 @@ plat_get_string(int i)
         case STRING_VFIO_SETUP_QUESTION:
             return "VFIO: These devices must be bound to vfio-pci, which requires administrator rights:\n\n%s\nBind them now?";
         case STRING_VFIO_SETUP_ACCESS:
-            return "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?";
+            return "VFIO: Administrator rights are required to give Beige access to the passed-through devices. Continue?";
         case STRING_VFIO_SETUP_GROUP:
             return "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:";
         case STRING_VFIO_SETUP_REFUSED:

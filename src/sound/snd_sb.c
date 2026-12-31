@@ -137,10 +137,20 @@ sb_init_cdrom_interface(sb_t *sb, const device_t *owner, int owner_instance, uin
 }
 
 /* The AIC-6360 is a complete second function on CT1770/CT1779, with its own
-   I/O and IRQ settings.  It is not another CD-ROM bus selection. */
+   I/O and IRQ settings.  It is not another CD-ROM bus selection.  Both
+   settings have to be selected: clearing either one disables the function. */
+static int
+sb16_scsi2_scsi_enabled(uint16_t base, uint8_t irq)
+{
+    return ((base == 0x140) || (base == 0x340)) && (irq >= 9) && (irq <= 12);
+}
+
 static uint32_t
 sb16_scsi2_scsi_buses(UNUSED(const device_t *info))
 {
+    /* Keep the embedded controller's SCSI bus number reserved even when its
+       second function is disabled, so the PCI SCSI adapters keep their IDs
+       and existing disk/CD-ROM bus attachments remain valid. */
     return 1;
 }
 
@@ -343,7 +353,7 @@ sb_get_buffer_sb2(int32_t *buffer, uint16_t len, void *priv)
 
     sb_dsp_update(&sb->dsp);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -378,7 +388,7 @@ sb_get_cms_buffer_sb2(int32_t *buffer, uint16_t len, void *priv)
     if (sb->cms_enabled)
         cms_update(&sb->cms);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -414,7 +424,7 @@ sb_get_music_buffer_sb2(int32_t *buffer, uint16_t len, void *priv)
 
     opl_buf = sb->opl.update(sb->opl.priv);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -467,7 +477,7 @@ sb_get_buffer_sbpro(int32_t *buffer, const uint16_t len, void *priv)
 
     sb_dsp_update(&sb->dsp);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -520,7 +530,7 @@ sb_get_music_buffer_sbpro(int32_t *buffer, uint16_t len, void *priv)
 
     sb_dsp_update(&sb->dsp);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         out_l = 0.0;
         out_r = 0.0;
 
@@ -629,7 +639,7 @@ sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv)
 
     sb_dsp_update(&sb->dsp);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -1251,6 +1261,33 @@ sb_put_buffer_sbpro(int16_t *buffer, int len, void *priv)
     }
 }
 
+/* The next frame of the FM output, at the rate the inputs are taken at. It comes
+   in blocks of MUSICBUFLEN, not in step with the input's. */
+static void
+sb_midi_rec_step(sb_t *sb, const int denom, int32_t *l, int32_t *r)
+{
+    const uint32_t queued = sb->midi_rec_write - sb->midi_rec_read;
+
+    if (!sb->midi_rec_ready && (queued >= (2 * MUSICBUFLEN))) {
+        sb->midi_rec_ready = 1;
+        sb->midi_rec_phase = 0;
+    } else if (queued < 2)
+        sb->midi_rec_ready = 0;
+
+    if (sb->midi_rec_ready) {
+        const int32_t *cur  = &sb->midi_rec_buffer[(sb->midi_rec_read & (SB_MIDI_REC_FRAMES - 1)) * 2];
+        const int32_t *next = &sb->midi_rec_buffer[((sb->midi_rec_read + 1) & (SB_MIDI_REC_FRAMES - 1)) * 2];
+
+        *l = cur[0] + (int32_t) ((((int64_t) (next[0] - cur[0])) * sb->midi_rec_phase) / denom);
+        *r = cur[1] + (int32_t) ((((int64_t) (next[1] - cur[1])) * sb->midi_rec_phase) / denom);
+
+        sb->midi_rec_phase += MUSIC_FREQ;
+        sb->midi_rec_read += sb->midi_rec_phase / denom;
+        sb->midi_rec_phase %= denom;
+    } else
+        *l = *r = 0;
+}
+
 void
 sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
 {
@@ -1267,6 +1304,8 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
     int gain_r;
     int sel_l_mic, sel_l_linel, sel_l_liner;
     int sel_r_mic, sel_r_linel, sel_r_liner;
+    int sel_l_midil, sel_l_midir;
+    int sel_r_midil, sel_r_midir;
     int interp;
     int filt;
 
@@ -1315,6 +1354,11 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
     sel_r_linel = (mixer->input_selector_right & INPUT_LINE_L) != 0;
     sel_r_liner = (mixer->input_selector_right & INPUT_LINE_R) != 0;
 
+    sel_l_midil = (mixer->input_selector_left & INPUT_MIDI_L) != 0;
+    sel_l_midir = (mixer->input_selector_left & INPUT_MIDI_R) != 0;
+    sel_r_midil = (mixer->input_selector_right & INPUT_MIDI_L) != 0;
+    sel_r_midir = (mixer->input_selector_right & INPUT_MIDI_R) != 0;
+
     /* Beige: what is cabled to the line and CD inputs (a TV card, the CD-ROM
        drives) goes through the Line (38h/39h) and CD (36h/37h) volumes to the
        input switches 3Dh/3Eh. The host's input is the microphone, and the
@@ -1355,8 +1399,14 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
                                         + (cd_l * sel_l_cdl) + (cd_r * sel_l_cdr));
         int32_t mix_r = (int32_t) lrint((mic * sel_r_mic) + (line_l * sel_r_linel) + (line_r * sel_r_liner)
                                         + (cd_l * sel_r_cdl) + (cd_r * sel_r_cdr));
+        int32_t midi_l;
+        int32_t midi_r;
         int32_t in_l;
         int32_t in_r;
+
+        sb_midi_rec_step(sb, denom, &midi_l, &midi_r);
+        mix_l += (midi_l * sel_l_midil) + (midi_r * sel_l_midir);
+        mix_r += (midi_l * sel_r_midil) + (midi_r * sel_r_midir);
 
         if (sb->record_mux != NULL)
             (void) sb->record_mux(sb->record_mux_priv, buffer, c, &mix_l, &mix_r);
@@ -1412,13 +1462,18 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
 void
 sb_get_music_buffer_sb16_awe32(int32_t *buffer, const uint16_t len, void *priv)
 {
-    sb_t                    *sb          = (sb_t *) priv;
-    const sb_ct1745_mixer_t *mixer       = &sb->mixer_sb16;
-    const int                dsp_rec_pos = sb->dsp.record_pos_write;
-    const int32_t           *opl_buf     = NULL;
+    sb_t                    *sb      = (sb_t *) priv;
+    const sb_ct1745_mixer_t *mixer   = &sb->mixer_sb16;
+    const int32_t           *opl_buf = NULL;
 
     if (sb->opl_enabled)
         opl_buf = sb->opl.update(sb->opl.priv);
+
+    /* Nothing is taking the queued FM output. */
+    if ((sb->midi_rec_write - sb->midi_rec_read) > (uint32_t) (SB_MIDI_REC_FRAMES - len)) {
+        sb->midi_rec_read  = sb->midi_rec_write;
+        sb->midi_rec_ready = 0;
+    }
 
     for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
@@ -1429,11 +1484,12 @@ sb_get_music_buffer_sb16_awe32(int32_t *buffer, const uint16_t len, void *priv)
             out_r = ((double) opl_buf[c + 1]) * mixer->fm_r * 0.7171630859375;
         }
 
-        /* TODO: Multi-recording mic with agc/+20db, CD, and line in with channel inversion */
-        int32_t in_l = (mixer->input_selector_left & INPUT_MIDI_L) ?
-                       ((int32_t) out_l) : 0 + (mixer->input_selector_left & INPUT_MIDI_R) ? ((int32_t) out_r) : 0;
-        int32_t in_r = (mixer->input_selector_right & INPUT_MIDI_L) ?
-                       ((int32_t) out_l) : 0 + (mixer->input_selector_right & INPUT_MIDI_R) ? ((int32_t) out_r) : 0;
+        if (sb->opl_enabled) {
+            const uint32_t pos = (sb->midi_rec_write++ & (SB_MIDI_REC_FRAMES - 1)) * 2;
+
+            sb->midi_rec_buffer[pos]     = (int32_t) out_l;
+            sb->midi_rec_buffer[pos + 1] = (int32_t) out_r;
+        }
 
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
@@ -1441,33 +1497,9 @@ sb_get_music_buffer_sb16_awe32(int32_t *buffer, const uint16_t len, void *priv)
         out_l = sb_ct1745_tone(mixer, 1, 0, out_l);
         out_r = sb_ct1745_tone(mixer, 1, 1, out_r);
 
-        if (sb->dsp.sb_enable_i) {
-            const int c_record = dsp_rec_pos + ((c * sb->dsp.sb_freq) / MUSIC_FREQ);
-
-            in_l <<= mixer->input_gain_L;
-            in_r <<= mixer->input_gain_R;
-
-            /* Clip signal */
-            if (in_l < -32768)
-                in_l = -32768;
-            else if (in_l > 32767)
-                in_l = 32767;
-
-            if (in_r < -32768)
-                in_r = -32768;
-            else if (in_r > 32767)
-                in_r = 32767;
-
-            sb->dsp.record_buffer[c_record & 0xffff]       = (int16_t) in_l;
-            sb->dsp.record_buffer[(c_record + 1) & 0xffff] = (int16_t) in_r;
-        }
-
         buffer[c] += (int32_t) (out_l * mixer->output_gain_L);
         buffer[c + 1] += (int32_t) (out_r * mixer->output_gain_R);
     }
-
-    sb->dsp.record_pos_write += ((len * sb->dsp.sb_freq) / 24000);
-    sb->dsp.record_pos_write &= 0xffff;
 
     if (sb->opl_enabled)
         sb->opl.reset_buffer(sb->opl.priv);
@@ -1480,7 +1512,7 @@ sb_get_wavetable_buffer_goldfinch(int32_t *buffer, const uint16_t len, void *pri
 
     emu8k_update(&goldfinch->emu8k);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -1502,7 +1534,7 @@ sb_get_wavetable_buffer_sb16_awe32(int32_t *buffer, const uint16_t len, void *pr
 
     emu8k_update(&sb->emu8k);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -1612,7 +1644,7 @@ sb_get_music_buffer_ess488(int32_t *buffer, uint16_t len, void *priv)
 
     opl_buf = ess->opl.update(ess->opl.priv);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -1706,7 +1738,7 @@ sb_get_music_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
     opl_buf = ess->opl.update(ess->opl.priv);
     ess->ess_loop_fm.rate = sound_source_get_rate(ess->src_music);
 
-    for (uint16_t c = 0; c < len * 2; c += 2) {
+    for (int c = 0; c < len * 2; c += 2) {
         out_l = 0.0;
         out_r = 0.0;
 
@@ -6007,9 +6039,16 @@ sb_16_init(const device_t *info)
         sb_init_cdrom_interface(sb, info, device_get_instance(), addr, device_get_config_int("cdrom_if"));
 
     if (!strcmp(info->internal_name, "sb16_scsi2")) {
+        const uint16_t scsi_base = device_get_config_hex16("scsi_base");
+        const uint8_t  scsi_irq  = (uint8_t) device_get_config_int("scsi_irq");
+
+        /* Consume the bus number even when the second function is disabled:
+           it has no controller or handlers then, but later cards and existing
+           disk/CD-ROM bus attachments must retain their configured numbers. */
         const uint8_t scsi_bus = scsi_get_bus();
-        sb->aic6360 = aic6360_sb16_scsi_init(scsi_bus, device_get_config_hex16("scsi_base"),
-                                           (uint8_t) device_get_config_int("scsi_irq"));
+
+        if (sb16_scsi2_scsi_enabled(scsi_base, scsi_irq))
+            sb->aic6360 = aic6360_sb16_scsi_init(scsi_bus, scsi_base, scsi_irq);
     }
 
     return sb;
@@ -7159,7 +7198,7 @@ ess_x488_init(UNUSED(const device_t *info))
 static uint32_t
 ess_x688_ide_boards(UNUSED(const device_t *dev))
 {
-    return ((device_get_config_int("ide_ctrl") & 0x0fff) > 0x0000) ? (1 << 3) : 0;
+    return ((device_get_config_hex16("ide_ctrl") & 0x0fff) > 0x0000) ? (1 << 3) : 0;
 }
 
 static void *
@@ -7167,7 +7206,7 @@ ess_x688_init(UNUSED(const device_t *info))
 {
     sb_t          *ess      = calloc(sizeof(sb_t), 1);
     const uint16_t addr     = device_get_config_hex16("base");
-    const uint16_t ide_ctrl = (const uint16_t) device_get_config_int("ide_ctrl");
+    const uint16_t ide_ctrl = device_get_config_hex16("ide_ctrl");
     const uint16_t ide_base = ide_ctrl & 0x0fff;
     const uint16_t ide_side = ide_base + 0x0206;
     const uint16_t ide_irq  = ide_ctrl >> 12;
@@ -7264,6 +7303,7 @@ ess_x688_init(UNUSED(const device_t *info))
         ide_set_base(3, ide_base);
         ide_set_side(3, ide_side);
         ide_set_irq(3, ide_irq);
+        ide_set_handlers(3);
         other_ide_present++;
 
         ess->has_ide = 1;
@@ -9376,6 +9416,32 @@ static const device_config_t sb_16_scsi2_config[] = {
         .bios           = { { 0 } }
     },
     {
+        .name           = "scsi_base",
+        .description    = "SCSI address",
+        .type           = CONFIG_HEX16,
+        .default_int    = 0x340,
+        .selection      = {
+            { .description = "Disabled", .value = 0     },
+            { .description = "0x140",    .value = 0x140 },
+            { .description = "0x340",    .value = 0x340 },
+            { .description = "",         .value = 0     }
+        }
+    },
+    {
+        .name           = "scsi_irq",
+        .description    = "SCSI IRQ",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 11,
+        .selection      = {
+            { .description = "Disabled", .value = 0  },
+            { .description = "IRQ 9",    .value = 9  },
+            { .description = "IRQ 10",   .value = 10 },
+            { .description = "IRQ 11",   .value = 11 },
+            { .description = "IRQ 12",   .value = 12 },
+            { .description = "",         .value = 0  }
+        }
+    },
+    {
         .name           = "dma",
         .description    = "Low DMA",
         .type           = CONFIG_SELECTION,
@@ -9390,30 +9456,6 @@ static const device_config_t sb_16_scsi2_config[] = {
             { .description = ""                  }
         },
         .bios           = { { 0 } }
-    },
-    {
-        .name           = "scsi_base",
-        .description    = "SCSI address",
-        .type           = CONFIG_HEX16,
-        .default_int    = 0x340,
-        .selection      = {
-            { .description = "0x140", .value = 0x140 },
-            { .description = "0x340", .value = 0x340 },
-            { .description = "",      .value = 0     }
-        }
-    },
-    {
-        .name           = "scsi_irq",
-        .description    = "SCSI IRQ",
-        .type           = CONFIG_SELECTION,
-        .default_int    = 11,
-        .selection      = {
-            { .description = "IRQ 9",  .value = 9  },
-            { .description = "IRQ 10", .value = 10 },
-            { .description = "IRQ 11", .value = 11 },
-            { .description = "IRQ 12", .value = 12 },
-            { .description = "",       .value = 0  }
-        }
     },
     {
         .name           = "dma16",

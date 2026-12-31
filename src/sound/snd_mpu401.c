@@ -37,6 +37,7 @@
 #include <beige/snd_mpu401.h>
 #include <beige/sound.h>
 #include <beige/plat_unused.h>
+#include "cpu.h"
 
 static uint32_t MPUClockBase[8] = { 48, 72, 96, 120, 144, 168, 192 };
 static uint8_t  cth_data[16]    = { 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0 };
@@ -1329,6 +1330,10 @@ mpu401_write(uint16_t addr, uint8_t val, void *priv)
 {
     mpu_t *mpu = (mpu_t *) priv;
 
+    /* Drivers time their waits for the interface by the length of an access. */
+    if (!cpu_pc98_vx_bus_active()) /* that bus's own wait has been taken */
+        cycles -= io_delay;
+
     /* mpu401_log("MPU401 Write Port %04X, val %x\n", addr, val); */
     switch (addr & 1) {
         case 0: /*Data*/
@@ -1351,6 +1356,9 @@ mpu401_read(uint16_t addr, void *priv)
 {
     mpu_t  *mpu = (mpu_t *) priv;
     uint8_t ret = 0;
+
+    if (!cpu_pc98_vx_bus_active() && !io_board_delays_reads(machine))
+        cycles -= io_delay;
 
     switch (addr & 1) {
         case 0: /* Read Data */

@@ -613,6 +613,7 @@ VmmDetailsView::UpdateConfig()
         { 0, "CPU", DISPLAY_CPU },
         { 0, "Memory", DISPLAY_MEMORY },
         { 1, "Video", DISPLAY_VIDEO },
+        { 1, "Video capture", DISPLAY_VIDEO_CAPTURE },
         { 1, "Voodoo", DISPLAY_VOODOO },
         { 2, "Disks", DISPLAY_DISKS },
         { 2, "Floppy", DISPLAY_FLOPPY },
@@ -620,6 +621,7 @@ VmmDetailsView::UpdateConfig()
         { 2, "Removable disks", DISPLAY_RDISK },
         { 2, "MO", DISPLAY_MO },
         { 2, "Tape drives", DISPLAY_TAPE },
+        { 2, "MD DATA", DISPLAY_MD },
         { 2, "SCSI", DISPLAY_SCSI_CONTROLLER },
         { 2, "Controllers", DISPLAY_STORAGE_CONTROLLER },
         { 3, "Audio", DISPLAY_AUDIO },
@@ -634,6 +636,7 @@ VmmDetailsView::UpdateConfig()
         { 7, "ISA RTC", DISPLAY_ISA_RTC },
         { 7, "ISA RAM", DISPLAY_ISA_MEM },
         { 7, "ISA ROM", DISPLAY_ISA_ROM },
+        { 7, "PCMCIA", DISPLAY_PCMCIA },
     };
 
     for (VmmDetailSection *section : sections)

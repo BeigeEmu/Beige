@@ -850,7 +850,10 @@ MediaMenu::Impl::Title(int type, int id) const
         case HAIKU_MEDIA_CASSETTE:
             return "Cassette: " + shown;
         case HAIKU_MEDIA_CARTRIDGE:
-            snprintf(head, sizeof(head), "Cartridge %i: ", id + 1);
+            if (machine_is_mindset(machine))
+                snprintf(head, sizeof(head), "Cartridge %i (%s): ", id + 1, (id == 0) ? "Hard Disk ROM" : "Video Titler ROM");
+            else
+                snprintf(head, sizeof(head), "Cartridge %i: ", id + 1);
             break;
         case HAIKU_MEDIA_FLOPPY:
             snprintf(head, sizeof(head), "Floppy %i (%s): ", id + 1, fdd_getname(fdd_get_type(&drives[id])));

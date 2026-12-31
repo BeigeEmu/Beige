@@ -1380,12 +1380,9 @@ sis6306_gamma_scanline_dirty(svga_t *svga)
 {
     const uint32_t addr = svga->force_old_addr ? svga->memaddr :
                           svga->remap_func(svga, svga->memaddr);
-    const uint32_t page = addr >> 12;
 
-    return !!svga->fullchange || !!svga->changedvram[page] ||
-           !!svga->changedvram[page + 1] ||
-           (svga->force_old_addr && svga->bpp == 32 &&
-            !!svga->changedvram[page + 2]);
+    /* The same test as in the renderer. */
+    return svga_line_changed(svga, addr, svga->bpp >> 3);
 }
 
 static inline unsigned
@@ -2324,6 +2321,10 @@ sis6306_update_graphics_mode(sis6306_t *dev)
 
     dev->svga.fb_only       = packed;
     dev->svga.packed_chain4 = packed;
+    /* svga_out() works this out only on writes to the sequencer or the graphics controller */
+    dev->svga.fast          = (dev->svga.gdcreg[8] == 0xff) && !(dev->svga.gdcreg[3] & 0x18) && !dev->svga.gdcreg[1] &&
+                              (packed || (dev->svga.chain4 && dev->svga.force_old_addr)) &&
+                              !(dev->svga.adv_flags & FLAG_ADDR_BY8);
 
     /* Clear the enhanced-mode colour depth before VGA timing calculation. */
     if (!packed)

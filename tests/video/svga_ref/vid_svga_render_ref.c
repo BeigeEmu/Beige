@@ -1,7 +1,8 @@
 /*
  * Reference copy for the SVGA core tests: do not edit, and do not keep it in
- * step with the source. Everything below the include is verbatim but for one
- * later fix: the address in svga_render_24bpp_highres() is 32 bits wide.
+ * step with the source. Everything below the include is verbatim but for two
+ * later fixes: the address in svga_render_24bpp_highres() is 32 bits wide, and
+ * the direct-colour renderers look at every changed page of the line.
  * Beige: with its native_crtc, as Beige's renderers were before this work.
  *
  * Source: src/video/vid_svga_render.c
@@ -1640,6 +1641,18 @@ svga_render_8bpp_tseng_highres(svga_t *svga)
     }
 }
 
+/* Later fix: every page of display memory that the line touches counts. */
+static int
+line_changed(const svga_t *svga, uint32_t addr, int bytes_per_pixel)
+{
+    const int width = svga->hdisp + svga->scrollcache + 1;
+    int       ret   = svga->fullchange;
+
+    for (uint32_t page = addr >> 12; (page < ((addr >> 12) + 2)) || (((page << 12) - addr) < (uint32_t) (width * bytes_per_pixel)); page++)
+        ret |= svga->changedvram[page & (svga->vram_display_mask >> 12)];
+    return ret;
+}
+
 void
 svga_render_15bpp_lowres(svga_t *svga)
 {
@@ -1655,7 +1668,7 @@ svga_render_15bpp_lowres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1679,7 +1692,7 @@ svga_render_15bpp_lowres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1731,7 +1744,7 @@ svga_render_15bpp_highres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1761,7 +1774,7 @@ svga_render_15bpp_highres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1814,7 +1827,7 @@ svga_render_15bpp_mix_lowres(svga_t *svga)
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
         return;
 
-    if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+    if (line_changed(svga, svga->memaddr, 2)) {
         p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
         if (svga->firstline_draw == 2000)
@@ -1851,7 +1864,7 @@ svga_render_15bpp_mix_highres(svga_t *svga)
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
         return;
 
-    if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+    if (line_changed(svga, svga->memaddr, 2)) {
         p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
         if (svga->firstline_draw == 2000)
@@ -1899,7 +1912,7 @@ svga_render_16bpp_lowres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1921,7 +1934,7 @@ svga_render_16bpp_lowres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -1973,7 +1986,7 @@ svga_render_16bpp_highres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2003,7 +2016,7 @@ svga_render_16bpp_highres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 2)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2066,7 +2079,7 @@ svga_render_24bpp_lowres(svga_t *svga)
         if ((svga->displine + svga->y_add) < 0)
             return;
 
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 3)) {
             if (svga->firstline_draw == 2000)
                 svga->firstline_draw = svga->displine;
             svga->lastline_draw = svga->displine;
@@ -2081,7 +2094,7 @@ svga_render_24bpp_lowres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 3)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2143,7 +2156,7 @@ svga_render_24bpp_highres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 3)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2170,7 +2183,7 @@ svga_render_24bpp_highres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 3)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2227,7 +2240,7 @@ svga_render_32bpp_lowres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 4)) {
             if (svga->firstline_draw == 2000)
                 svga->firstline_draw = svga->displine;
             svga->lastline_draw = svga->displine;
@@ -2242,7 +2255,7 @@ svga_render_32bpp_lowres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 4)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2285,7 +2298,7 @@ svga_render_32bpp_highres(svga_t *svga)
         return;
 
     if (svga->force_old_addr) {
-        if (svga->changedvram[svga->memaddr >> 12] || svga->changedvram[(svga->memaddr >> 12) + 1] || svga->changedvram[(svga->memaddr >> 12) + 2] || svga->fullchange) {
+        if (line_changed(svga, svga->memaddr, 4)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2302,7 +2315,7 @@ svga_render_32bpp_highres(svga_t *svga)
     } else {
         changed_addr = svga->remap_func(svga, svga->memaddr);
 
-        if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+        if (line_changed(svga, changed_addr, 4)) {
             p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
             if (svga->firstline_draw == 2000)
@@ -2345,7 +2358,7 @@ svga_render_ABGR8888_highres(svga_t *svga)
 
     changed_addr = svga->remap_func(svga, svga->memaddr);
 
-    if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+    if (line_changed(svga, changed_addr, 4)) {
         p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
         if (svga->firstline_draw == 2000)
@@ -2387,7 +2400,7 @@ svga_render_RGBA8888_highres(svga_t *svga)
 
     changed_addr = svga->remap_func(svga, svga->memaddr);
 
-    if (svga->changedvram[changed_addr >> 12] || svga->changedvram[(changed_addr >> 12) + 1] || svga->fullchange) {
+    if (line_changed(svga, changed_addr, 4)) {
         p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
         if (svga->firstline_draw == 2000)

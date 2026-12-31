@@ -240,6 +240,36 @@ typedef struct {
     uint32_t mxcsr;
 } cpu_sse_t;
 
+/* The VGA window at A0000 while a write there does nothing but store its
+   bytes, mark their block of video memory as changed and take its cycles:
+   compiled code then does it without C. A byte at offset d goes to
+   vram[base + d + 3 * (d & spread) + ((d >> 12) & turn)], and the block is
+   that place >> shift: its entry in changed (one byte each, frames) or in
+   marks (64 bits each, mark), whichever the card has. The card's code
+   (mem_vga_window_set) fills it in at the second write in C, and
+   vga_window_drop() ends it before anything that can change a card runs: a
+   port access, a timer, a handler of another mapping, a flush.
+   Beige: each processor has its own, and it is only filled in on a machine
+   with one processor: with more, another could be changing the card's
+   registers at that moment, so the writes go through C and the big lock. */
+struct _mem_mapping_;
+typedef struct vga_window_t {
+    uint8_t                    *vram;
+    uint8_t                    *changed;
+    uint64_t                   *marks;     /* NULL: changed is used */
+    uint64_t                    mark;
+    const struct _mem_mapping_ *map;       /* the mapping last looked at */
+    uint32_t                    len;       /* 0 while writes go through C */
+    uint32_t                    seen;      /* writes in C since the last drop */
+    uint32_t                    base;
+    uint32_t                    spread;    /* bit 0 set: a word's bytes are 4 apart */
+    uint32_t                    turn;      /* 0Ch: IBM's chain 4, offset bits 14-15 to plane address bits 0-1 */
+    uint32_t                    shift;
+    uint32_t                    frames;    /* for changed[] */
+    int32_t                     charge[3]; /* cycles of a byte, a word, a dword */
+    int                         whole;     /* map has all of A0000-AFFFF */
+} vga_window_t;
+
 typedef struct {
     x86reg regs[8];
 
@@ -360,6 +390,12 @@ typedef struct {
        part is what the displacement's bytes on that page add to eaaddr */
     uint32_t handover_walk;
     uint32_t handover_walk_part;
+
+#    if defined(__amd64__) || defined(_M_X64)
+    /* 0 once C may have run since the block link routine last made every
+       check, else what lets it take its short way (build_link_routine()) */
+    uint32_t link_short;
+#    endif
 #endif
 
     /* Beige: per-processor state beyond the registers that the compiled
@@ -388,6 +424,8 @@ typedef struct {
     uintptr_t       *_writelookup2;
     struct page_t  **_page_lookup;
     uint8_t         *_readlookup_flags; /* readlookup_flags (upstream PR 9314) */
+    uintptr_t       *_readlookup2_hi;   /* readlookup2_hi (LOOKUP_HI_FIRST, mem.h) */
+    uintptr_t       *_writelookup2_hi;  /* writelookup2_hi */
     /* Beige (MTTCG phase 4): more per-processor state the compiled code
        reaches, under its old names through the macros below */
     uint32_t _cr2;
@@ -550,6 +588,8 @@ typedef struct {
     int              pc_prefetch_cycles;
     int              pc_prefetch_width;
     int              pc_mem_prefetch_cycles;
+    /* The VGA window compiled code writes to itself (vga_window, mem.h) */
+    vga_window_t     pc_vga_window;
     /* Beige: PAUSEs this processor's compiled code ran (each adds one; the
        ALR 6X6 panel's activity takes a processor running PAUSE as idle) */
     uint32_t         pc_pause_count;
@@ -695,6 +735,9 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define codegen_flat_es         cpu_state.pc_codegen_flat_es
 #define codegen_flat_ds         cpu_state.pc_codegen_flat_ds
 #define codegen_flat_ss         cpu_state.pc_codegen_flat_ss
+/* Bits: wide (CPU_STATUS_NOTWIDEDS clear), wide0 (CPU_STATUS_NOTWIDE0DS) */
+#define CODEGEN_WIDE            1
+#define CODEGEN_WIDE0           2
 #define codegen_wide_ds         cpu_state.pc_codegen_wide_ds
 #define codegen_wide_ss         cpu_state.pc_codegen_wide_ss
 #define codegen_record_faulted  cpu_state.pc_codegen_record_faulted
@@ -747,6 +790,9 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup
+#define vga_window              cpu_state.pc_vga_window
+#define readlookup2_hi          cpu_state._readlookup2_hi
+#define writelookup2_hi         cpu_state._writelookup2_hi
 #define readlookup_flags        cpu_state._readlookup_flags
 #define cr2                     cpu_state._cr2
 #define cr3                     cpu_state._cr3
@@ -812,6 +858,13 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
    interrupt's stack switch undone after a faulting frame push puts back
    the value from before the switch. */
 #define CPU_STATUS_NOT64K    (1 << 13)
+/* DS (SS) not "wide0": writable data with base 0, limit_high 0xffffffff and
+   a limit_low of at most CPU_WIDE0_LOW_MAX (0 for a flat one; the data and
+   stack segments of 32-bit Windows programs are expand-down). An offset below the low limit is then on one of the
+   pages readlookup2_hi and writelookup2_hi never hold (mem.h), so an access
+   through those tests it on its slow path only. */
+#define CPU_STATUS_NOTWIDE0DS (1 << 14)
+#define CPU_STATUS_NOTWIDE0SS (1 << 15)
 #define CPU_STATUS_MASK      0xff00
 
 
@@ -986,11 +1039,20 @@ extern int cpu_soft_reset_keeps_fpu(void);
 /* The NOTWIDEDS/NOTWIDESS bit of a segment just loaded, set wherever its
    NOTFLAT bit is: status with that bit updated. Beige: wide is the whole
    4 GB from 0 (limit_low 0 too, so not an expand-down segment), whatever
-   the base: compiled accesses through it test no limit (CHECK_SEG_LIMITS) */
+   the base: compiled accesses through it test no limit (CHECK_SEG_LIMITS).
+   The NOTWIDE0DS/NOTWIDE0SS bit goes with it */
+#define CPU_WIDE0_LOW_MAX 0x10000
+
 __attribute__((always_inline)) static inline uint16_t
 cpu_wide_status(const x86seg *s, uint16_t status)
 {
+    const int is_wide0 = (s->base == 0) && (s->limit_low <= CPU_WIDE0_LOW_MAX) && (s->limit_high == 0xffffffff);
+
     if (s == &cpu_state.seg_ds) {
+        if (is_wide0 && ((s->access & 0x0a) == 0x02))
+            status &= ~CPU_STATUS_NOTWIDE0DS;
+        else
+            status |= CPU_STATUS_NOTWIDE0DS;
         /*A base of 0xffffffff is the null selector's mark, faulted on
           every access (SEG_CHECK_READ/WRITE) whatever the descriptor*/
         if ((s->limit_high == 0xffffffff) && (s->limit_low == 0) && ((s->access & 0x0a) == 0x02) && (s->base != 0xffffffff))
@@ -998,6 +1060,10 @@ cpu_wide_status(const x86seg *s, uint16_t status)
         else
             status |= CPU_STATUS_NOTWIDEDS;
     } else if (s == &cpu_state.seg_ss) {
+        if (is_wide0)
+            status &= ~CPU_STATUS_NOTWIDE0SS;
+        else
+            status |= CPU_STATUS_NOTWIDE0SS;
         if ((s->limit_high == 0xffffffff) && (s->limit_low == 0))
             status &= ~CPU_STATUS_NOTWIDESS;
         else
@@ -1086,6 +1152,18 @@ extern uint64_t star;
 /* cpu_debug_regs_486 and an enabled breakpoint in DR7: the per-access checks
    are made only while cpu_dr_armed (cpu_events) is set. */
 extern void cpu_dr7_update(void);
+
+/* DR7 as the processor holds it. From the Pentium on bit 10 reads 1, and
+   bits 11, 12, 14 and 15 read 0. On the 386, the 486 and the first Am486
+   bit 10 is not fixed (0 after RESET); it is 1 on the Cyrix processors and
+   on the Enhanced Am486 and Am5x86 (400h after RESET or on entry to SMM). */
+static __inline uint32_t
+cpu_dr7_value(uint32_t val)
+{
+    if (is586)
+        return (val | 0x00000400) & ~0x0000d800;
+    return (cpu_iscyrix || is_am486) ? (val | 0x00000400) : val;
+}
 
 /* Beige: Pentium erratum 81, LOCK CMPXCHG8B with a register operand hangs the
    machine (386_common.c). cpu_pentium_f00f is the machine's option, off by
@@ -1311,13 +1389,15 @@ extern void x87_reset(void);
 #endif
 
 extern int  cpu_effective;
-extern void cpu_dynamic_switch(int new_cpu);
 extern void cpu_speed_switch(int new_cpu);
 extern void cpu_bus_switch(double bus);
 
-extern void cpu_reset_clock(void);
-extern void cpu_set_turbo(int turbo);
-extern void cpu_set_clock_divider(int divider);
+/* The clock of the IBM PC and XT, and of the turbo boards' slow mode, in Hz. */
+#define CPU_CLOCK_XT 4772728
+
+extern void   cpu_reset_clock(void);
+extern double cpu_get_normal_clock(void);
+extern void   cpu_set_input_clock(double clock);
 
 extern int  cpu_turbo_button_available(void);
 extern int  cpu_turbo_button_get(void);

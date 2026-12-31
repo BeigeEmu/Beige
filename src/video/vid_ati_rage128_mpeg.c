@@ -595,9 +595,6 @@ rage128_mpeg_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
         return 1;
     }
     switch (off) {
-        case RAGE128_TEX_CNTL:
-            *val = dev->mc.tex_cntl;
-            return 1;
         case RAGE128_SCALE_PITCH:
             *val = dev->mc.scale_pitch;
             return 1;
@@ -629,9 +626,6 @@ rage128_mpeg_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask
         return 1;
     }
     switch (off) {
-        case RAGE128_TEX_CNTL:
-            MERGE(dev->mc.tex_cntl);
-            return 1;
         case RAGE128_SCALE_PITCH:
             MERGE(dev->mc.scale_pitch);
             return 1;

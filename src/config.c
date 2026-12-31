@@ -77,6 +77,7 @@
 #include <beige/gameport.h>
 #include <beige/keyboard.h>
 #include <beige/machine.h>
+#include <beige/m_mindset.h>
 #include <beige/mouse.h>
 #include <beige/mem.h>
 #include <beige/thread.h>
@@ -762,7 +763,7 @@ load_machine(void)
         { .old = "deskpro386_05_1988", .new = "deskpro386", .new_bios = "deskpro386_05_1988" },
         { .old = "mr495", .new = "ami495", .new_bios = "mr495" },
         { .old = "403tg_d", .new = "403tg", .new_bios = "403tg_d" },
-        { .old = "403tg_d_mr", .new = "403tg", .new_bios = "403tg_d_mr" },
+        { .old = "403tg_d_mr", .new = "403tg", .new_bios = "403tg_mr" },
         { .old = "aptiva510", .new = "pc330_6573", .new_bios = "aptiva510" },
         { .old = "ambradp60", .new = "batman", .new_bios = "ambradp60" },
         { .old = "dellxp60", .new = "batman", .new_bios = "dellxp60" },
@@ -868,7 +869,20 @@ load_machine(void)
     if (!weitek_fpu)
         weitek_fpu           = !!ini_section_get_int(cat, "weitek_3167", 0);
     cpu_f                    = NULL;
-    p                        = ini_section_get_string(cat, "cpu_family", NULL);
+    p = ini_section_get_string(cat, "cpu_family", NULL);
+    if (machines[machine].init == machine_pc9801da_init) {
+        /* Older configurations only stored the core speed. Keep the 16 MHz
+           position for both the stock CPU and the clock-doubled DRx2. */
+        const char *section = machines[machine].device->name;
+        const int   clock   = config_get_int(section, "cpu_clock", 0);
+        if (clock != 8 && clock != 16 && clock != 20) {
+            const int  old_speed = ini_section_get_int(cat, "cpu_speed", 0);
+            const int  low       = old_speed == 16000000 ||
+                                   (p && !strcmp(p, "cx486drx2") && old_speed == 32000000);
+            config_set_int(section, "cpu_clock", low ? 16 : 20);
+        }
+        config_delete_var(section, "skip_timer_checks");
+    }
     if (p) {
         /* Migrate CPU family changes. */
         if ((machines[machine].init == machine_at_deskpro386_init) && !strcmp(p, "i386dx"))
@@ -905,13 +919,23 @@ load_machine(void)
             /* if no exact match was found, use closest matching faster CPU or fastest eligible CPU. */
             cpu = MIN(i, c);
     } else {
-        /* Default, find first eligible family. */
+        /* Default, prefer a family matching the machine's base series. */
         c = 0;
-        while (!cpu_family_is_eligible(&cpu_families[c], machine)) {
-            if (cpu_families[c++].package == 0) {
-                /* End of list. */
-                fatal("Configuration: No eligible CPU families for the selected machine\n");
-                return;
+        while (cpu_families[c].package) {
+            if (cpu_family_is_base(&cpu_families[c], machine) &&
+                cpu_family_is_eligible(&cpu_families[c], machine))
+                break;
+            c++;
+        }
+        if (!cpu_families[c].package) {
+            /* No base family is usable; take the first eligible one. */
+            c = 0;
+            while (!cpu_family_is_eligible(&cpu_families[c], machine)) {
+                if (cpu_families[c++].package == 0) {
+                    /* End of list. */
+                    fatal("Configuration: No eligible CPU families for the selected machine\n");
+                    return;
+                }
             }
         }
         cpu_f = (cpu_family_t *) &cpu_families[c];
@@ -1077,6 +1101,10 @@ load_video(void)
             p = (char *) malloc((strlen("cl_gd5422_boca_isa") + 1) * sizeof(char));
             strcpy(p, "cl_gd5422_boca_isa");
             free_p = 1;
+        } else if (!strcmp(p, "radius_isa")) {
+            p = (char *) malloc((strlen("v7_vram_2_ergo") + 1) * sizeof(char));
+            strcpy(p, "v7_vram_2_ergo");
+            free_p = 1;
         }
         const device_t *gfx_dev = video_get_video_from_old_internal_name(p);
         if (gfx_dev == NULL) {
@@ -1162,6 +1190,8 @@ load_video(void)
         char key[32];
         snprintf(key, sizeof(key), "gfxcard_%d", i + 1);
         p = ini_section_get_string(cat, key, "none");
+        if (!strcmp(p, "radius_isa"))
+            p = "v7_vram_2_ergo";
         const device_t *gfx_dev = video_get_video_from_old_internal_name(p);
         if (gfx_dev == NULL)
             gfxcard[i] = config_known(video_get_video_from_internal_name(p), STRING_UNSUPPORTED_VIDEO, p);
@@ -2237,6 +2267,27 @@ load_storage_controllers(void)
     }
 }
 
+/* Beige: the Mindset's hard disk module used to load its BIOS cartridge by
+   itself. The cartridge goes in slot 1 now, so a machine saved before that with
+   a SASI disk gets it there, once: "mindset_cartridges" says that the slots have
+   been saved, also empty ones. */
+static void
+load_mindset_cartridge(void)
+{
+    ini_section_t cat = ini_find_section(config, "Storage controllers");
+
+    if (!machine_is_mindset(machine) || (hdc_current[0] != HDC_INTERNAL) || (cart_fns[0][0] != 0) ||
+        ini_section_get_int(cat, "mindset_cartridges", 0))
+        return;
+
+    for (int i = 0; i < HDD_NUM; i++) {
+        if (hdd[i].bus_type == HDD_BUS_SASI) {
+            mindset_sasi_find_cartridge(cart_fns[0], sizeof(cart_fns[0]));
+            return;
+        }
+    }
+}
+
 /* Load "Hard Disks" section. */
 static void
 load_hard_disks(void)
@@ -2352,7 +2403,8 @@ load_hard_disks(void)
                 break;
         }
         p                   = ini_section_get_string(cat, temp, tmp2);
-        hdd[c].speed_preset = hdd_preset_get_from_internal_name(p);
+        /* Migrate the old name of the Toshiba MK2101MAN from v6.0. */
+        hdd[c].speed_preset = hdd_preset_get_from_internal_name(!strcmp(p, "HDD2616") ? "MK2101MAN" : p);
 
         /* Audio Profile */
         sprintf(temp, "hdd_%02i_audio", c + 1);
@@ -2672,7 +2724,11 @@ load_floppy_and_cdrom_drives(void)
                                        cdrom[c].bus_type == CDROM_BUS_HITACHI ? "hitachi_1503s" :
                                        cdrom[c].bus_type == CDROM_BUS_MKE ? "cr563" : "86cd");
         /* TODO: Configuration migration, remove when no longer needed. */
-        int cdrom_type = cdrom_get_from_internal_name(!strcmp(p, "goldstar") ? "goldstar_r560b" : p);
+        if (!strcmp(p, "goldstar"))
+            p = "goldstar_r560b";
+        else if (!strcmp(p, "toshiba_6720b"))
+            p = "toshiba_6702b";
+        int cdrom_type = cdrom_get_from_internal_name(p);
         if (cdrom_type == -1) {
             cdrom_type = cdrom_get_from_name(p);
             if (cdrom_type == -1)
@@ -3551,8 +3607,14 @@ load_other_peripherals(void)
         sprintf(key, "usb_card_%d", u + 1);
         usbn_card_set(u, usb_card_get_from_internal_name(ini_section_get_string(cat, key, "none")));
     }
-    p             = ini_section_get_string(cat, "usb_hub", "none");
-    usbn_hub_type = usbn_hub_get_from_internal_name(p);
+    for (int u = 0; u < USBN_HUBS; u++) {
+        char key[16];
+        if (u)
+            snprintf(key, sizeof(key), "usb_hub_%d", u + 1);
+        else
+            strcpy(key, "usb_hub");
+        usbn_hub_type[u] = usbn_hub_get_from_internal_name(ini_section_get_string(cat, key, "none"));
+    }
     /* What is on each USB port, by the port's name (layout 2); an older
        config's port1-port6 are written down by usbn_migrate() at the hard
        reset, once the controllers are known. */
@@ -3757,6 +3819,75 @@ load_keybinds(void)
     ini_delete_section_if_empty(config, cat);
 }
 
+/* The memory size of the classic Gravis UltraSound cards ("gus_ram") was the
+   number of 256 KB banks, 1 to 4, up to Beige 0.3.8; it is now 0 for 256 KB,
+   1 for 512 KB, 2 for 1 MB and 3 for 768 KB, as in 86Box. 1 and 2 mean
+   something else in each, so a file with such a card says which one it has:
+   "gus_ram_format = 1" in [General] is the new one, and without it the numbers
+   are the old ones. */
+static int gus_ram_sections;
+
+static int
+is_classic_gus_section(const char *name)
+{
+    static const char *const cards[] = {
+        "Gravis UltraSound",
+        "Gravis UltraSound (rev 3.4)",
+        "Gravis UltraSound (rev 3.7)"
+    };
+
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        const size_t len = strlen(cards[i]);
+
+        /* With or without the card's number, " #1". */
+        if (!strncmp(name, cards[i], len) && ((name[len] == '\0') || !strncmp(name + len, " #", 2)))
+            return 1;
+    }
+
+    return 0;
+}
+
+static void
+migrate_gus_ram_section(const char *name, ini_section_t section)
+{
+    if (is_classic_gus_section(name) && ini_has_entry(section, "gus_ram")) {
+        const int banks = ini_section_get_int(section, "gus_ram", 1);
+
+        if ((banks >= 1) && (banks <= 4)) {
+            static const int sizes[4] = { 0, 1, 3, 2 };
+
+            ini_section_set_int(section, "gus_ram", sizes[banks - 1]);
+        }
+    }
+}
+
+static void
+count_gus_ram_section(const char *name, ini_section_t section)
+{
+    if (is_classic_gus_section(name) && ini_has_entry(section, "gus_ram"))
+        gus_ram_sections++;
+}
+
+static void
+save_gus_ram_format(void)
+{
+    gus_ram_sections = 0;
+    ini_visit_sections(config, count_gus_ram_section);
+    if (gus_ram_sections)
+        ini_set_int(config, "General", "gus_ram_format", 1);
+    else
+        ini_delete_var(config, "General", "gus_ram_format");
+}
+
+static void
+migrate_gus_ram(void)
+{
+    if (ini_get_int(config, "General", "gus_ram_format", 0) < 1) {
+        ini_visit_sections(config, migrate_gus_ram_section);
+        save_gus_ram_format();
+    }
+}
+
 /* Beige has no global configuration file: the settings that upstream
    keeps there live in the machine's own beige.cfg, in the same ini as the
    machine settings, so there is one file with one writer. */
@@ -3903,6 +4034,7 @@ config_load(void)
 
         config_log("VM config file not present or invalid!\n");
     } else {
+        migrate_gus_ram();              /* before anything reads the devices' sections */
         load_general();                 /* General */
         load_monitor(NULL, &monitor_primary_settings);
         ini_visit_sections(config, load_monitor_section);
@@ -3917,6 +4049,7 @@ config_load(void)
         load_hard_disks();              /* Hard disks */
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
+        load_mindset_cartridge();       /* needs the hard disks and the slots */
         load_media_playlists();         /* Media playlists */
         load_other_peripherals();       /* Other peripherals */
 #ifndef USE_SDL_UI
@@ -4258,11 +4391,15 @@ save_general(void)
     if (vid_resize == 0)
         ini_section_delete_var(cat, "vid_resize");
 
-    va_name = plat_vidapi_name(vid_api);
-    if (!strcmp(va_name, "default"))
-        ini_section_delete_var(cat, "vid_renderer");
-    else
-        ini_section_set_string(cat, "vid_renderer", va_name);
+    /* Headless runs draw with their own renderer: leave the configured one,
+       whatever this build calls it, as it is in the file. */
+    if (!headless) {
+        va_name = plat_vidapi_name(vid_api);
+        if (!strcmp(va_name, "default"))
+            ini_section_delete_var(cat, "vid_renderer");
+        else
+            ini_section_set_string(cat, "vid_renderer", va_name);
+    }
 
     if (video_fullscreen_scale == 1)
         ini_section_delete_var(cat, "video_fullscreen_scale");
@@ -4496,7 +4633,9 @@ save_machine(void)
     ini_section_set_string(cat, "machine", p);
 
     ini_section_set_string(cat, "cpu_family", cpu_f->internal_name);
-    ini_section_set_uint(cat, "cpu_speed", cpu_f->cpus[cpu].rspeed);
+    ini_section_set_uint(cat, "cpu_speed", cpu_follows_board(machine)
+                                             ? cpu_board_speed(machine, &cpu_f->cpus[cpu])
+                                             : cpu_f->cpus[cpu].rspeed);
     ini_section_set_double(cat, "cpu_multi", cpu_f->cpus[cpu].multi);
     if (cpu_override)
         ini_section_set_int(cat, "cpu_override", cpu_override);
@@ -5358,6 +5497,11 @@ save_storage_controllers(void)
         }
     }
 
+    if (machine_is_mindset(machine))
+        ini_section_set_int(cat, "mindset_cartridges", 1);
+    else
+        ini_section_delete_var(cat, "mindset_cartridges");
+
     /* Downgrade compatibility for standalone LBA Enhancer from v4.2 and older. */
     int card_id = isarom_get_from_internal_name("lba_enhancer");
     for (c = 0; c < ISAROM_MAX; c++) {
@@ -5463,10 +5607,17 @@ save_other_peripherals(void)
         else
             ini_section_set_string(cat, key, (char *) usb_card_get_internal_name(usbn_card_get(u)));
     }
-    if (usbn_hub_type == 0)
-        ini_section_delete_var(cat, "usb_hub");
-    else
-        ini_section_set_string(cat, "usb_hub", (char *) usbn_hub_get_internal_name(usbn_hub_type));
+    for (int u = 0; u < USBN_HUBS; u++) {
+        char key[16];
+        if (u)
+            snprintf(key, sizeof(key), "usb_hub_%d", u + 1);
+        else
+            strcpy(key, "usb_hub");
+        if (usbn_hub_type[u] == 0)
+            ini_section_delete_var(cat, key);
+        else
+            ini_section_set_string(cat, key, (char *) usbn_hub_get_internal_name(usbn_hub_type[u]));
+    }
     {
         ini_section_t usb = ini_find_or_create_section(config, "USB");
         for (int u = 0; u < USBN_PORTS; u++) {
@@ -6263,6 +6414,7 @@ config_save(void)
         thread_wait_mutex(config_mutex);
 
     save_general();                 /* General */
+    save_gus_ram_format();
     save_monitor(0, &monitor_primary_settings);
     for (monitor_config_t *entry = monitor_configs; entry; entry = entry->next)
         save_monitor(entry->id, &entry->settings);

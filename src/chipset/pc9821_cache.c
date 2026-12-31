@@ -35,6 +35,9 @@
  *          bit 0 of the byte read back from 56h:28h through ports A1h-A9h is
  *          set.
  *
+ *          With EFER.DPE set, a new-core AMD K6 also fetches the other line of
+ *          the 64-byte sector on a miss, so the An's ITF gives CACHE ERROR.
+ *
  *          Ports 063Dh/063Fh (optional 2nd cache board) are left unclaimed so
  *          reads return FFh (no L2 cache board installed).
  *
@@ -60,6 +63,7 @@
 #include <string.h>
 
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/device.h>
 #include <beige/io.h>
 #include <beige/mem.h>
@@ -77,6 +81,7 @@ typedef struct pc9821_cache_t {
     uint8_t       miss;
     uint8_t       h98s; /* local 2: status on 9891h */
     uint8_t       line_shift;
+    uint8_t       k6_prefetch;
     mem_mapping_t mon_map;
 } pc9821_cache_t;
 
@@ -94,6 +99,14 @@ pc9821_cache_set_mon(pc9821_cache_t *dev, int enable)
     flushmmucache();
 }
 
+/* Whether a read miss on one line of a 64-byte sector also fills the other.
+ * This follows the prefetch enable bit, not the CPU's signature. */
+static int
+pc9821_cache_prefetches(const pc9821_cache_t *dev)
+{
+    return dev->k6_prefetch && is_k6 && (cpu_msr.amd_efer & 0x02ULL) && !(cr0 & 0x40000000);
+}
+
 static uint8_t
 pc9821_cache_read_b(uint32_t addr, void *priv)
 {
@@ -104,6 +117,10 @@ pc9821_cache_read_b(uint32_t addr, void *priv)
     if (!(dev->lines[line >> 3] & bit)) {
         dev->lines[line >> 3] |= bit;
         dev->miss              = 1;
+
+        /* Both lines of a sector are in the same byte. */
+        if (pc9821_cache_prefetches(dev))
+            dev->lines[line >> 3] |= (uint8_t) (1u << ((line ^ 1u) & 7u));
     }
 
     /* MEM_MAPPING_CPU_ONLY leaves read_mapping_bus on ram_low_mapping, and
@@ -118,7 +135,7 @@ static void
 pc9821_cache_write_b(uint32_t addr, uint8_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writeb_phys(addr, val);
@@ -128,7 +145,7 @@ static void
 pc9821_cache_write_w(uint32_t addr, uint16_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writew_phys(addr, val);
@@ -138,7 +155,7 @@ static void
 pc9821_cache_write_l(uint32_t addr, uint32_t val, void *priv)
 {
     pc9821_cache_t *dev  = (pc9821_cache_t *) priv;
-    const uint32_t  line = (addr - dev->base) >> 4;
+    const uint32_t  line = (addr - dev->base) >> dev->line_shift;
 
     dev->lines[line >> 3] &= (uint8_t) ~(1u << (line & 7u));
     mem_writel_phys(addr, val);
@@ -204,7 +221,7 @@ pc9821_cache_init(const device_t *info)
     if (dev->h98s) {
         dev->base = 0x00010000u;
         dev->size = 0x00008000u;
-    } else if (info->local) {
+    } else if (info->local == 1) {
         dev->base = 0x00058000u;
         dev->size = 0x00008000u;
     } else {
@@ -212,6 +229,7 @@ pc9821_cache_init(const device_t *info)
         dev->size = (info->local == 3) ? 0x00042000u : 0x00002000u;
     }
     dev->line_shift = (info->local == 3) ? 5u : 4u;
+    dev->k6_prefetch = (info->local == 3);
     mem_mapping_add(&dev->mon_map, dev->base, dev->size,
                     pc9821_cache_read_b, NULL, NULL,
                     pc9821_cache_write_b, pc9821_cache_write_w, pc9821_cache_write_l,

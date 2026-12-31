@@ -22,13 +22,19 @@ add_library(dev OBJECT
     ast_nvr.c
     ast_readout.c
     board_led.c
-    cartridge.c
+    cart_pcjr.c
+    cart_mindset.c
+    cart_media.c
+    cart_teradrive.c
     cassette.c
     clock_ics9xxx.c
     clock_ics950227.c
     clock_ics94201.c
     asus_postled.c
     dell_jumper.c
+    diskonchip.c
+    diskonchip_format.c
+    diskonchip_socket.c
     gal16v8.c
     hwm.c
     hwm_gl518sm.c
@@ -119,6 +125,7 @@ add_library(dev OBJECT
     mouse_logibus.c
     mouse_serial.c
     mouse_upc.c
+    nand.c
     nec_mate_unk.c
     guest_tools.c
     pc98_board.c
@@ -131,6 +138,7 @@ add_library(dev OBJECT
     pc98_rtc.c
     pc98_sdip.c
     pc98_timer.c
+    pcf8573.c
     pci_bridge.c
     phoenix_486_jumper.c
     postcard.c
@@ -156,8 +164,9 @@ add_library(dev OBJECT
     lightpen_pxl380.c
 )
 
-if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
-    # Not every GCC ships libatomic (NetBSD's has the atomics built in).
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC AND (NOT WIN32 OR STATIC_BUILD))
+    # Not every GCC ships libatomic (NetBSD's has the atomics built in), and a
+    # dynamic Windows build would need its DLL for nothing.
     include(CheckCSourceCompiles)
     set(CMAKE_REQUIRED_LIBRARIES atomic)
     check_c_source_compiles("int main(void) { return 0; }" HAVE_LIBATOMIC)

@@ -22,6 +22,9 @@ if(BUILD_TESTING)
         ${PROJECT_BINARY_DIR}/src/include
     )
     target_link_libraries(hostspeed_estimate_tests PRIVATE GTest::gtest_main)
+    add_executable(path_tests path_test.cpp)
+    target_include_directories(path_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+    target_link_libraries(path_tests PRIVATE GTest::gtest_main)
 
     add_executable(pc_block_tests
         pc_block_test.cpp
@@ -45,6 +48,14 @@ if(BUILD_TESTING)
     add_test(NAME Runctl.LargeToSmallBlocks COMMAND runctl_pacing_tests large)
     add_test(NAME Runctl.SyncNesting COMMAND runctl_pacing_tests sync)
     add_test(NAME Runctl.AutomationClaim COMMAND runctl_pacing_tests claim)
+
+    add_executable(nvr_weekday_tests nvr_weekday_test.c)
+    target_include_directories(nvr_weekday_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Nvr.Weekday COMMAND nvr_weekday_tests)
 
     add_executable(media_tests
         media_test.c
@@ -88,6 +99,7 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(hostspeed_estimate_tests)
     gtest_discover_tests(ini_tests)
+    gtest_discover_tests(path_tests)
     gtest_discover_tests(pc_block_tests)
     gtest_discover_tests(random_tests)
 endif()

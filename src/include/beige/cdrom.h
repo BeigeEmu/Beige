@@ -192,7 +192,7 @@ extern const struct cdrom_drive_types_s {
     const char   *inquiry_model;
     const cdrom_media_speed_t media[CDROM_MEDIA_COUNT]; /**< Indexed by CDROM_MEDIA_*. */
     const uint8_t single_sector_pio; /**< One logical block per DRQ for ATAPI PIO reads. */
-    const uint8_t audio_hold_frames; /**< Frames per pickup revolution after CD-DA playback, or zero for a fixed position. */
+    const uint8_t audio_hold; /**< Repeat the last spiral turn in position reports after CD-DA playback. */
     const uint8_t legacy_atapi; /**< Pre-ATAPI-standard behaviour: zero signature, packet-style IDENTIFY PACKET DEVICE, zero completion interrupt reason. */
 } cdrom_drive_types[];
 
@@ -374,6 +374,7 @@ typedef struct cdrom {
     uint32_t          audio_failed;  /* audio_gen + 1 of a sector the thread could not read, or 0. */
     uint8_t           audio_raw[4096];  /* The audio thread's sector buffer. */
     uint8_t           audio_q_lock;  /* Spinlock over audio_q*, taken with __atomic builtins. */
+    uint8_t           disc_lock;     /* Spinlock over the image's read_sector(), the same way. */
     uint8_t           audio_q[10];   /* Raw Q of the last ADR 1 frame the audio thread played, */
     uint32_t          audio_q_lba;   /* its sector */
     uint32_t          audio_q_gen;   /* and audio_gen. */

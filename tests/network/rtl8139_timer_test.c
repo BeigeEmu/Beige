@@ -1,6 +1,7 @@
 #include "../../src/network/net_rtl8139.c"
 
 uint64_t       tsc;
+cpu_state_t    cpu_states[1]; /* for timer.c */
 int            cpu_pci_speed;
 netcard_conf_t net_cards_conf[NET_CONF_MAX];
 

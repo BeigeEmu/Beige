@@ -202,6 +202,7 @@ S3_STUB_WEAK int vinput_width(const void *vin) { abort(); }
 S3_STUB_WEAK int vinput_field_lines(const void *vin) { abort(); }
 S3_STUB_WEAK const uint8_t *vinput_line(const void *vin, int line) { abort(); }
 S3_STUB_WEAK int vinput_field(const void *vin) { abort(); }
+S3_STUB_WEAK const uint8_t *vinput_line_hum(const void *vin, int line, uint8_t *buf) { abort(); }
 S3_STUB_WEAK void *saa711x_init(void *i2c, int type) { (void) i2c; (void) type; return NULL; }
 S3_STUB_WEAK void saa711x_close(void *priv) { (void) priv; }
 S3_STUB_WEAK void saa711x_reset(void *priv) { (void) priv; }

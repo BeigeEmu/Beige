@@ -13,6 +13,7 @@
  *          Copyright 2021 Joakim L. Gilje
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 
@@ -44,6 +45,7 @@ extern "C" {
 
 #include "qt_settings_completer.hpp"
 
+#include "qt_settings.hpp"
 #include "qt_settingsnetwork.hpp"
 #include "ui_qt_settingsnetwork.h"
 
@@ -599,12 +601,26 @@ SettingsNetwork::initializeHostOptions()
             cbox                      = findChild<QComboBox *>(QString("comboBoxIntf%1").arg(i + 1));
             model                     = cbox->model();
             Models::Batch intfRows(model);
-            for (int c = 0; c < network_ndev; c++) {
-                intfRows.add(tr(network_devs[c].description), c);
-                scDevice[i]->addDevice(nullptr, tr(network_devs[c].description));
-                if (QString(network_devs[c].device) == currentPcapDevice) {
-                    selectedRow = c;
-                }
+
+            // Keep "None" first, then sort host interfaces by their displayed names.
+            // The item data retains the original network_devs index.
+            std::vector<int> interfaceOrder;
+            interfaceOrder.reserve(network_ndev);
+            for (int c = 0; c < network_ndev; ++c)
+                interfaceOrder.push_back(c);
+
+            if (interfaceOrder.size() > 1) {
+                std::stable_sort(interfaceOrder.begin() + 1, interfaceOrder.end(), [](int a, int b) {
+                    return Models::NameLess(tr(network_devs[a].description), tr(network_devs[b].description));
+                });
+            }
+
+            for (const int c : interfaceOrder) {
+                const QString description = tr(network_devs[c].description);
+                const int row = intfRows.add(description, c);
+                scDevice[i]->addDevice(nullptr, description);
+                if (QString(network_devs[c].device) == currentPcapDevice)
+                    selectedRow = row;
             }
             intfRows.commit();
             cbox->setCurrentIndex(selectedRow);
@@ -657,6 +673,8 @@ SettingsNetwork::on_comboIndexChanged(int index)
         return;
 
     enableElements(ui);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -672,6 +690,8 @@ SettingsNetwork::on_pushButtonConf1_clicked()
         }
     }
     net_card_cfg_changed[0] |= DeviceConfig::ConfigureDevice(device, 1);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -682,6 +702,8 @@ SettingsNetwork::on_pushButtonConf2_clicked()
     if (netCard == NET_INTERNAL)
         device = machine_get_net_device(machineId);
     net_card_cfg_changed[1] |= DeviceConfig::ConfigureDevice(device, 2);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -690,6 +712,8 @@ SettingsNetwork::on_pushButtonConf3_clicked()
     int   netCard = ui->comboBoxNIC3->currentData().toInt();
     auto *device  = network_card_getdevice(netCard);
     net_card_cfg_changed[2] |= DeviceConfig::ConfigureDevice(device, 3);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 void
@@ -698,6 +722,8 @@ SettingsNetwork::on_pushButtonConf4_clicked()
     int   netCard = ui->comboBoxNIC4->currentData().toInt();
     auto *device  = network_card_getdevice(netCard);
     net_card_cfg_changed[3] |= DeviceConfig::ConfigureDevice(device, 4);
+    if (Settings::settings)
+        Settings::settings->portDevicesChanged();
 }
 
 /* The dialog's accepted rules are kept here and written to the

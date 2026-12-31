@@ -451,6 +451,10 @@ extern uint8_t (*vgacore_xga_read_test)(uint32_t addr, void *priv);
    window over gives it back with them). */
 extern void     vgacore_restore_mapping(svga_t *svga);
 extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
+/* Lets compiled code do the writes to A0000-AFFFF (vga_window, cpu.h), if
+   every one through the handlers of map, whose write_b is vgacore_write(),
+   only stores its bytes as the registers are now. */
+extern void     vgacore_window_set(const mem_mapping_t *map);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
 extern uint8_t  vgacore_read(uint32_t addr, void *priv);
 extern uint16_t vgacore_readw(uint32_t addr, void *priv);

@@ -113,9 +113,11 @@ static uint64_t            h_dirty;
    with the APIC path on and interrupts enabled (-1: interrupts off). */
 /* st: the cpu_states[] entry X29 points at -- 0 in turns, 1 for an AP on a
    thread of its own (cpu_states[0] is then filled with A5h, and h_result()
-   says whether the routine touched it); mutating: codegen_mutating. */
+   says whether the routine touched it); mutating: codegen_mutating;
+   moved: how far the block itself moved the TSC (update_tsc()), of its 10
+   cycles. */
 codegen_link_slot_t *
-h_setup(int ap, uint64_t t, uint64_t target, int irr, int st, int mutating)
+h_setup(int ap, uint64_t t, uint64_t target, int irr, int st, int mutating, int moved)
 {
     memset(&cpu_states[0], 0, sizeof(cpu_state_t));
     memset(&cpu_states[1], 0, sizeof(cpu_state_t));
@@ -148,7 +150,7 @@ h_setup(int ap, uint64_t t, uint64_t target, int irr, int st, int mutating)
     }
     *cpu_state.pc_tscp          = t;
     *cpu_state.pc_timer_targetp = target;
-    cpu_state._tsc_old          = t;
+    cpu_state._tsc_old          = t - moved;
     if (irr >= 0) {
         cpu_state.flags |= I_FLAG;
         ioapic_irq_path_active = 1;

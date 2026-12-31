@@ -366,8 +366,6 @@ exec386_2386(int32_t cycs)
                 cpu_trap = (cpu_trap & ~1) | (!!(cpu_state.flags & T_FLAG));
 
                 cpu_state.pc++;
-                if (cpu_opcode == 0xf0)
-                    in_lock = 1;
                 x86_2386_opcodes[(cpu_opcode | cpu_state.op32) & 0x3ff](fetchdat);
                 in_lock = 0;
                 if (x86_was_reset)

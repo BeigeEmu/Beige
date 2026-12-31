@@ -856,7 +856,8 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
     const bool ibm_nibbles = svga->ibm_vga && combine8bits && highres &&
                              (svga->gdcreg[5] & 0x40) && !(svga->attrregs[0x10] & 0x40);
 
-    const int      dwshift   = highres ? 0 : 1;
+    const int      dwshift   = (highres ? 0 : 1) +
+                               ((combine8bits && !highres && svga->lowres && (svga->dots_per_clock == 16)) ? 1 : 0);
     const int      dotwidth  = 1 << dwshift;
     const int      charwidth = dotwidth * ((combine8bits && !svga->packed_4bpp && !ibm_nibbles) ? 4 : 8);
     const uint32_t planemask = native ? 0xffffffff : (0x11111111 * (uint32_t) (svga->plane_mask));
@@ -911,7 +912,7 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
     /* Packed 8bpp: the nibble shifter puts the bytes of display memory back
        together, so look them up directly. */
     if (combine8bits && shift4bit && !ibm_nibbles && !svga->ati_4color && !svga->packed_4bpp && !svga->half_pixel &&
-        (loadevery == 1) && (incevery == 1) &&
+        (dwshift <= 1) && (loadevery == 1) && (incevery == 1) &&
         (!svga->force_old_addr || ((incbypow2 == 0) && ((svga->crtc[0x17] & 3) == 3)))) {
         const packed8_mask_t mask         = { planemask & ~blinkmask, ~planemask, blinkmask & blinkval, blinkmask };
         const bool           masked       = (planemask != 0xffffffff) || attrblink;
@@ -1106,6 +1107,12 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
                 if (svga->packed_4bpp) {
                     uint32_t  p0;
                     uint32_t  p1;
+                    if (svga->packed_4bpp == 2) {
+                        const uint32_t left = c1;
+
+                        c1 = c0;
+                        c0 = left;
+                    }
                     if (svga->half_pixel) {
                         col                 &= 0xf0;
                         col                 |= (c0 >> 4) & 0xff;
@@ -1784,14 +1791,11 @@ svga_render_target(const svga_t *svga)
     return &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 }
 
-/* Whether the line has to be drawn, going by the page of its address and the
-   pages after it; marks it as drawn if so. */
+/* Whether the line has to be drawn; marks it as drawn if so. */
 static inline bool
-svga_render_line_changed(svga_t *svga, uint32_t changed_addr, int pages)
+svga_render_line_changed(svga_t *svga, uint32_t changed_addr, int bytes_per_pixel)
 {
-    const uint8_t *changed = &svga->changedvram[changed_addr >> 12];
-
-    if (!(changed[0] || changed[1] || ((pages > 2) && changed[2]) || svga->fullchange))
+    if (!svga_line_changed(svga, changed_addr, bytes_per_pixel))
         return false;
 
     if (svga->firstline_draw == 2000)
@@ -1965,7 +1969,7 @@ svga_render_24bit(svga_t *svga, const bool doubled)
 
     const bool old_addr = svga->force_old_addr;
 
-    if (!svga_render_line_changed(svga, old_addr ? svga->memaddr : svga->remap_func(svga, svga->memaddr), 2))
+    if (!svga_render_line_changed(svga, old_addr ? svga->memaddr : svga->remap_func(svga, svga->memaddr), 3))
         return;
 
     const uint8_t  *vram    = svga->vram;
@@ -2066,7 +2070,7 @@ svga_render_32bit(svga_t *svga, const int order, const bool doubled)
 
     const bool old_addr = (order == ORDER_XRGB) && svga->force_old_addr;
 
-    if (!svga_render_line_changed(svga, old_addr ? svga->memaddr : svga->remap_func(svga, svga->memaddr), (old_addr && !doubled) ? 3 : 2))
+    if (!svga_render_line_changed(svga, old_addr ? svga->memaddr : svga->remap_func(svga, svga->memaddr), 4))
         return;
 
     const uint8_t  *vram    = svga->vram;

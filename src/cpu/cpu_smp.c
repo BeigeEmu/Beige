@@ -244,6 +244,8 @@ cpu_smp_fix_copied(cpu_state_t *s, int n)
     s->_readlookup2   = NULL;
     s->_writelookup2  = NULL;
     s->_page_lookup   = NULL;
+    s->_readlookup2_hi  = NULL;
+    s->_writelookup2_hi = NULL;
 }
 
 static void
@@ -369,8 +371,8 @@ cpu_smp_config(void)
     if (count > 1)
         always_log("CPU: processor threads mode %i (threads %i, lag %i, ahead %i)\n", cpu_smp_mode, cpu_smp_threads, cpu_smp_lag, cpu_smp_ahead);
     cpu_atomic_active = (cpu_smp_threads == 2);
-    if (cpu_atomic_active)
-        mem_atomic_init();
+    if (count > 1)
+        mem_atomic_init(); /* its empty tables also stand in for a processor's _hi ones (mem.c) */
     for (int n = 0; n < CPU_SMP_MAX; n++) {
         cpu_states[n].pc_index        = n;
         cpu_smp_ctx[n].state.pc_index = n;

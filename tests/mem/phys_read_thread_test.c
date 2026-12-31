@@ -18,6 +18,7 @@
 
 /* Definitions for what mem.c uses from the CPU, platform and machine code.
    Those paths are not run here. */
+void (*mem_vga_window_set)(const mem_mapping_t *map); /* vid_svga.c has the emulator's */
 cpu_state_t  cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint8_t      ccr1;
 int          cpl_override_wp_exempt;

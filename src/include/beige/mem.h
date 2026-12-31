@@ -283,6 +283,15 @@ extern page_t  *pages;
 /* get_phys_virt and get_phys_phys, get_phys()'s cache, are in cpu_state
    (cpu.h). */
 
+/* The entries of readlookup2 (its first half) and writelookup2, without those
+   of the first LOOKUP_HI_FIRST pages: for the compiled accesses that make
+   their limit test on the slow path only (CPU_STATUS_NOTWIDE0DS). */
+#if defined(USE_DYNAREC) && (defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64))
+#    define LOOKUP_HI_FIRST 16
+/* Per processor, cpu_state._readlookup2_hi and _writelookup2_hi (cpu.h). */
+extern void mem_lookup_hi_start(void);
+#endif
+
 /* The entries the string instructions' translate steps found (386_common.h)
    and their virtual pages. A flush, or an eviction of that page, on the CPU
    thread drops them; one from another thread does not. */
@@ -388,6 +397,20 @@ extern uint32_t readmemll_no_mmut(uint32_t addr, uint32_t *a64);
 extern void     writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val);
 
 extern void do_mmutranslate(uint32_t addr, uint32_t *a64, int num, int write);
+
+/* The page table entries a page is translated by, for a string instruction
+   that stays in the page (mem_walk_keep()). */
+typedef struct mem_walk_t {
+    const uint32_t *pde_ptr;
+    const uint32_t *pte_ptr;
+    uint32_t        pde;
+    uint32_t        pte;
+    uint32_t        gen; /* mem_mapping_gen */
+} mem_walk_t;
+
+extern int  mem_walk_keep(mem_walk_t *w, uint32_t addr, int write);
+extern int  mem_walk_holds(const mem_walk_t *w);
+extern void mem_walk_again(const mem_walk_t *w, uint32_t addr, uint32_t *a64);
 
 extern uint8_t  readmembl_2386(uint32_t addr);
 extern void     writemembl_2386(uint32_t addr, uint8_t val);
@@ -685,5 +708,17 @@ get_phys_noabrt(uint32_t addr)
     return phys_addr32;
 }
 #endif
+
+/* The card's side of vga_window (cpu.h, vid_svga.c): fills it in if every
+   write to A0000-AFFFF by the handlers of map is of the kind it is for. */
+extern void (*mem_vga_window_set)(const mem_mapping_t *map);
+
+/* Anything that can change what a write to the window does comes here first.
+   A macro, as cpu.h has the window. */
+#define vga_window_drop()        \
+    do {                         \
+        vga_window.len  = 0;     \
+        vga_window.seen = 0;     \
+    } while (0)
 
 #endif /*EMU_MEM_H*/

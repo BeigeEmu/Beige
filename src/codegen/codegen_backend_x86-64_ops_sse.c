@@ -161,6 +161,7 @@ host_x86_MOVD_XREG_REG(codeblock_t *block, int dst_reg, int src_reg)
 void
 host_x86_MOVQ_ABS_XREG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 8);
     if (emit_global(block, 0x66, 0, 0, 2, 0x0fd6, src_reg, p, 0, 0)) /*MOVQ [p], src_reg*/
         return;
     emit_far(block, 0x66, 0, 0, 2, 0x0fd6, src_reg, p, 0, 0);
@@ -647,6 +648,7 @@ host_x86_MOVDQU_XREG_ABS(codeblock_t *block, int dst_reg, void *p)
 void
 host_x86_MOVDQU_ABS_XREG(codeblock_t *block, void *p, int src_reg)
 {
+    codegen_link_store(block, p, 16);
     if (emit_global(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0)) /*MOVDQU [p], src_reg*/
         return;
     emit_far(block, 0xf3, 0, 0, 2, 0x0f7f, src_reg, p, 0, 0);

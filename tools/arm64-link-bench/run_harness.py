@@ -194,8 +194,8 @@ if '-d' in sys.argv:
 OUT = '<QQQQIIIIIIII'
 
 
-def run(ap, t, target, irr, one=False, st=0, mutating=0):
-    slot = call('h_setup', ap, t, target, irr, st, mutating)
+def run(ap, t, target, irr, one=False, st=0, mutating=0, moved=0):
+    slot = call('h_setup', ap, t, target, irr, st, mutating, moved)
     ended = []
 
     def hook(uc, address, size, user):
@@ -262,6 +262,16 @@ check('AP on its thread, own target due: miss', run(1, 90000, 90005, -1, st=1), 
 check('AP on its thread, its IRR bit set: miss', run(1, 90000, 1 << 62, 2, st=1), 'miss', slot0=0)
 check('AP on its thread, only the BSP\'s IRR bit: hit', run(1, 90000, 1 << 62, 1, st=1), 'hit', slot0=0)
 check('AP on its thread, codegen_mutating set: miss', run(1, 90000, 1 << 62, -1, st=1, mutating=1), 'miss', slot0=0)
+# The TSC moved within the block (RDTSC, a device read): its cycles counted once
+for one in (False, True):
+    n = 'one CPU' if one else 'BSP'
+    check('%s, 4 of 10 cycles counted already: hit' % n, run(0, 5004, 6000, -1, one=one, moved=4), 'hit', tsc=5010,
+          tsc_old=5010, cycles_old=990)
+    check('%s, 4 counted, timer due at the end: miss' % n, run(0, 5004, 5010, -1, one=one, moved=4), 'miss', tsc=5004)
+    check('%s, all 10 counted: miss' % n, run(0, 5010, 6000, -1, one=one, moved=10), 'miss', tsc=5010)
+    check('%s, 12 counted: miss' % n, run(0, 5012, 6000, -1, one=one, moved=12), 'miss', tsc=5012)
+check('AP on its thread, 4 counted: hit, own TSC only', run(1, 90004, 1 << 62, -1, st=1, moved=4), 'hit', own_tsc=90010,
+      tsc=5000, tsc_old=90010, slot0=0)
 # A block's prologue: from its start X29 = X0 - 128; from the link entry X29
 # stays (X0 is the exit's slot there; 2026-12-11, the macOS segfault)
 call('h_prologue')
