@@ -113,7 +113,7 @@ outw(uint16_t p, uint16_t v)
 }
 
 /* The memory map: the mappings the controller made. */
-static mem_mapping_t *maps[16];
+static mem_mapping_t *maps[64];
 static int            n_maps;
 
 void
@@ -452,6 +452,7 @@ run(const device_t *d, int sockets)
     d->reset(priv);
     CHECK(inb(BASE + 1) == 0xff, "PCIRST#: the ports are gone");
     d->close(priv);
+    n_maps = 0;   /* the closed one's mappings were freed with it */
     CHECK(!pcmcia_controller_present(), "closed");
 }
 

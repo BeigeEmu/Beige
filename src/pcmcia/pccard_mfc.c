@@ -207,7 +207,9 @@ mfc_io_readw(uint16_t port, void *priv)
         return 0xffff;
     if (m->func[f]->io_readw)
         return m->func[f]->io_readw(off, m->func[f]->priv);
-    return (uint16_t) (mfc_io_read(port, priv) | (mfc_io_read(port + 1, priv) << 8));
+    /* Two cycles, the low byte first. */
+    const uint8_t lo = mfc_io_read(port, priv);
+    return (uint16_t) (lo | (mfc_io_read(port + 1, priv) << 8));
 }
 
 static void

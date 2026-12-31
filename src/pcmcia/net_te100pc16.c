@@ -415,7 +415,9 @@ te100_io_readw(uint16_t port, void *priv)
         return 0xffff;
     if (((port & 0x1f) >= PORT_DATA) && ((port & 0x1f) <= (PORT_DATA + 3)))
         return te100_data_read(dev, 2);
-    return te100_io_read(port, priv) | (te100_io_read(port + 1, priv) << 8);
+    /* Two cycles, the low byte first. */
+    const uint8_t lo = te100_io_read(port, priv);
+    return lo | (te100_io_read(port + 1, priv) << 8);
 }
 
 static void
