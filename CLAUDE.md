@@ -1029,6 +1029,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   itself goes through `savage2000_rect()`, eight pixels at a time, in all "3D rendering" modes; `savage_rect()` does the rest and is what the core
   test compares it with. The VGA core has an optional hook `fb_run` beside `fb_map`: how many words follow each other in a mapped frame buffer
   (NULL: one). Time Unreal Tournament over many starting places: one place alone can be four times as heavy as another.
+  2026-12-31 (branch `savage2000-mocomp`, sections 18 and 19 of that report): MPEG-2 motion compensation, `vid_s3_savage2000_mc.c` (its registers at
+  the top): register 224Ah draws a macroblock on the emulation thread, after what the render threads or the GPU have queued. Planes are 16x16-pixel tiles
+  of 256 bytes, in the order Y, Cr, Cb; 1280h bit 28 is this tiling for a planar scaled copy, which turns a finished picture into the overlay's YUY2 and
+  puts the sub-picture (subtitles, menu highlights; 1280h bit 2, palette 62E0h-62EFh as Y, Cr, Cb) over it. Only Windows 98's driver offers it to players
+  (PowerDVD 3.0 with "Use hardware acceleration", WinDVD 2000 2.3). Theirs, not Beige's: PowerDVD halves the vectors of 16x8 field macroblocks and gives
+  frame dual prime a whole-frame vector; WinDVD's subtitles are a black bar, as it passes memory of its own that the driver takes for AGP memory. The overlay
+  of every Savage reads untiled packed 4:2:2 lines straight from memory (`savage_ov_packed()`). The Savage3D's and Savage4's motion compensation is still
+  only registers.
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,

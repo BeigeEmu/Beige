@@ -2599,6 +2599,37 @@ test_savage2000_overlay(void)
             }
         checks++;
     }
+    /* YUY2 and UYVY stretched with both filters: the same picture from lines, which are read directly, and from tiles. */
+    for (int k = 0; k < 2; k++) {
+        static uint32_t was[90][150];
+        const uint32_t  tfb = 0x330000;
+
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                memcpy(&sv->vram[s2k_tiled(tfb, 4, x, y, 2)], &sv->vram[sfb + (uint32_t) (y * w * 2 + x * 2)], 2);
+        BOTH(mm(0x818c, 0));
+        BOTH(mm(0x81a0, 0x10000 * w / 150));
+        BOTH(mm(0x81e8, 0x10000 * h / 90));
+        BOTH(mm(0x81fc, (150u << 16) | 90u));
+        bad = 0;
+        for (int tiled = 0; tiled < 2; tiled++) {
+            BOTH(mm(0x8190, (tiled ? 0x20000000u : 0) | (k ? 9u : 1u) << 24));
+            BOTH(mm(0x81d0, tiled ? tfb : sfb));
+            BOTH(mm(0x81d8, tiled ? (4u << 4) : (uint32_t) (w * 2)));
+            run_frames(3);
+            for (int y = 0; y < 90; y++)
+                for (int x = 0; x < 150; x++) {
+                    if (tiled)
+                        bad += pixel(sx + x, sy + y) != was[y][x];
+                    was[y][x] = pixel(sx + x, sy + y);
+                }
+        }
+        CHECK(!bad, "%s stretched: %d pixels differ between lines and tiles", k ? "UYVY" : "YUY2", bad);
+        BOTH(mm(0x81d0, sfb));
+        BOTH(mm(0x81a0, 0x10000));
+        BOTH(mm(0x81e8, 0x10000));
+        BOTH(mm(0x81fc, ((uint32_t) w << 16) | (uint32_t) h));
+    }
     /* A tiled 16 bpp source, from 32,8 in it. */
     BOTH(mm(0x8190, 0x20000000u | (5u << 24)));
     BOTH(mm(0x81d8, 4u << 4));
@@ -4239,6 +4270,235 @@ test_savage2000_scale(void)
     s3d_reg(0x3040, 0);
 }
 
+/* ---- its motion compensation ---- */
+
+#define MC_MB 4 /* the pictures' macroblocks a side */
+static uint8_t  mc_pic[3][3][64][64]; /* two references and the picture made, by plane (Y, Cb, Cr), line, pixel */
+static uint32_t mc_seed = 1;
+
+static uint32_t
+mc_rnd(void)
+{
+    mc_seed = mc_seed * 1664525u + 1013904223u;
+    return mc_seed >> 8;
+}
+
+/* Where a pixel is: 4 KB a plane, Y, Cr, Cb, each in 16x16 tiles. */
+static uint32_t
+mc_at(int pic, int k, int x, int y)
+{
+    static const int order[3] = { 0, 2, 1 };
+
+    return 0x200000u + (uint32_t) pic * 0x3000u + (uint32_t) order[k] * 0x1000u
+        + (uint32_t) ((y / 16) * (k ? MC_MB / 2 : MC_MB) + x / 16) * 256u + (uint32_t) (y % 16) * 16u + (uint32_t) (x % 16);
+}
+
+/* A pixel of a reference in half pixels, by the MPEG-2 rules; f: its field, or -1. */
+static int
+mc_ref(int pic, int k, int hx, int hy, int f)
+{
+    const int w = k ? 32 : 64, h = (f < 0) ? w : w / 2;
+    int       x0 = (int) floor(hx / 2.0), y0 = (int) floor(hy / 2.0), sum = 0;
+
+    for (int i = 0; i < 4; i++) {
+        int x = x0 + ((i & 1) ? (hx & 1) : 0), y = y0 + ((i & 2) ? (hy & 1) : 0);
+
+        x = (x < 0) ? 0 : ((x >= w) ? w - 1 : x);
+        y = (y < 0) ? 0 : ((y >= h) ? h - 1 : y);
+        sum += mc_pic[pic][k][(f < 0) ? y : (2 * y + f)][x];
+    }
+    return (sum + 2) / 4;
+}
+
+static uint32_t mc_pal[16];
+static uint8_t  mc_sub[30][48]; /* at 5,9 of the picture, 46 of each line shown */
+
+/* A picture's sample k with the sub-picture over it. */
+static int
+mc_over(int c, int k, int x, int y, int on)
+{
+    int b, a;
+
+    if (!on || (x < 5) || (x > 50) || (y < 9) || (y > 38))
+        return c;
+    b = mc_sub[y - 9][x - 5];
+    a = b / 16;
+    return (c * (15 - a) + (int) ((mc_pal[b % 16] >> (k ? 8 * (k - 1) : 16)) & 0xff) * a + 7) / 15;
+}
+
+static void
+test_savage2000_mocomp(void)
+{
+    int bad = 0, kinds[4] = { 0 };
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    for (int p = 0; p < 3; p++)
+        for (int k = 0; k < 3; k++)
+            for (int y = 0; y < (k ? 32 : 64); y++)
+                for (int x = 0; x < (k ? 32 : 64); x++)
+                    sv->vram[mc_at(p, k, x, y)] = mc_pic[p][k][y][x] = (uint8_t) mc_rnd();
+
+    for (int n = 0; (n < 6000) && (bad < 5); n++) {
+        const int      pict  = 1 + (int) (mc_rnd() % 3);              /* top field, bottom field, frame */
+        const int      field = pict - 1;
+        const int      dir   = (int) (mc_rnd() % 4);                  /* 1 forward, 2 backward */
+        const int      mt    = 1 + (int) (mc_rnd() % 3);
+        const int      dual  = (mt == 3); /* dual prime: the average of both fields */
+        const int      split = (pict == 3) ? (mt == 1) : (mt == 2);
+        const int      fdct  = (pict == 3) && (mc_rnd() & 1);
+        const int      second = (pict != 3) && (mc_rnd() & 1);
+        const int      ptype = (dir == 0) ? 1 : ((dir == 1) ? 2 : 3);
+        const int      mbx   = (int) (mc_rnd() % MC_MB), mby = (int) (mc_rnd() % ((pict == 3) ? MC_MB : (MC_MB / 2)));
+        const uint32_t cbp   = mc_rnd() & 63, used = mc_rnd() & 15, dbl = (mc_rnd() & 1) ? (mc_rnd() & 63) : 0;
+        const int      sys   = (int) (mc_rnd() & 1);
+        const uint32_t from  = sys ? 0x100000u : 0x240000u;
+        int            vx[4], vy[4], vf[4], at = 0;
+        int            res[3][16][16] = { { { 0 } } };
+        uint8_t        was[3][64][64];
+
+        memcpy(was, mc_pic[2], sizeof(was)); /* a second field may move from the first */
+        kinds[pict]++;
+        for (int i = 0; i < 4; i++) {
+            vx[i] = (int) (mc_rnd() % 81) - 40;
+            vy[i] = (int) (mc_rnd() % 81) - 40;
+            vf[i] = (int) (mc_rnd() & 1);
+            s3d_reg(0x2246u + (uint32_t) i, ((uint32_t) vx[i] & 0x1fff) | (((uint32_t) vy[i] & 0x3ff) << 16) | ((uint32_t) vf[i] << 28));
+            if (!(used & (8u >> i)))
+                vx[i] = vy[i] = vf[i] = 0;
+        }
+        for (int b = 0; b < 6; b++) {
+            if (!(cbp & (32u >> b)))
+                continue;
+            for (int i = 0; i < 64; i++, at++) {
+                const uint8_t d  = (uint8_t) mc_rnd();
+                const int     bx = (b < 4) ? ((b & 1) * 8 + i % 8) : (i % 8);
+                const int     by = (b >= 4) ? (i / 8) : (fdct ? ((i / 8) * 2 + b / 2) : ((b / 2) * 8 + i / 8));
+
+                if (sys)
+                    ((uint8_t *) pc_ram)[at] = d;
+                else
+                    sv->vram[from + (uint32_t) at] = d;
+                res[(b < 4) ? 0 : (b - 3)][by][bx] = (dir ? (int8_t) d : d) * ((dbl & (32u >> b)) ? 2 : 1);
+            }
+        }
+        s3d_reg(0x2240, 0x201u << 16 | 0x200u);
+        s3d_reg(0x2241, 0x203u << 16 | 0x202u);
+        s3d_reg(0x2242, 0x205u << 16 | 0x204u);
+        s3d_reg(0x2243, 0x207u << 16 | 0x206u);
+        s3d_reg(0x2244, 0x208u | ((uint32_t) MC_MB << 14) | ((uint32_t) MC_MB << 20) | ((uint32_t) ptype << 27) | ((uint32_t) pict << 29)
+                    | ((uint32_t) second << 31));
+        s3d_reg(0x2245, dbl);
+        s3d_reg(0x1281, from | (sys ? 3u : 0u));
+        s3d_reg(0x1280, 0x2u);
+        s3d_reg(0x224a, cbp | ((uint32_t) fdct << 6) | ((uint32_t) dir << 7) | ((uint32_t) mt << 9) | ((uint32_t) mby << 11)
+                    | ((uint32_t) mbx << 17) | (used << 24) | (1u << 28));
+
+        for (int k = 0; k < 3; k++) {
+            const int s = k ? 8 : 16;
+
+            for (int y = 0; y < s; y++) {
+                for (int x = 0; x < s; x++) {
+                    int line = mby * s + y, sum = 0, cnt = 0, e;
+
+                    for (int d = 0; d < 2; d++) {
+                        int part = split ? ((pict == 3) ? (y & 1) : (y >= s / 2)) : 0;
+                        int q    = d * 2 + part, mx, my, r = d;
+
+                        if (!(dir & (1 << d)))
+                            continue;
+                        mx = k ? (vx[q] / 2) : vx[q];
+                        my = k ? (vy[q] / 2) : vy[q];
+                        if (dual) {
+                            const int fr = (pict == 3), own = fr ? (line & 1) : field, l2 = fr ? (line / 2) : line;
+                            int       m = 0;
+
+                            for (int i = 0; i < 2; i++) {
+                                const int u = i ? ((fr && own) ? 2 : (d * 2 + 1)) : (d * 2);
+
+                                m += mc_ref((i && second && (ptype == 2)) ? 2 : d, k, (mbx * s + x) * 2 + (k ? (vx[u] / 2) : vx[u]),
+                                            l2 * 2 + (k ? (vy[u] / 2) : vy[u]), i ? !own : own);
+                            }
+                            sum += (m + 1) / 2;
+                            cnt++;
+                            continue;
+                        }
+                        if (second && (ptype == 2) && (vf[q] != field))
+                            r = 2; /* the frame's first field */
+                        if ((pict == 3) && !split)
+                            sum += mc_ref(r, k, (mbx * s + x) * 2 + mx, line * 2 + my, -1);
+                        else
+                            sum += mc_ref(r, k, (mbx * s + x) * 2 + mx, ((pict == 3) ? (line / 2) : line) * 2 + my, vf[q]);
+                        cnt++;
+                    }
+                    e = (cnt ? ((sum + cnt - 1) / cnt) : 0) + res[k][y][x];
+                    was[k][(pict == 3) ? line : (line * 2 + field)][mbx * s + x] = (uint8_t) ((e < 0) ? 0 : ((e > 255) ? 255 : e));
+                }
+            }
+        }
+        memcpy(mc_pic[2], was, sizeof(was));
+        for (int k = 0; k < 3; k++) {
+            int wrong = 0;
+
+            for (int y = 0; y < (k ? 32 : 64); y++)
+                for (int x = 0; x < (k ? 32 : 64); x++)
+                    wrong += sv->vram[mc_at(2, k, x, y)] != mc_pic[2][k][y][x];
+            CHECK(!wrong, "macroblock %d (picture %d, directions %d, motion %d, field DCT %d, second %d): plane %d, %d pixels wrong", n, pict, dir,
+                  mt, fdct, second, k, wrong);
+            bad += !!wrong;
+        }
+    }
+    CHECK(kinds[1] && kinds[2] && kinds[3], "pictures of every kind");
+
+    /* The picture made, to YUY2: as large as it is, then half as large; each without and with a sub-picture over it. */
+    for (int k = 0; k < 6; k++) {
+        const int half = k & 1, subp = k >> 1; /* 1 its pixels in system memory, 2 in the card's */
+        const uint32_t dst = 0x250000;
+        const int      w   = half ? 32 : 64;
+
+        bad = 0;
+        memset(&sv->vram[dst], 0xee, 0x4000);
+        s3d_reg(0x305c, dst);
+        s3d_reg(0x305d, 0x00100000u | 80u);
+        s3d_reg(0x3040, 0);
+        s3d_reg(0x1280, 0x10000001u | (MC_MB << 8) | (subp ? 4u : 0));
+        for (int i = 0; i < 16; i++)
+            s3d_reg(0x62e0u + (uint32_t) i, mc_pal[i] = mc_rnd() & 0xffffff);
+        for (int i = 0; i < 48 * 30; i++)
+            *((subp == 1) ? &((uint8_t *) pc_ram)[0x1000 + i] : &sv->vram[0x248000 + i]) = mc_sub[i / 48][i % 48] = (uint8_t) mc_rnd();
+        s3d_reg(0x1284, (subp == 1) ? 0x101003u : 0x248000u);
+        s3d_reg(0x128b, 48);
+        s3d_reg(0x1286, (9u << 16) | 5u);
+        s3d_reg(0x1287, (38u << 16) | 50u);
+        s3d_reg(0x1281, 0x206000);
+        s3d_reg(0x1282, 0x208000);
+        s3d_reg(0x1283, 0x207000);
+        s3d_reg(0x128a, (MC_MB / 2 * 256) * 0x10001u);
+        s3d_reg(0x62ca, half ? 0x00802000u : 0x01001000u);
+        s3d_reg(0x62cb, half ? 0x00802000u : 0x01001000u);
+        s3d_reg(0x62cc, (uint32_t) (w - 1) * 0x10001u);
+        s3d_reg(0x62cf, 0x00800000u);
+        s3_savage_bci_write(v, 0xc8000000u);
+        for (int y = 0; y < w; y++) {
+            for (int x = 0; x < w; x++) {
+                const uint8_t *q = &sv->vram[dst + (uint32_t) (y * 80 + x) * 2];
+                const int      yy = y << half, xx = x << half; /* its (first) source pixel */
+                int            l = 0, c = 0;
+
+                for (int i = 0; i < 4; i++) {
+                    const int py = yy + ((i & 2) ? half : 0), px = xx + ((i & 1) ? half : 0);
+
+                    l += mc_over(mc_pic[2][0][py][px], 0, px, py, subp);
+                    c += mc_over(mc_pic[2][(x & 1) ? 2 : 1][py / 2][px / 2], (x & 1) ? 2 : 1, px, py, subp);
+                }
+                bad += (q[0] != (l + 2) / 4) || (q[1] != (c + 2) / 4);
+            }
+        }
+        CHECK(!bad, "a decoded picture %s, sub-picture %d: %d pixels wrong", half ? "halved" : "copied", subp, bad);
+        CHECK(sv->vram[dst + (uint32_t) w * 2] == 0xee && sv->vram[dst + (uint32_t) w * 160] == 0xee, "only its rectangle");
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -4315,6 +4575,7 @@ main(int argc, char **argv)
     test_savage2000_system();
         test_savage2000_flip();
     test_savage2000_scale();
+    test_savage2000_mocomp();
         if (!legacy) {
             fill_vram();
             test_savage2000_streams();
