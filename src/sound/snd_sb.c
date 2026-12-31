@@ -2527,13 +2527,13 @@ sb_ct1745_mixer_read(uint16_t addr, void *priv)
                 /* The Interrupt status register, addressed as register 82h on the Mixer register map,
                    is used by the ISR to determine whether the interrupt is meant for it or for some
                    other ISR, in which case it should chain to the previous routine. */
-                /* 0 = none, 1 =  digital 8bit or SBMIDI, 2 = digital 16bit, 4 = MPU-401 */
+                /* 0 = none, 1 =  digital 8bit or SBMIDI, 2 = digital 16bit, 4 = MPU-401, 8 = DSP timer */
                 /* 0x02000 DSP v4.04, 0x4000 DSP v4.05, 0x8000 DSP v4.12.
                    I haven't seen this making any difference, but I'm keeping it for now. */
                 /* If QEMU is any indication, then the values are actually 0x20, 0x40, and 0x80. */
                 /* http://the.earth.li/~tfm/oldpage/sb_mixer.html - 0x10, 0x20, 0x80. */
                 const uint8_t temp = ((sb->dsp.sb_irq8) ? 1 : 0) | ((sb->dsp.sb_irq16) ? 2 : 0) |
-                                     ((sb->dsp.sb_irq401) ? 4 : 0);
+                                     ((sb->dsp.sb_irq401) ? 4 : 0) | ((sb->dsp.sb_irq_dsptimer) ? 8 : 0);
                 if (sb->dsp.sb_type >= SB16_DSP_411)
                     ret = temp | 0x80;
                 else if (sb->dsp.sb_type == SB16_DSP_405)

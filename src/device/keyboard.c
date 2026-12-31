@@ -629,8 +629,9 @@ keyboard_input_common(int down, uint16_t scan, int force)
 
     /* Beige Guest Tools: the host pointer is off the guest's display, so the
        keys are the host's. A key let go out there that went down in here
-       still reaches the machine, so none stays stuck. */
-    if (guest_tools_keyboard_outside() && (down || !recv_key[scan & 0x1ff]))
+       still reaches the machine, so none stays stuck.
+       Automation's keys have nothing to do with the pointer. */
+    if (!force && guest_tools_keyboard_outside() && (down || !recv_key[scan & 0x1ff]))
         return;
 
     if (recv_key[scan & 0x1ff] ^ down) {

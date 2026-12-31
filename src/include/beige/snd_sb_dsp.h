@@ -128,6 +128,7 @@ typedef struct sb_dsp_t {
     int sb_irq8;
     int sb_irq16;
     int sb_irq401;
+    int sb_irq_dsptimer; /* the DSP timer's interrupt (mixer 82h bit 3) */
     int sb_irqm8;
     int sb_irqm16;
     int sb_irqm401;
@@ -173,6 +174,10 @@ typedef struct sb_dsp_t {
 
     pc_timer_t irq_timer;
     pc_timer_t irq16_timer;
+
+    pc_timer_t dsp_timer;        /* SB16: commands 4Eh and 4Fh */
+    uint64_t   dsp_timer_period;
+    int        dsp_timer_reload; /* started with 4Fh: runs again by itself */
 
     int busy_count;
 
