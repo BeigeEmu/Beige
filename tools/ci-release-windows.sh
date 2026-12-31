@@ -1,8 +1,9 @@
 #!/bin/sh
-# Beige: the Windows x64 release build, run by release.yml on GitHub's Windows
+# Beige: the Windows x64 release or weekly build, run by packages.yml on GitHub's Windows
 # runner -- or by hand from a clean checkout.
 #
 #   NEXT_RELEASE=<N> SLUG=Release-<N> tools/ci-release-windows.sh <last build number> [jobs]
+#   SLUG=Weekly-<date> tools/ci-release-windows.sh <last build number> [jobs]
 #
 # Git Bash, with MSYS2 UCRT64 (qt6-static and the packages CLAUDE.md lists)
 # in C:\msys64.  Builds a static Qt Beige.exe with build number <last> + 1
@@ -12,8 +13,12 @@
 set -eu
 LAST=${1:?usage: tools/ci-release-windows.sh <last build number> [jobs]}
 JOBS=${2:-6}
-: "${NEXT_RELEASE:?NEXT_RELEASE is not set}"
 : "${SLUG:?SLUG is not set}"
+# A weekly's title bar shows the commit, a release's its version (NEXT_RELEASE).
+case $SLUG in
+    Weekly-*) unset NEXT_RELEASE ;;
+    *) : "${NEXT_RELEASE:?NEXT_RELEASE is not set}" ;;
+esac
 UCRT=/c/msys64/ucrt64
 [ -x "$UCRT/bin/cmake.exe" ] || { echo "no MSYS2 UCRT64 at $UCRT" >&2; exit 1; }
 

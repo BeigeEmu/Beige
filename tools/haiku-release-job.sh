@@ -11,7 +11,7 @@
 set -euo pipefail
 job=$(cd "$1" && pwd)
 # shellcheck disable=SC1091
-. "$job/job.env"   # RELEASE LAST_BUILD COMMIT LAST_RELEASE SHA256 JOBS VARIANTS SETUP
+. "$job/job.env"   # RELEASE LAST_BUILD COMMIT LAST_RELEASE WEEKLY PKGREV SHA256 JOBS VARIANTS SETUP
 : "${RELEASE:?}" "${LAST_BUILD:?}" "${COMMIT:?}" "${SHA256:?}"
 vmdir=${HAIKU_VM_DIR:-/root/haiku-beige-nightly}
 export HAIKU_VM_PORT=${HAIKU_VM_PORT:-2223} HAIKU_JOBS=${JOBS:-3}
@@ -65,7 +65,9 @@ case $(vm uname -r) in
     *) die "the running VM is a nightly; packages are built on beta6 (its build does not run there). Shut it down first" ;;
 esac
 
-export NEXT_RELEASE=$RELEASE BEIGE_COMMIT=$COMMIT BEIGE_LAST_RELEASE=${LAST_RELEASE:-}
+export BEIGE_COMMIT=$COMMIT BEIGE_LAST_RELEASE=${LAST_RELEASE:-} PKGREV=${PKGREV:-1}
+# A weekly is a release but for its title bar and its packages' version.
+if [ -n "${WEEKLY:-}" ]; then unset NEXT_RELEASE; export BEIGE_WEEKLY=$RELEASE; else export NEXT_RELEASE=$RELEASE; fi
 build=$work/src/tools/haiku-vm-build.sh
 [ "${SETUP:-}" != 1 ] || bash "$build" setup 9>&-
 for v in ${VARIANTS:-qt native}; do
