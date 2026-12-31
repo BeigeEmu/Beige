@@ -73,9 +73,9 @@ def devices():
     pat = re.compile(r"device_t\s+(\w+)\s*=\s*\{(.*?)\n\s*\};", re.S)
     for path in [*SRC.rglob("*.c"), *SRC.rglob("*.cpp")]:
         text = read(path)
-        # Devices defined through a macro: X_DEVICE(symbol, "name", ...)
-        for macro, sym, name in re.findall(r'^(\w+_DEVICE\w*)\(\s*(\w+_device),\s*"([^"]+)"', text, re.M):
-            flags = "DEVICE_AC97" if macro.startswith("AC97") else "DEVICE_PCI" if macro.startswith("DS1") else ""
+        # Devices defined through a macro: X_DEVICE(symbol, "name", ...) or X_DEVICE(symbol, BOARD, "name", ...)
+        for macro, sym, name in re.findall(r'^(\w+_DEVICE\w*)\(\s*(\w+_device),\s*(?:\w+,\s*)?"([^"]+)"', text, re.M):
+            flags = "DEVICE_AC97" if macro.startswith("AC97") else "DEVICE_PCI" if macro.startswith(("DS1", "YMF7XX")) else ""
             found[sym] = (name, flags)
         if "device_t" not in text:
             continue
