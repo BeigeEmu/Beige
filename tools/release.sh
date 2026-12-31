@@ -6,6 +6,7 @@
 #   tools/release.sh build N            tag, push, then the GitHub builds and the server's
 #                                       Haiku build side by side, then collect
 #   tools/release.sh github N [what]    only the GitHub builds ("windows linux macos", or fewer)
+#                                       (macOS goes to WarpBuild when GitHub has no Mac free)
 #   tools/release.sh haiku N            only the Haiku packages
 #   tools/release.sh collect N          everything into the draft release and Versions\, checked
 #   tools/release.sh publish N          publish the draft with its notes, then the website
@@ -97,30 +98,80 @@ tag_and_push() {
     git push origin master "$tag" "v$N"
 }
 
-github() {
-    what=${1:-windows linux macos}
-    last=$(last_build)
+# Start release.yml for some platforms; the run's number goes to $id.
+start_run() {  # <platforms> <macOS runner>
     since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    say "GitHub: $what, build $((last + 1))"
-    gh workflow run release.yml -R $repo --ref "$tag" -f release="$N" -f build="$last" -f platforms="$what" -f publish=true ||
-        die "GitHub did not take the run"
+    gh workflow run release.yml -R $repo --ref "$ref" -f release="$N" -f build="$last" -f platforms="$1" \
+        -f macos_runner="$2" -f publish="${RELEASE_PUBLISH:-true}" >/dev/null || die "GitHub did not take the run ($1)"
     id=
     for _ in $(seq 20); do
         sleep 3
-        id=$(gh run list -R $repo -w release.yml -b "$tag" --created ">=$since" -L 1 --json databaseId -q '.[].databaseId')
+        id=$(gh run list -R $repo -w release.yml -b "$ref" --created ">=$since" --json databaseId,displayTitle \
+            -q "[.[]|select(.displayTitle==\"Release $N ($1)\")][0].databaseId // empty")
         [ -z "$id" ] || break
     done
-    [ -n "$id" ] || die "the run did not start"
-    say "https://github.com/$repo/actions/runs/$id"
+    [ -n "$id" ] || die "the run did not start ($1)"
+    say "$1$([ "$1" != macos ] || echo " on $2"): https://github.com/$repo/actions/runs/$id"
+}
+
+run_state() { gh run view "$1" -R $repo --json status,conclusion -q '.status+" "+.conclusion' 2>/dev/null || true; }
+
+# The machine that took the run's macOS job; "none" while it waits for one, nothing when GitHub does not answer.
+mac_runner() {
+    gh api "repos/$repo/actions/runs/$1/jobs" -q '[.jobs[]|select(.name|startswith("macOS"))][0]|if . == null or (.runner_name // "") == "" then "none" else .runner_name end' 2>/dev/null || true
+}
+
+# macOS has a run of its own: when no Mac of GitHub's takes it within
+# $MACOS_WAIT minutes (10), it is cancelled and started on WarpBuild.  A build
+# that did start and failed is not repeated there: it would fail again.
+github() {
+    what=${1:-windows linux macos}
+    ref=${RELEASE_REF:-$tag}
+    last=$(last_build)
+    others= mac= other=
+    for p in $what; do [ "$p" = macos ] && mac=1 || others="${others:+$others }$p"; done
+    say "GitHub: $what, build $((last + 1))"
+    [ -z "$others" ] || { start_run "$others" macos-15; other=$id; }
+    [ -z "$mac" ] || { start_run macos macos-15; mac=$id; began=$SECONDS; where=github; }
     # Not `gh run watch`: one failed request ends it while the run goes on.
-    state=
-    until [[ $state == completed* ]]; do
-        sleep 60
-        state=$(gh run view "$id" -R $repo --json status,conclusion -q '.status+" "+.conclusion' 2>/dev/null) || state=
+    failed=
+    while [ -n "$other$mac" ]; do
+        sleep "${RELEASE_POLL:-60}"
+        if [ -n "$other" ]; then
+            state=$(run_state "$other")
+            if [[ $state == completed* ]]; then
+                [ "$state" = "completed success" ] && say "GitHub: $others done" || failed="$failed $other"
+                other=
+            fi
+        fi
+        [ -n "$mac" ] || continue
+        state=$(run_state "$mac")
+        if [ "$state" = "completed success" ]; then say "macOS done ($where)"; mac=; continue; fi
+        if [ $where = github ] && [ "$(mac_runner "$mac")" = none ] &&
+           { [[ $state == completed* ]] || [ $((SECONDS - began)) -ge $((${MACOS_WAIT:-10} * 60)) ]; }; then
+            say "GitHub has no Mac for it: cancelling run $mac, on to WarpBuild"
+            if [[ $state != completed* ]]; then
+                gh run cancel "$mac" -R $repo >/dev/null 2>&1 || true
+                for _ in $(seq 40); do
+                    state=$(run_state "$mac")
+                    [[ $state != completed* ]] || break
+                    sleep 3
+                done
+                [[ $state == completed* ]] || die "run $mac does not end: cancel it, then tools/release.sh github $N macos"
+            fi
+            # A Mac may have come, and finished, at the last moment.
+            if [ "$state" = "completed success" ]; then say "macOS done ($where)"; mac=; continue; fi
+            where=warpbuild
+            start_run macos warp-macos-15-arm64-6x
+            mac=$id
+        elif [[ $state == completed* ]]; then
+            failed="$failed $mac"
+            mac=
+        fi
     done
-    [ "$state" = "completed success" ] || {
-        gh run view "$id" -R $repo || true
-        die "a GitHub build failed: gh run view $id -R $repo --log-failed; repeat it with: tools/release.sh github $N <platform>"
+    [ -z "$failed" ] || {
+        for id in $failed; do gh run view "$id" -R $repo || true; done
+        die "a build failed: gh run view <run> -R $repo --log-failed, for:$failed; repeat it with: tools/release.sh github $N <platform>"
     }
     say "GitHub: done"
 }
