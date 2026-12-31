@@ -118,7 +118,7 @@ run_state() { gh run view "$1" -R $repo --json status,conclusion -q '.status+" "
 
 # The machine that took the run's macOS job; "none" while it waits for one, nothing when GitHub does not answer.
 mac_runner() {
-    gh api "repos/$repo/actions/runs/$1/jobs" -q '[.jobs[]|select(.name|startswith("macOS"))][0]|if . == null or (.runner_name // "") == "" then "none" else .runner_name end' 2>/dev/null || true
+    gh api "repos/$repo/actions/runs/$1/jobs" -q '[.jobs[]|select(.name|contains("macOS"))][0]|if . == null or (.runner_name // "") == "" then "none" else .runner_name end' 2>/dev/null || true
 }
 
 # macOS has a run of its own: when no Mac of GitHub's takes it within

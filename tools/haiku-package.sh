@@ -5,7 +5,7 @@
 #   tools/haiku-package.sh <qt|native> <build dir> [output dir]
 #
 # PKGREV sets the package revision (default 1). BEIGE_RELEASE=1 packages a
-# release: the version is CMakeLists.txt's alone, and only the .hpkg is made
+# release: the version is CMakeLists.txt's alone (BEIGE_VERSION: a weekly's), and only the .hpkg is made
 # (owner, 2026-12-22).
 #
 # Runs on Haiku. The .hpkg's dependencies are worked out from the libraries
@@ -46,7 +46,7 @@ base=$(sed -n '/^project(Beige/,/)/s/^ *VERSION \([0-9.]*\).*/\1/p' "$src/CMakeL
 date=${BEIGE_DATE:-$(git -C "$src" log -1 --format=%cd --date=format:%Y%m%d 2>/dev/null || date +%Y%m%d)}
 commit=${BEIGE_COMMIT:-$(git -C "$src" rev-parse --short=9 HEAD 2>/dev/null || echo unknown)}
 version="${base}~git${date}"
-[ "${BEIGE_RELEASE:-}" = 1 ] && version=$base
+[ "${BEIGE_RELEASE:-}" = 1 ] && version=${BEIGE_VERSION:-$base}
 # The package revision: raise it (PKGREV=2 ...) for another release of the
 # same version.
 pkgrev=${PKGREV:-1}
