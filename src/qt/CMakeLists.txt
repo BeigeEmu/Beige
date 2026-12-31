@@ -787,6 +787,13 @@ if(BUILD_TESTING)
     target_link_libraries(pc98_118_deviceconfig_tests PRIVATE Qt${QT_MAJOR}::Widgets)
     if(QT_STATIC)
         qt_import_plugins(pc98_118_deviceconfig_tests INCLUDE Qt6::QOffscreenIntegrationPlugin)
+        # The static Qt names FreeType but not the libraries FreeType needs: make
+        # them its own, so that they come after it on the command line.
+        if(MINGW AND TARGET Freetype::Freetype)
+            set(FREETYPE_NEEDS ${FREETYPE_STATIC_LIBRARIES})
+            list(REMOVE_ITEM FREETYPE_NEEDS freetype)
+            set_property(TARGET Freetype::Freetype APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${FREETYPE_NEEDS})
+        endif()
     endif()
     set_target_properties(pc98_118_deviceconfig_tests PROPERTIES WIN32_EXECUTABLE OFF)
     add_test(NAME PC98_118_DeviceConfig COMMAND pc98_118_deviceconfig_tests)
