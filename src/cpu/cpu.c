@@ -5260,7 +5260,10 @@ pentium_invalid_rdmsr:
                     else
                         EAX |= ((0 << 25) | (1 << 24) | (1 << 23) | (1 << 22));
                     if (cpu_s->cpu_type != CPU_PENTIUMPRO) {
-                        if (cpu_busspeed >= 84000000)
+                        /* Beige: bits 19:18, 01b at 133 MHz on the Pentium III */
+                        if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_busspeed >= 120000000))
+                            EAX |= (1 << 18);
+                        else if (cpu_busspeed >= 84000000)
                             EAX |= (1 << 19);
                     }
                     /* Beige: bits 21:20, the symmetric arbitration (agent)
