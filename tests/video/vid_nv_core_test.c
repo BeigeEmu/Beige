@@ -718,9 +718,23 @@ test_cursor_nv10(void)
     const uint32_t ca = 0x200000;
     uint32_t       e;
 
-    if (legacy || (m->chip != NV4_CHIP_NV10))
+    if (m->chip != NV4_CHIP_NV10)
         return;
     mode_x(640, 480, 32, 0, 0x3ff, 25.175);
+    if (legacy) {
+        /* The old core: CONFIG bit 0 alone shows the cursor, CR31 bit 0 still does too. */
+        crtc(NV4_CR_HCUR_ADDR1, 0x00);
+        nv4_pcrtc_write(m, NV10_PCRTC_CURSOR_CONFIG, (1u << 25) | (1u << 8) | 1u);
+        CHECK(sv->hwcursor.ena, "CONFIG bit 0: the old core's cursor is off");
+        nv4_pcrtc_write(m, NV10_PCRTC_CURSOR_CONFIG, (1u << 25) | (1u << 8));
+        CHECK(!sv->hwcursor.ena, "CONFIG bit 0 clear: the old core's cursor is on");
+        crtc(NV4_CR_HCUR_ADDR1, 0x01);
+        svga_recalctimings(sv);
+        CHECK(sv->hwcursor.ena, "CR31 bit 0: the old core's cursor is off");
+        crtc(NV4_CR_HCUR_ADDR1, 0x00);
+        nv4_pcrtc_write(m, NV10_PCRTC_CURSOR_CONFIG, 0);
+        return;
+    }
     start_at(0x400000);
     nv4_pramdac_write(m, NV4_PRAMDAC_GENERAL_CONTROL, 0x00100001 | NV4_PRAMDAC_GC_ALT_MODE);
     for (int r = 0; r < 64; r++)
@@ -752,8 +766,18 @@ test_cursor_nv10(void)
     }
     CHECK(pixel(65, 60) == 0x00ff00, "opaque green blended: %06x", pixel(65, 60));
     CHECK(pixel(124, 60) == expect_rgb(mode_start + 60 * mode_pitch + 124 * 4), "right of the cursor: %06x", pixel(124, 60));
-    m->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] = 0;
+    /* Neither CR31 bit 0 nor CONFIG bit 0: hidden. CONFIG bit 0 alone shows it (the 71.84 driver). */
+    e = expect_rgb(mode_start + 60 * mode_pitch + 65 * 4);
     crtc(NV4_CR_HCUR_ADDR1, 0x00);
+    run_frames(2);
+    CHECK(pixel(65, 60) == e, "cursor off: %06x, expected %06x", pixel(65, 60), e);
+    nv4_pcrtc_write(m, NV10_PCRTC_CURSOR_CONFIG, (1u << 8) | (1u << 12) | (1u << 16) | 1u);
+    run_frames(2);
+    CHECK(pixel(65, 60) == 0x00ff00, "shown by CONFIG bit 0: %06x", pixel(65, 60));
+    nv4_pcrtc_write(m, NV10_PCRTC_CURSOR_CONFIG, (1u << 8) | (1u << 12) | (1u << 16));
+    run_frames(2);
+    CHECK(pixel(65, 60) == e, "hidden by CONFIG bit 0: %06x, expected %06x", pixel(65, 60), e);
+    m->pcrtc_nv10[(NV10_PCRTC_CURSOR_CONFIG - 0x600800) >> 2] = 0;
 }
 
 /* A start written in the middle of the frame shows from the next frame. */

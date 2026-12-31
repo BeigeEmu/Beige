@@ -475,11 +475,11 @@ nv4_recalctimings(svga_t *svga)
     if (nv4->vclk_hz > 0.0)
         svga->clock = (cpuclock * (double) (1ULL << 32)) / nv4->vclk_hz;
 
-    /* Hardware cursor: CR31 bit 0 shows it; its 2 KB image is at
+    /* Hardware cursor: CR31 bit 0 (NV10: or CURSOR_CONFIG bit 0) shows it; its 2 KB image is at
        CR2F (address 31:24), CR30 6:0 (23:17) and CR31 7:2 (16:11), in
        instance memory or, with CR30 bit 7, in the framebuffer. The
        TNT2's later drivers keep it in the top 16 MB of a 32 MB card. */
-    svga->hwcursor.ena       = (svga->crtc[NV4_CR_HCUR_ADDR1] & 0x01) && format;
+    svga->hwcursor.ena       = nv4_cursor_shown(nv4) && format;
     svga->hwcursor.cur_xsize = nv4_cursor_size(nv4);
     svga->hwcursor.cur_ysize = nv4_cursor_size(nv4);
     svga->hwcursor.xoff      = (svga->hwcursor.x < 0) ? -svga->hwcursor.x : 0;
