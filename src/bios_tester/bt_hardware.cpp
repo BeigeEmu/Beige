@@ -448,8 +448,10 @@ microcodeFamilies(const bid_info_t *in)
         { 6, 3, "pentium2_klamath,pentium2_od" },
         { 6, 5, "pentium2_deschutes,celeron_covington,pentium2_xeon,pentium2_xeon_512k,pentium2_xeon_2m" },
         { 6, 6, "celeron_mendocino" },
-        { 6, 7, "pentium3_katmai" },
-        { 6, 8, "pentium3_coppermine,celeron_coppermine" },
+        { 6, 7, "pentium3_katmai,pentium3_xeon_512k,pentium3_xeon_1m,pentium3_xeon_2m" },
+        { 6, 8, "pentium3_coppermine,pentium3_coppermine_slot1,celeron_coppermine" },
+        { 6, 10, "pentium3_xeon_1m,pentium3_xeon_2m" },
+        { 6, 11, "pentium3_tualatin,pentium3_tualatin_s,celeron_tualatin" },
         { 15, -1, "pentium4_willamette" },
     };
     QStringList out;
