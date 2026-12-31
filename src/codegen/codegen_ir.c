@@ -182,6 +182,22 @@ codegen_uop_mem_inline(const uop_t *uop)
     }
 }
 
+/*Beige: the source of the copy at uop c gets a new value right after it, as
+  the first operand of ADD or SUB does: the copy is needed at once*/
+static int
+codegen_overwritten_soon(const ir_data_t *ir, int c)
+{
+    const int src = IREG_GET_REG(ir->uops[c].src_reg_a.reg);
+
+    for (int n = c + 1; (n <= c + 3) && (n < ir->wr_pos); n++) {
+        const uop_t *uop = &ir->uops[n];
+
+        if (((uop->type & UOP_MASK) != UOP_INVALID) && (uop->type & UOP_TYPE_PARAMS_REGS) && (uop->dest_reg_a.reg != IREG_INVALID) && (IREG_GET_REG(uop->dest_reg_a.reg) == src))
+            return 1;
+    }
+    return 0;
+}
+
 /*An order barrier whose C, if any, reads none of the guest's state on the
   way on, and whose only branch leaves the block for a fault: an access, or
   a check that branches to a fault route. Everything else that orders (the
@@ -1131,6 +1147,11 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #    endif
         } else
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+            if ((uop->type & UOP_MASK) == (UOP_MOV & UOP_MASK) && !(uop->type & UOP_TYPE_ORDER_BARRIER) && !codegen_overwritten_soon(ir, c) && codegen_reg_alias(block, uop->dest_reg_a, uop->src_reg_a)) {
+            /*Beige: nothing to do yet*/
+        } else
+#endif
             if ((uop->type & UOP_MASK) == (UOP_MOV & UOP_MASK) && reg_version[IREG_GET_REG(uop->src_reg_a.reg)][uop->src_reg_a.version].refcount <= 1 && reg_is_native_size(uop->src_reg_a) && reg_is_native_size(uop->dest_reg_a) && (ireg_is_byte_accessed(IREG_GET_REG(uop->src_reg_a.reg)) || !ireg_is_byte_accessed(IREG_GET_REG(uop->dest_reg_a.reg)))) {
             /*Special case for UOP_MOV - if source register won't be used again then
               just rename it to dest register instead of moving. Not when that could
@@ -1179,6 +1200,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                 cold_plain = (uop->jump_dest_uop >= ir->wr_pos);
                 if (!cold_plain && codegen_cold_rejoins(ir, c)) {
                     codegen_cold_drop_written(ir, block, c);
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+                    /*Beige: its call does not keep every host register*/
+                    codegen_reg_alias_store_all(block);
+#    endif
                     cold_plain = !codegen_reg_cold_can_rejoin();
                 }
                 if (cold_plain) {

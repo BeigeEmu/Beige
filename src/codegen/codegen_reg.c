@@ -51,6 +51,10 @@ int codegen_lazy_xmm_on = 1;
 /*Beige (Phase 3e): a fault check (CMP_JNBE) keeps them too, its exit storing
   them (BEIGE_LAZY_CHECK=0: written back at the check, as before)*/
 int codegen_lazy_check_on = 1;
+/*Beige: a copy into a lazy flag operand is held as another name of the host
+  register its value is in (codegen_reg_alias(); BEIGE_FLAGS_ALIAS=0: copied,
+  as before)*/
+int codegen_flags_alias_on = 1;
 #endif
 #if defined __amd64__ || defined _M_X64
 /*Beige (Phase 3c): R12 allocatable (BEIGE_HOST_R12=0: not, as before), and
@@ -112,12 +116,23 @@ uint64_t dirty_ir_regs[2] = { 0, 0 };
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 /*Immediates not stored yet, oldest first. Each is stored before anything
   loads or stores memory it overlaps, and at every full flush, so cpu_state
-  takes the stores in the order it does without them*/
-static struct {
+  takes the stores in the order it does without them.
+  Beige: an entry can also stand for a register whose value is what integer
+  host register host holds (codegen_reg_alias()); it is stored before that
+  host register gets another value (lazy_alias_clobber())*/
+#    define LAZY_PENDING_IMM 0xff
+typedef struct lazy_pending_t {
     uint32_t imm;
     uint8_t  ireg;
-} lazy_pending[CODEGEN_LAZY_PENDING_MAX];
+    uint8_t  host;
+    uint8_t  version;
+} lazy_pending_t;
+static lazy_pending_t lazy_pending[CODEGEN_LAZY_PENDING_MAX];
 static int nr_lazy_pending;
+/*Beige: the integer host registers the uop being compiled reads as another
+  name of a register (codegen_reg_alias()). One of them can hold no register
+  of its own any more, or an old version of the uop's destination*/
+static uint16_t lazy_alias_locked;
 
 static codegen_lazy_list_t lazy_lists[CODEGEN_LAZY_SITES_MAX];
 static int                 nr_lazy_lists;
@@ -578,12 +593,14 @@ get_reg_set(ir_reg_t ir_reg)
 static void lazy_pending_store_overlapping(codeblock_t *block, int ireg);
 static void lazy_pending_store_all(codeblock_t *block);
 static void lazy_pending_drop(int ireg);
+static void lazy_alias_clobber(codeblock_t *block, const host_reg_set_t *reg_set, int c);
 #endif
 
 static void
 codegen_reg_load(host_reg_set_t *reg_set, codeblock_t *block, int c, ir_reg_t ir_reg)
 {
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    lazy_alias_clobber(block, reg_set, c);
     lazy_pending_store_overlapping(block, IREG_GET_REG(ir_reg.reg));
 #endif
     switch (ireg_data[IREG_GET_REG(ir_reg.reg)].native_size) {
@@ -946,10 +963,18 @@ lazy_pending_remove(int i)
         lazy_pending[i] = lazy_pending[i + 1];
 }
 
+static void lazy_store_host(codeblock_t *block, int ireg, int host_reg);
+
 static void
 lazy_pending_store(codeblock_t *block, int i)
 {
     ir_reg_t ir_reg;
+
+    if (lazy_pending[i].host != LAZY_PENDING_IMM) {
+        lazy_store_host(block, lazy_pending[i].ireg, host_reg_set.reg_list[lazy_pending[i].host].reg);
+        lazy_pending_remove(i);
+        return;
+    }
 
     ir_reg.reg     = lazy_pending[i].ireg;
     ir_reg.version = 0;
@@ -1008,10 +1033,153 @@ codegen_reg_defer_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_data)
     lazy_pending_drop(ireg);
     if (nr_lazy_pending == CODEGEN_LAZY_PENDING_MAX)
         lazy_pending_store(block, 0);
-    lazy_pending[nr_lazy_pending].ireg = ireg;
-    lazy_pending[nr_lazy_pending].imm  = imm_data;
+    lazy_pending[nr_lazy_pending].ireg    = ireg;
+    lazy_pending[nr_lazy_pending].imm     = imm_data;
+    lazy_pending[nr_lazy_pending].host    = LAZY_PENDING_IMM;
+    lazy_pending[nr_lazy_pending].version = 0;
     nr_lazy_pending++;
     lazy_pending_mask[ireg >> 6] |= 1ull << (ireg & 0x3f);
+}
+
+/*Beige: the operand entry i names, whose host register is about to get
+  another value, goes to a host register nothing needs, dirty as a copy would
+  be; an exit's list that has it follows. Returns 0 when there is none*/
+static int
+lazy_alias_move(codeblock_t *block, int i)
+{
+#    ifdef CODEGEN_BACKEND_HAS_DIRECT_MOVE
+    host_reg_set_t *reg_set = &host_reg_set;
+    const int       from    = lazy_pending[i].host;
+    ir_reg_t        ir_reg;
+    int             to = -1;
+
+    ir_reg.reg     = lazy_pending[i].ireg | IREG_SIZE_L;
+    ir_reg.version = lazy_pending[i].version;
+    for (int s = 0; s < reg_set->nr_regs; s++) {
+        if ((s == from) || (reg_set->locked & (1 << s)) || (lazy_volatile_slots & (1 << s)) || !host_reg_can_hold(reg_set, s, ir_reg))
+            continue;
+        if (ir_reg_is_invalid(reg_set->regs[s])) {
+            to = s;
+            break;
+        }
+        if ((to < 0) && !ir_get_refcount(reg_set->regs[s]) && (IREG_GET_REG(reg_set->regs[s].reg) != IREG_cycles) && (!reg_set->dirty[s] || ireg_data[IREG_GET_REG(reg_set->regs[s].reg)].is_volatile))
+            to = s;
+    }
+    for (int j = 0; (to >= 0) && (j < nr_lazy_pending); j++) {
+        if (lazy_pending[j].host == to)
+            return 0;
+    }
+    if (to < 0)
+        return 0;
+    codegen_direct_move_32(block, reg_set->reg_list[to].reg, reg_set->reg_list[from].reg);
+    if (codegen_lazy_site) {
+        for (int j = 0; j < codegen_lazy_site->nr; j++) {
+            if (codegen_lazy_site->stores[j].ireg == lazy_pending[i].ireg)
+                codegen_lazy_site->stores[j].host_reg = reg_set->reg_list[to].reg;
+        }
+    }
+    lazy_pending_remove(i);
+    host_reg_assign(reg_set, to, ir_reg);
+    reg_set->dirty[to] = 1;
+    return 1;
+#    else
+    (void) block;
+    (void) i;
+    return 0;
+#    endif
+}
+
+/*Beige: integer host register c is about to get another value: the
+  registers held as another name of it are stored first. The lazy uop's own
+  destination may be c, so they leave its exit's list too*/
+static void
+lazy_alias_clobber(codeblock_t *block, const host_reg_set_t *reg_set, int c)
+{
+    if (reg_set != &host_reg_set)
+        return;
+    for (int i = 0; i < nr_lazy_pending;) {
+        if (lazy_pending[i].host != c) {
+            i++;
+            continue;
+        }
+        if (lazy_alias_move(block, i))
+            continue;
+        if (codegen_lazy_site) {
+            codegen_lazy_list_t *list = codegen_lazy_site;
+
+            for (int j = 0; j < list->nr;) {
+                if (list->stores[j].ireg == lazy_pending[i].ireg) {
+                    list->nr--;
+                    for (int k = j; k < list->nr; k++)
+                        list->stores[k] = list->stores[k + 1];
+                } else
+                    j++;
+            }
+        }
+        lazy_pending_store(block, i);
+    }
+}
+
+/*Beige: every register held as another name of a host register in slots*/
+static void
+lazy_alias_store(codeblock_t *block, uint16_t slots)
+{
+    for (int i = 0; i < nr_lazy_pending;) {
+        if ((lazy_pending[i].host != LAZY_PENDING_IMM) && (slots & (1 << lazy_pending[i].host)))
+            lazy_pending_store(block, i);
+        else
+            i++;
+    }
+}
+
+void
+codegen_reg_alias_store_all(codeblock_t *block)
+{
+    lazy_alias_store(block, 0xffff);
+}
+
+/*Beige: MOV dst, src with dst an operand of the lazy flags: no copy is made,
+  dst is noted as another name of the host register src is in. A compare and
+  its branch then use the guest's registers where they are, and only an exit
+  stores the operands, from them. Returns 0 when it has to be a copy.*/
+int
+codegen_reg_alias(codeblock_t *block, ir_reg_t dst, ir_reg_t src)
+{
+#    ifdef CODEGEN_BACKEND_HAS_DIRECT_MOVE
+    host_reg_set_t *reg_set = &host_reg_set;
+    const int       ireg    = IREG_GET_REG(dst.reg);
+    int             c;
+
+    if (!codegen_flags_alias_on || ((ireg != IREG_flags_op1) && (ireg != IREG_flags_op2)))
+        return 0;
+    if ((get_reg_set(src) != reg_set) || (IREG_GET_REG(src.reg) == IREG_flags_op1) || (IREG_GET_REG(src.reg) == IREG_flags_op2) || (ireg_data[IREG_GET_REG(src.reg)].native_size != REG_DWORD) || (IREG_GET_REG(src.reg) == IREG_cycles) || !ireg_lazy_deferrable[ireg] || !reg_is_native_size(src) || !reg_is_native_size(dst))
+        return 0;
+
+    codegen_reg_alloc_register(invalid_ir_reg, src, invalid_ir_reg, invalid_ir_reg);
+    codegen_reg_alloc_read_reg(block, src, &c);
+
+    lazy_pending_drop(ireg);
+    for (uint16_t slots = reg_set->slots[ireg]; slots; slots &= slots - 1) {
+        int s = __builtin_ctz(slots);
+
+        host_reg_assign(reg_set, s, invalid_ir_reg);
+        reg_set->dirty[s] = 0;
+    }
+    if (nr_lazy_pending == CODEGEN_LAZY_PENDING_MAX)
+        lazy_pending_store(block, 0);
+    lazy_pending[nr_lazy_pending].ireg    = ireg;
+    lazy_pending[nr_lazy_pending].imm     = 0;
+    lazy_pending[nr_lazy_pending].host    = c;
+    lazy_pending[nr_lazy_pending].version = dst.version;
+    nr_lazy_pending++;
+    lazy_pending_mask[ireg >> 6] |= 1ull << (ireg & 0x3f);
+    return 1;
+#    else
+    (void) block;
+    (void) dst;
+    (void) src;
+    return 0;
+#    endif
 }
 
 static void
@@ -1109,6 +1277,9 @@ codegen_reg_alloc_register(ir_reg_t dest_reg_a, ir_reg_t src_reg_a, ir_reg_t src
 
     host_reg_set.locked    = 0;
     host_fp_reg_set.locked = 0;
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    lazy_alias_locked = 0;
+#endif
 
     if (!ir_reg_is_invalid(dest_reg_a)) {
         if (!ir_reg_is_invalid(src_reg_a) && IREG_GET_REG(src_reg_a.reg) == IREG_GET_REG(dest_reg_a.reg) && src_reg_a.version == dest_reg_a.version - 1)
@@ -1156,10 +1327,28 @@ codegen_reg_alloc_read_reg(codeblock_t *block, ir_reg_t ir_reg, int *host_reg_id
 #endif
     }
 
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    /*Beige: held as another name of a host register (codegen_reg_alias())*/
+    if ((c == reg_set->nr_regs) && (reg_set == &host_reg_set) && (lazy_pending_mask[IREG_GET_REG(ir_reg.reg) >> 6] & (1ull << (IREG_GET_REG(ir_reg.reg) & 0x3f)))) {
+        for (int i = 0; i < nr_lazy_pending; i++) {
+            if ((lazy_pending[i].ireg != IREG_GET_REG(ir_reg.reg)) || (lazy_pending[i].host == LAZY_PENDING_IMM))
+                continue;
+#    ifndef RELEASE_BUILD
+            if ((lazy_pending[i].version > ir_reg.version) || host_reg_idx)
+                fatal("codegen_reg_alloc_read_reg - alias of %02x.%i is version %i\n", ir_reg.reg, ir_reg.version, lazy_pending[i].version);
+#    endif
+            reg_version[IREG_GET_REG(ir_reg.reg)][ir_reg.version].refcount--;
+            reg_set->locked |= (1 << lazy_pending[i].host);
+            lazy_alias_locked |= (1 << lazy_pending[i].host);
+            return reg_set->reg_list[lazy_pending[i].host].reg | IREG_GET_SIZE(ir_reg.reg);
+        }
+    }
+#endif
+
     if (c == reg_set->nr_regs) {
         /*Search for unused registers*/
         for (c = 0; c < reg_set->nr_regs; c++) {
-            if (ir_reg_is_invalid(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
+            if (!(reg_set->locked & (1 << c)) && ir_reg_is_invalid(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
                 break;
         }
         if (c == reg_set->nr_regs) {
@@ -1228,6 +1417,9 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
                   ir_reg.reg, ir_reg.version);
 #endif
 
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+        lazy_alias_clobber(block, reg_set, c);
+#endif
         host_reg_assign(reg_set, c, ir_reg);
         reg_set->dirty[c] = 1;
         return reg_set->reg_list[c].reg | IREG_GET_SIZE(ir_reg.reg);
@@ -1247,11 +1439,19 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
             break;
         }
     }
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    /*Beige: this uop reads a flag operand there: the result goes elsewhere*/
+    if ((reg_set == &host_reg_set) && (c < reg_set->nr_regs) && (lazy_alias_locked & (1 << c))) {
+        host_reg_assign(reg_set, c, invalid_ir_reg);
+        reg_set->dirty[c] = 0;
+        c                 = reg_set->nr_regs;
+    }
+#endif
 
     if (c == reg_set->nr_regs) {
         /*Search for unused registers*/
         for (c = 0; c < reg_set->nr_regs; c++) {
-            if (ir_reg_is_invalid(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
+            if (!(reg_set->locked & (1 << c)) && ir_reg_is_invalid(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
                 break;
         }
 
@@ -1290,6 +1490,7 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
 
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     lazy_pending_drop(IREG_GET_REG(ir_reg.reg));
+    lazy_alias_clobber(block, reg_set, c);
 #endif
     host_reg_assign(reg_set, c, ir_reg);
     reg_set->dirty[c] = 1;
@@ -1487,6 +1688,9 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         return;
     }
 
+    /*Beige: a C call does not keep these*/
+    lazy_alias_store(block, lazy_volatile_slots);
+
     list        = &lazy_lists[nr_lazy_lists];
     list->ik_nr = 0;
     /*Beige: a memory access's slow path keeps the cycle count and the tags
@@ -1588,7 +1792,7 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
 
     for (c = 0; c < nr_lazy_pending; c++) {
         list->stores[list->nr].ireg     = lazy_pending[c].ireg;
-        list->stores[list->nr].host_reg = CODEGEN_LAZY_IMM;
+        list->stores[list->nr].host_reg = (lazy_pending[c].host == LAZY_PENDING_IMM) ? CODEGEN_LAZY_IMM : host_reg_set.reg_list[lazy_pending[c].host].reg;
         list->stores[list->nr].imm      = lazy_pending[c].imm;
         list->nr++;
     }
@@ -1621,10 +1825,7 @@ static struct {
     uint8_t  fp_dirty[CODEGEN_HOST_FP_REGS];
     uint16_t fp_slots[IREG_COUNT];
 #    ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
-    struct {
-        uint32_t imm;
-        uint8_t  ireg;
-    } lazy_pending[CODEGEN_LAZY_PENDING_MAX];
+    lazy_pending_t lazy_pending[CODEGEN_LAZY_PENDING_MAX];
     int      nr_lazy_pending;
     uint64_t lazy_pending_mask[2];
 #    endif

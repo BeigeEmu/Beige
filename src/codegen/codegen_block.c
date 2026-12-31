@@ -875,6 +875,8 @@ codegen_init(void)
        access and a fault check, and an SSE MXCSR run going on through them */
     if (getenv("BEIGE_LAZY_CHECK") != NULL)
         codegen_lazy_check_on = (atoi(getenv("BEIGE_LAZY_CHECK")) != 0);
+    if (getenv("BEIGE_FLAGS_ALIAS") != NULL)
+        codegen_flags_alias_on = (atoi(getenv("BEIGE_FLAGS_ALIAS")) != 0);
     if (getenv("BEIGE_LAZY_XMM") != NULL)
         codegen_lazy_xmm_on = (atoi(getenv("BEIGE_LAZY_XMM")) != 0);
     if (getenv("BEIGE_SSE_RUN_MEM") != NULL) {

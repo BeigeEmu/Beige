@@ -679,6 +679,10 @@ extern int codegen_lazy_fp_on;
 extern int codegen_lazy_xmm_on;
 /*Beige (Phase 3e): and at a fault check (BEIGE_LAZY_CHECK)*/
 extern int codegen_lazy_check_on;
+/*Beige: flag operands held as other names of host registers (BEIGE_FLAGS_ALIAS)*/
+extern int codegen_flags_alias_on;
+int        codegen_reg_alias(codeblock_t *block, ir_reg_t dst, ir_reg_t src);
+void       codegen_reg_alias_store_all(codeblock_t *block);
 
 /*The list of the lazy uop being compiled, NULL when it has no stores (its
   exit is then emitted as for any other uop)*/
