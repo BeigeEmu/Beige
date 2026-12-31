@@ -195,6 +195,8 @@ extern int           savage_gpu_pending(const savage_gpu_t *g);
 extern int  savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi);
 /* st and t: savage_gpu_state_t and savage_gpu_tri_t, or the Savage2000's; no st for its rectangles */
 extern int  savage_gpu_add(savage_gpu_t *g, const void *st, const void *t, const savage_gpu_use_t *u);
+/* the batch is wanted soon: let the GPU begin with what there is */
+extern void savage_gpu_kick(savage_gpu_t *g);
 /* draw the batch: reads vram, writes its surfaces' ranges into out; 0 if it
    could not (out untouched, the caller draws its triangles) */
 extern int  savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out);
