@@ -2006,8 +2006,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
-- CI: `release.yml` is the only workflow, run by hand (below); upstream's `cmake_*`/`codeql_*`
-  workflows were deleted on 2026-11-11 so nothing builds by itself.
+- CI: `release.yml` (below) and `tests.yml` run by hand; upstream's `cmake_*`/`codeql_*` workflows were deleted on
+  2026-11-11. Only `weekly.yml` runs by itself (owner, 2026-12-31): every Saturday it builds what is on GitHub's `master`,
+  unless nothing is new, as a pre-release on tag `weekly-YYYY-MM-DD` with a development title bar (`SLUG=Weekly-*` leaves
+  `NEXT_RELEASE` unset). Both call `packages.yml` for the builds; `tools/clau-weekly.sh` writes the notes, publishes and
+  keeps the newest 8. A weekly must stay a pre-release: "Latest" and the update check (`qt_updatecheck.cpp`) skip those.
 - Title bar: a release build reads "Beige v0.3"; a development build "Beige pos-v0.3
   rev.dc49b10c8" -- the last version released before its commit (the newest `v<version>` tag the
   commit contains, or the project VERSION while no release is tagged) and the commit, `-dirty`
@@ -2024,8 +2027,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   is a development build again. A release (owner, 2026-12-22; `Docs\Markdown\RELEASING.md` is the runbook, follow it
   whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
   `v<version>` (what development builds count from), pushes them with `master` (only when the owner
-  says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
-  2026-11-11: nothing builds on a push, pull request or schedule) -- on GitHub's own runners, Windows x64
+  says so), and builds side by side: `.github/workflows/release.yml` -- started by hand (owner,
+  2026-11-11: nothing builds on a push or pull request) -- on GitHub's own runners, Windows x64
   (`tools/ci-release-windows.sh`: MSYS2 UCRT64, static Qt, the minimal FFmpeg), a Linux x86_64 AppImage
   (`tools/ci-release-linux.sh`: Ubuntu 24.04, so glibc 2.39 or newer; its own SDL3 and minimal FFmpeg) and a macOS 15
   arm64 .app (Homebrew, ad-hoc signed with `src/mac/entitlements.plist`); and the Haiku packages, `beige` and
