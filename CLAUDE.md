@@ -1955,6 +1955,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `pitf_ctr_settle()` before counter 1 is read or changed; the PS/2's is in `port_6x.c`. Sound sources: a card reads its
   clock only with `sound_clock_pos()` or `SOUND_CLOCK()`, never through the pointer, which is stale. Unit tests
   `device_pit_refresh`, `sound_source_clock`.
+  Flag operands in place (2026-12-31, x86-64 only). A MOV into `flags_op1`/`flags_op2` is only noted in `lazy_pending[]` as
+  another name of the host register its source is in (`codegen_reg_alias()`; `BEIGE_FLAGS_ALIAS=0`: copied). Every place that
+  gives an integer host register another value must call `lazy_alias_clobber()` first, and every search for a free one must
+  skip locked ones: a register that belongs to nothing can still hold an operand (`lazy_alias_locked`). Not done when the
+  source is overwritten within three uops, as ADD and SUB do.
   Phases 3c and 3e (2026-11-28, branch `dynarec-p3c-5`; reports in the coordinator's `Reports\Dynarec Phase 3c-3g`,
   `Phase 4c 4e`, `Phase 5` of 2026-11-28). 3c: R12 is the seventh integer host register (last in
   `codegen_host_reg_list`, NO_BYTE; `CODEGEN_HOST_REGS` 7); a NO_IMMEDIATES block keeps the RAM base there and
