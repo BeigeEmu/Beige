@@ -336,7 +336,7 @@ typedef struct {
    The corners are inside it; bitmaps as savage_bd_t has them. */
 typedef struct {
     int      x0, x1, y0, y1;
-    int      bpp, copy, sx; /* sx: how far right the source is */
+    int      bpp, copy, sx, sy; /* sx, sy: how far right and down the source is */
     uint32_t color;
     uint32_t d[2], s[2];    /* target and source: offset, format and stride */
 } savage2000_rect_t;
@@ -485,6 +485,7 @@ typedef struct savage_t {
        vertical retraces. */
     uint16_t tex_tag;
     uint8_t  vretrace_count;
+    uint8_t  s2k_3d_frame; /* Savage2000: ... at the last triangle */
 
     struct savage_lpb_t *lpb; /* Savage3D: the Local Peripheral Bus (kept out of the reset) */
 
@@ -8500,7 +8501,8 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }
-            }
+            } else if (dev->gpu && (dev->chip == SAVAGE_2000))
+                savage_gpu_kick(dev->gpu); /* the picture is wanted at the retrace */
             break;
 
         case 0x18: /* wait */

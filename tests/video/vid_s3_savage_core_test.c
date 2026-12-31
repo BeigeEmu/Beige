@@ -213,6 +213,7 @@ uint32_t savage_gpu_pool_at(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_pending(const savage_gpu_t *g) { (void) g; return 0; }
 int savage_gpu_writes(const savage_gpu_t *g, uint32_t lo, uint32_t hi) { (void) g; (void) lo; (void) hi; return 0; }
 int savage_gpu_add(savage_gpu_t *g, const void *st, const void *t, const savage_gpu_use_t *u) { (void) g; (void) st; (void) t; (void) u; return 0; }
+void savage_gpu_kick(UNUSED(savage_gpu_t *g)) { }
 int savage_gpu_flush(savage_gpu_t *g, const uint8_t *vram, uint8_t *out) { (void) g; (void) vram; (void) out; return 0; }
 int savage_gpu_done(const savage_gpu_t *g, int i, uint32_t *lo, uint32_t *hi) { (void) g; (void) i; (void) lo; (void) hi; return 0; }
 void savage_gpu_drop(savage_gpu_t *g) { (void) g; }
@@ -3911,6 +3912,72 @@ test_savage2000_tl(void)
     tl_init(1, 0);
 }
 
+static int
+s2k_rnd(uint32_t *seed, int n)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return (int) ((*seed >> 8) % (uint32_t) n);
+}
+
+/* Plain fills and copies eight pixels at a time, against the same rectangle one pixel at a time: every
+   depth, linear and tiled, all four directions, clipped, off the edges and over their own source. */
+static void
+test_savage2000_rects(void)
+{
+    static uint8_t was[0x100000], one[0x100000];
+    const uint32_t base = 0x300000;
+    uint32_t       seed = 12345;
+    int            fast = 0, bad = 0, unmarked = 0;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+#define RND(n) s2k_rnd(&seed, n)
+    for (uint32_t i = 0; i < sizeof(was); i++)
+        was[i] = (uint8_t) ((i * 2654435761u) >> 21);
+    for (int k = 0; k < 4000; k++) {
+        const int    b = 1 << RND(3), copy = RND(3) != 0, clip = RND(4), dir = RND(4);
+        savage_bd_t *d = savage_bd(v, BD_PBD), *f = savage_bd(v, BD_SBD);
+        const int    w = 1 + RND(150), h = 1 + RND(60), sx = RND(300) - 8, sy = RND(130) - 8, dx = RND(300) - 20, dy = RND(130) - 20;
+        int          marked = 1;
+
+        d->offset = base + (uint32_t) (RND(3) * 16);
+        d->hi     = ((uint32_t) (8 * b) << 16) | (RND(2) ? 0x01000000u : 0) | (uint32_t) (512 + 128 * RND(3));
+        f->offset = RND(4) ? base + 0x80000 : base;
+        f->hi     = ((uint32_t) (8 * b) << 16) | (RND(2) ? 0x01000000u : 0) | (uint32_t) (512 + 128 * RND(3));
+        if ((f->offset == base) && RND(2))
+            *f = *d;
+        /* the target the primary bitmap, the source the secondary one or a colour */
+        v->bci.cmd = 0x48cc0800u | (copy ? 0x100u : 0x8000u) | ((uint32_t) clip << 13) | ((uint32_t) dir << 24);
+        v->bci.p[P_COLOR0] = 0xa5c3b796u;
+        v->bci.p[P_SRC_XY] = ((uint32_t) (sy & 0xffff) << 16) | (uint32_t) (sx & 0xffff);
+        v->bci.p[P_DST_XY] = ((uint32_t) (dy & 0xffff) << 16) | (uint32_t) (dx & 0xffff);
+        v->bci.p[P_WH]     = ((uint32_t) h << 16) | (uint32_t) w;
+        v->bci.clip_l = RND(200);
+        v->bci.clip_r = RND(400);
+        v->bci.clip_t = RND(60);
+        v->bci.clip_b = RND(150);
+        memcpy(&sv->vram[base], was, sizeof(was));
+        memset(&sv->changedvram[base >> 12], 0, sizeof(was) >> 12);
+        if (!savage2000_rt_rect(v))
+            continue;
+        fast++;
+        for (uint32_t pg = 0; pg < sizeof(was) >> 12; pg++)
+            if (memcmp(&sv->vram[base + (pg << 12)], &was[pg << 12], 4096) && !sv->changedvram[(base >> 12) + pg])
+                marked = 0;
+        unmarked += !marked;
+        memcpy(one, &sv->vram[base], sizeof(one));
+        memcpy(&sv->vram[base], was, sizeof(was));
+        savage_rect(v);
+        if (memcmp(one, &sv->vram[base], sizeof(one)) && !bad++)
+            CHECK(0, "rectangle %d: %08x, %dx%d from %d,%d to %d,%d at %d bpp differs", k, v->bci.cmd, w, h, sx, sy, dx, dy, 8 * b);
+    }
+#undef RND
+    CHECK(fast > 2000, "%d of 4000 rectangles drawn eight pixels at a time", fast);
+    CHECK(!bad, "%d of %d rectangles differ", bad, fast);
+    CHECK(!unmarked, "%d rectangles left a changed page unmarked", unmarked);
+    v->bci.state = BCI_IDLE;
+}
+
 static void
 test_savage2000_threads(void)
 {
@@ -4243,6 +4310,7 @@ main(int argc, char **argv)
         test_savage2000_bci();
         test_savage2000_3d();
         test_savage2000_tl();
+        test_savage2000_rects();
         test_savage2000_threads();
     test_savage2000_system();
         test_savage2000_flip();

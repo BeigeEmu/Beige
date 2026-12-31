@@ -941,7 +941,7 @@ savage2000_rect(savage_t *dev, const savage2000_rect_t *r, int tid, int nthreads
             n = MIN(8 - (x & 7), r->x1 - x + 1);
             if (r->copy) {
                 n = MIN(n, 8 - ((x + r->sx) & 7));
-                memcpy(&vram[a], &vram[savage_bd_addr(dev, &s, x + r->sx, y, r->bpp)], (size_t) n << shift);
+                memcpy(&vram[a], &vram[savage_bd_addr(dev, &s, x + r->sx, y + r->sy, r->bpp)], (size_t) n << shift);
             } else if (r->bpp == 4) {
                 for (int i = 0; i < n; i++)
                     *(uint32_t *) &vram[a + (i << 2)] = r->color;
@@ -1607,8 +1607,9 @@ savage2000_rt_rect(savage_t *dev)
     savage2000_rect_t r = { 0 };
     const savage_bd_t *d, *sb = NULL;
     uint32_t          mask;
+    int               ready = 0; /* r is good for savage2000_rect() */
 
-    if ((dev->chip != SAVAGE_2000) || !(savage4_rt_pending(dev) || savage_gpu_pending(dev->gpu)))
+    if (dev->chip != SAVAGE_2000)
         goto here;
 
     d     = savage_bd(dev, savage_dst_bd(cmd));
@@ -1644,22 +1645,30 @@ savage2000_rt_rect(savage_t *dev)
     r.color = dev->bci.p[P_COLOR0] & mask;
     if (savage_src_bd(src) != BD_NONE) {
         int sx = (int16_t) (dev->bci.p[P_SRC_XY] & 0xffff);
+        int sy = (int16_t) (dev->bci.p[P_SRC_XY] >> 16);
 
-        /* The same rows, so that each thread copies what it drew, and another place. */
         sb = savage_bd(dev, savage_src_bd(src));
-        if ((dev->bci.p[P_SRC_XY] ^ dev->bci.p[P_DST_XY]) >> 16)
-            goto here;
         if (!(cmd & BCI_X_POSITIVE))
             sx -= w - 1;
+        if (!(cmd & BCI_Y_POSITIVE))
+            sy -= h - 1;
         r.copy = 1;
         r.sx   = sx - dx;
+        r.sy   = sy - dy;
         r.s[0] = sb->offset;
         r.s[1] = sb->hi;
         savage2000_rt_bitmap(&s[1], sb, r.bpp);
-        if ((savage_bd_bytespp(sb) != r.bpp) || (s[1].base & 15) || !s[1].tiles || ((r.x0 + r.sx) < 0)
-            || !savage2000_rt_surface(dev, &s[1], r.x1 + r.sx, r.y0, r.y1) || ((s[0].lo < s[1].hi) && (s[0].hi > s[1].lo)))
+        if ((savage_bd_bytespp(sb) != r.bpp) || (s[1].base & 15) || !s[1].tiles || ((r.x0 + r.sx) < 0) || ((r.y0 + r.sy) < 0)
+            || !savage2000_rt_surface(dev, &s[1], r.x1 + r.sx, r.y0 + r.sy, r.y1 + r.sy) || ((s[0].lo < s[1].hi) && (s[0].hi > s[1].lo)))
             goto here;
     }
+    ready = 1;
+    /* The queue takes copies of the same rows only, so that each thread copies what it drew. With
+       nothing in it, a big one (a clear) starts it while a program draws in 3D: triangles follow. */
+    if (r.sy || !(dev->rt || dev->gpu)
+        || (!savage4_rt_pending(dev) && !savage_gpu_pending(dev->gpu)
+            && (((uint8_t) (dev->vretrace_count - dev->s2k_3d_frame) > 4) || (((r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1)) < 16384))))
+        goto here;
 
     if (dev->gpu) {
         if (savage2000_gpu_rect(dev, &r, s))
@@ -1678,7 +1687,9 @@ savage2000_rt_rect(savage_t *dev)
 
 here:
     savage_gpu_sync(dev);
-    return 0;
+    if (ready) /* eight pixels at a time, not one */
+        savage2000_rect(dev, &r, 0, 1);
+    return ready;
 }
 
 /* A picture is about to be shown: what is queued for it is drawn first. The rest may go on. */
@@ -1777,6 +1788,7 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
     p.miny = (lo > t->ct) ? (int) ceil(MIN(lo, 16384.0)) : t->ct;
     p.maxy = (hi < t->cb) ? (int) floor(MAX(hi, -1.0)) : t->cb;
 
+    dev->s2k_3d_frame = dev->vretrace_count;
     if (dev->rt)
         savage2000_rt_queue(dev, t, &p);
     else if (dev->gpu)
