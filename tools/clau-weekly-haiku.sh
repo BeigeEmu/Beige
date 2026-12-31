@@ -31,7 +31,8 @@ variants=
 [ -n "$variants" ] || { say "$tag has nothing to add"; exit 0; }
 day=${tag#weekly-}; day=${day:0:10}
 age=$((($(date -u +%s) - $(date -u -d "$day" +%s)) / 86400))
-say "$tag, $age days old, needs:$([ "${variants# }" = "$variants" ] && echo " ")$variants"
+variants=${variants# }
+say "$tag, $age days old, needs: $variants"
 [ "${1:-}" != --check ] || exit 0
 
 pkg=$out/$tag
@@ -46,7 +47,13 @@ git -C "$root" fetch -q "https://github.com/$GH_REPO.git" "refs/tags/$tag:refs/t
 sha=$(git -C "$root" rev-parse "$tag^{commit}")
 # The build number of its other packages (only in the log).
 run=$(gh run list -R "$GH_REPO" -w weekly.yml -L 50 --json number,headSha -q "[.[]|select(.headSha==\"$sha\")][0].number // 0" || echo 0)
-HAIKU_VARIANTS=$variants bash "$here/haiku-release.sh" "$tag" "$run" "$sha" "$pkg"
+# Packages here already were built before, but not added (GitHub did not answer...).
+build=
+for v in $variants; do
+    name=beige; [ $v = qt ] || name=beige_native
+    compgen -G "$pkg/$name-*.hpkg" >/dev/null || build="$build $v"
+done
+[ -z "$build" ] || HAIKU_VARIANTS=${build# } bash "$here/haiku-release.sh" "$tag" "$run" "$sha" "$pkg"
 for v in $variants; do
     add "$(label $v)" "$pkg"
     say "$tag: Haiku $v added"
