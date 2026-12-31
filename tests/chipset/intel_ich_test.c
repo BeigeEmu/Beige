@@ -257,6 +257,45 @@ test_pcpci(void)
     }
 }
 
+static uint8_t floated[0x10000];
+
+void
+io_set_floated(uint16_t base, uint16_t size, int on)
+{
+    memset(&floated[base], !!on, size);
+}
+
+/* Positive decoding (POS_DEC_EN) as the QDI PlatiniX 2I's BIOS sets it: the
+   ranges that are not selected float, unless a subtractive PCI-to-ISA bridge
+   takes them to its slots. */
+static void
+test_isa_subtractive(void)
+{
+    static const char name[] = "ICH2";
+    ich2_t           *dev    = make(0);
+
+    memset(floated, 0, sizeof(floated));
+    wr(dev, 0, 0xe6, 0x00);
+    CHECK(!floated[0x279]);
+    wr(dev, 0, 0xd0, 0x01);
+    wr(dev, 0, 0xe0, 0x10); /* COMA 3F8h, COMB 2F8h */
+    wr(dev, 0, 0xe1, 0x00); /* LPT 378h, FDC 3F0h */
+    wr(dev, 0, 0xe6, 0x0f);
+    wr(dev, 0, 0xe7, 0x14); /* KBC and 2Eh, not 62h/66h or 4Eh */
+    CHECK(floated[0x279] && floated[0x2e8] && floated[0x3bc] && floated[0x370] && floated[0x4e]);
+    CHECK(!floated[0x378] && !floated[0x3f8] && !floated[0x3f0] && !floated[0x60]);
+    CHECK(ich2_float_hook(0x279, 1, 0x00, dev) == 1);
+    /* The bridge on: 279h (ISA Plug and Play), COM, LPT and FDC reach the slots. */
+    ich2_set_isa_subtractive(dev, 1);
+    CHECK(!floated[0x279] && !floated[0x2e8] && !floated[0x3bc] && !floated[0x370]);
+    CHECK(floated[0x4e] && floated[0x62]);
+    wr(dev, 0, 0xe6, 0x0b); /* a later register write keeps it so */
+    CHECK(!floated[0x279] && !floated[0x378]);
+    ich2_set_isa_subtractive(dev, 0);
+    CHECK(floated[0x279] && floated[0x378]);
+    ich2_close(dev);
+}
+
 int
 main(void)
 {
@@ -265,6 +304,7 @@ main(void)
     test_ide_smbus();
     test_gpio();
     test_pcpci();
+    test_isa_subtractive();
     printf("ich: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

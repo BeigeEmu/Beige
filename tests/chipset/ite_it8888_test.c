@@ -30,6 +30,8 @@ pci_add_card(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void
 
 static int hidden(void *priv) { return *(int *) priv; }
 
+static void subtractive(void *priv, int on) { *(int *) priv = on; }
+
 int
 main(void)
 {
@@ -37,6 +39,7 @@ main(void)
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x02, 0x00, 0x02, 0x00, 0x02, 0x00,
         0x20, 0xf0, 0xff, 0x01, 0x3f, 0x3f, 0x00, 0x8c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     };
+    int   sub = -1;
     void *dev = it8888_device.init(&it8888_device);
 #define RD(a)    it8888_read(0, a, 1, dev)
 #define WR(a, v) it8888_write(0, a, 1, v, dev)
@@ -50,7 +53,11 @@ main(void)
     /* As the QDI BIOS programs it; the class code turns into an ISA bridge's. */
     CHECK((RD(0x0b) == 0x06) && (RD(0x0a) == 0x80));
     WR(0x57, RD(0x57) | 0xc0);
+    it8888_set_subtractive_hook(dev, subtractive, &sub);
+    WR(0x51, RD(0x51));
+    CHECK(sub == -1);
     WR(0x50, RD(0x50) | 0x01);
+    CHECK(sub == 1);
     CHECK((RD(0x57) == 0xcc) && (RD(0x50) == 0x21) && (RD(0x0a) == 0x01));
     WR(0x4a, 0xff);
     CHECK(RD(0x4a) == 0xfb);
@@ -71,7 +78,7 @@ main(void)
     hide = 0;
     CHECK(RD(0x50) == 0x21);
     it8888_device.reset(dev);
-    CHECK(RD(0x50) == 0x20);
+    CHECK((RD(0x50) == 0x20) && (sub == 0));
     it8888_device.close(dev);
     printf("it8888: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

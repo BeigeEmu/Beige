@@ -84,7 +84,6 @@ long long acpi_ich_set_gpi(void) { return 0; }
 long long acpi_ich_set_gpi_pin_hook(void) { return 0; }
 int fpu_ferr_irq_off;
 long long io_set_float_hook(void) { return 0; }
-long long io_set_floated(void) { return 0; }
 void *pci_pirq_activity_hook;
 void *pci_pirq_activity_priv;
 long long pic_kbd_latch(void) { return 0; }
