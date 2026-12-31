@@ -315,6 +315,70 @@ sb_irq_update_pic(void *priv, const int set)
         picintc(1 << dsp->sb_irqnum);
 }
 
+/* Beige: the SB16's DSP timer, which Creative's OS/2 driver plays MIDI by. 4Eh
+   runs it once and 4Fh over and over, for the 16-bit count that follows; 4Fh
+   while it repeats takes no count and stops it. It counts the DSP's machine
+   cycles, half a microsecond each (24 MHz / 12), and the count goes in inverted,
+   so it overflows after one more. It has a flag of its own in mixer register 82h
+   (bit 3), and reading port 2xDh clears it. */
+static int
+sb_dsp_has_timer(const sb_dsp_t *dsp)
+{
+    return (dsp->sb_type >= SB16_DSP_404) && (dsp->sb_subtype == SB_SUBTYPE_DEFAULT);
+}
+
+/* Drop the interrupt line for a source that was acknowledged; the timer's own
+   request, if it still waits, raises it again. */
+static void
+sb_dsp_irq_release(sb_dsp_t *dsp)
+{
+    dsp->irq_update(dsp->irq_priv, 0);
+    if (dsp->sb_irq_dsptimer)
+        dsp->irq_update(dsp->irq_priv, 1);
+}
+
+static void
+sb_dsp_timer_ack(sb_dsp_t *dsp)
+{
+    if (!dsp->sb_irq_dsptimer)
+        return;
+
+    dsp->sb_irq_dsptimer = 0;
+    if (!(dsp->sb_irq8 && !dsp->sb_irqm8) && !(dsp->sb_irq16 && !dsp->sb_irqm16) &&
+        !(dsp->sb_irq401 && !dsp->sb_irqm401))
+        dsp->irq_update(dsp->irq_priv, 0);
+}
+
+static void
+sb_dsp_timer_poll(void *priv)
+{
+    sb_dsp_t *dsp = (sb_dsp_t *) priv;
+
+    if (dsp->dsp_timer_reload)
+        timer_advance_u64(&dsp->dsp_timer, dsp->dsp_timer_period);
+
+    if (!dsp->sb_irq_dsptimer) {
+        dsp->sb_irq_dsptimer = 1;
+        dsp->irq_update(dsp->irq_priv, 1);
+    }
+}
+
+static void
+sb_dsp_timer_command(sb_dsp_t *dsp)
+{
+    if ((dsp->sb_command == 0x4f) && dsp->dsp_timer_reload) {
+        dsp->dsp_timer_reload = 0;
+        timer_disable(&dsp->dsp_timer);
+        return;
+    }
+
+    const uint32_t count = dsp->sb_data[0] | (dsp->sb_data[1] << 8);
+
+    dsp->dsp_timer_reload = (dsp->sb_command == 0x4f);
+    dsp->dsp_timer_period = ((uint64_t) (count + 1) * TIMER_USEC) / 2;
+    timer_set_delay_u64(&dsp->dsp_timer, dsp->dsp_timer_period);
+}
+
 void
 sb_update_mask(sb_dsp_t *dsp, int irqm8, int irqm16, int irqm401)
 {
@@ -331,7 +395,7 @@ sb_update_mask(sb_dsp_t *dsp, int irqm8, int irqm16, int irqm401)
     dsp->sb_irqm401 = irqm401;
 
     if (clear)
-        dsp->irq_update(dsp->irq_priv, 0);
+        sb_dsp_irq_release(dsp);
 }
 
 void
@@ -380,7 +444,7 @@ sb_update_status(sb_dsp_t *dsp, int bit, int set)
     if (set && !masked)
         dsp->irq_update(dsp->irq_priv, 1);
     else if (!set)
-        dsp->irq_update(dsp->irq_priv, 0);
+        sb_dsp_irq_release(dsp);
 }
 
 void
@@ -634,6 +698,9 @@ sb_dsp_reset(sb_dsp_t *dsp)
 
     timer_disable(&dsp->output_timer);
     timer_disable(&dsp->input_timer);
+    timer_disable(&dsp->dsp_timer);
+    dsp->dsp_timer_reload = 0;
+    dsp->sb_irq_dsptimer  = 0;
 
     dsp->sb_command = 0;
 
@@ -1866,6 +1933,11 @@ sb_exec_command(sb_dsp_t *dsp)
             if (dsp->sb_type >= SB_DSP_200)
                 dsp->sb_8_autolen = dsp->sb_data[0] + (dsp->sb_data[1] << 8);
             break;
+        case 0x4E: /* Run the DSP timer once (SB16+) */
+        case 0x4F: /* Run the DSP timer repeatedly, or stop it (SB16+) */
+            if (sb_dsp_has_timer(dsp))
+                sb_dsp_timer_command(dsp);
+            break;
         case 0x65: /* 4-bit ESPCM output with reference */
         case 0x64: /* 4-bit ESPCM output */
             if (IS_ESS(dsp)) {
@@ -2515,6 +2587,13 @@ sb_write(uint16_t addr, uint8_t val, void *priv)
                 if (val == 0x01)
                     sb_add_data(dsp, 0);
                 dsp->sb_data_stat++;
+                if ((val == 0x4e) || (val == 0x4f)) {
+                    /* Beige: the DSP timer's count; none when 4Fh stops it. */
+                    if (!sb_dsp_has_timer(dsp))
+                        sb_commands[val] = -1;
+                    else
+                        sb_commands[val] = ((val == 0x4f) && dsp->dsp_timer_reload) ? 0 : 2;
+                }
                 if (IS_MV1216(dsp)) {
                     switch (dsp->sb_command) {
                         case 0xfa: /* Get Jazz16 board revision */
@@ -2683,8 +2762,12 @@ sb_read(uint16_t addr, void *priv)
             if (!midi_tx_ready(&dsp->midi_tx))
                 ret |= 0x80;
             break;
+        case 0xD: /* Beige: DSP timer interrupt acknowledge (SB16+) */
+            if (sb_dsp_has_timer(dsp))
+                sb_dsp_timer_ack(dsp);
+            break;
         case 0xE: /* Read data ready */
-            dsp->irq_update(dsp->irq_priv, 0);
+            sb_dsp_irq_release(dsp);
             dsp->sb_irq8 = dsp->sb_irq16 = 0;
             dsp->ess_irq_generic = dsp->ess_irq_dmactr = false;
             dsp->ess_irq_fifohe  = 0;
@@ -2712,7 +2795,7 @@ sb_read(uint16_t addr, void *priv)
             if (IS_NOT_ESS(dsp)) {
                 dsp->sb_irq16 = 0;
                 if (!dsp->sb_irq8)
-                    dsp->irq_update(dsp->irq_priv, 0);
+                    sb_dsp_irq_release(dsp);
                 sb_dsp_log("SB 16-bit ACK read 0xFF\n");
                 ret = 0xff;
             } else if (dsp->ess_extended_mode && dsp->ess_fifo_count) {
@@ -2850,6 +2933,7 @@ sb_dsp_init(sb_dsp_t *dsp, int type, int subtype, void *parent)
     timer_add(&dsp->wb_timer, NULL, dsp, 0);
     timer_add(&dsp->irq_timer, sb_dsp_irq_poll, dsp, 0);
     timer_add(&dsp->irq16_timer, sb_dsp_irq16_poll, dsp, 0);
+    timer_add(&dsp->dsp_timer, sb_dsp_timer_poll, dsp, 0);
 
     if (!IS_ESS(dsp))
         timer_add(&dsp->irq16_timer, sb_dsp_irq16_poll, dsp, 0);
