@@ -2711,7 +2711,7 @@ machine_at_ms6321_init(const machine_t *model)
     return ret;
 }
 
-/* Beige: the Intel 810 family + ICH boards (intel_i815.c's 810 GMCHs,
+/* Beige: the Intel 810 family + ICH boards (intel_i810.c's GMCHs,
    intel_ich2.c's ich_device). The GMCH is device 0 and its graphics device 1
    (INTA# on PIRQA, as the BIOSes' $PIR has it); the ICH's LPC bridge and
    functions device 31, its hub interface to PCI bridge device 30, the PCI
