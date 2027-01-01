@@ -69,5 +69,3 @@ description following the template. Distinguish verified facts from assumptions.
 - Do not submit half-finished code, untrusted ROMs, or AI agent artifacts.
 - Do not treat upstream 86Box merges as automatic: Beige is a hard fork and ports changes by
   hand (`CLAUDE.md`).
-- The owner's ground rules (`Instructions/ground-rules.md` beside the repository) take
-  precedence over this skill.

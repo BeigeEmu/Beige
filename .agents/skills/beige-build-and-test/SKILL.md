@@ -25,19 +25,18 @@ mirror the layout of `src/`.
   then `cmake --build build` → `build/src/Beige.exe`. For FFmpeg support, build a minimal static
   FFmpeg with `tools/build-ffmpeg-min.sh` and pass `-DFFMPEG_ROOT=<its folder>` instead of
   disabling `VINPUT_FFMPEG`; MSYS2's FFmpeg package cannot be linked statically.
-- Windows staged static build (from `CLAUDE.md`, MSYS2 UCRT64 with `qt6-static`, `libtiff`,
-  `libwebp`, `libusb`):
+- Windows static build with automation and FFmpeg (from `CLAUDE.md`, MSYS2 UCRT64 with
+  `qt6-static`, `libtiff`, `libwebp`, `libusb`):
   `MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON -DFFMPEG_ROOT=<workspace>/Deps/ffmpeg-min`
   then `cmake --build build-static`. `-DFFMPEG_ROOT` is required unless you pass
   `-DVINPUT_FFMPEG=OFF`; otherwise CMake picks MSYS2's FFmpeg and the static link line fails
   on `ggml`, `whisper`, `dl`.
-- `-DAUTOMATION=ON` is required for `--automation` and the rigs' `Beige-Debug.bat`; the socket
-  opens only when `--automation` is passed. Release builds enable it too.
+- `-DAUTOMATION=ON` enables the automation control socket; the socket opens only when
+  `--automation` is passed. Release builds enable it too.
 - Dynamic iteration build: `-DSTATIC_BUILD=OFF` links faster; on Windows run it with
   `C:\msys64\ucrt64\bin` on PATH or Qt6Core mismatches occur.
 - Test tree: configure with `-DBUILD_TESTING=ON -DQT=OFF -DSTATIC_BUILD=ON` into a separate
-  directory (e.g. `build-tests`). Keep `BUILD_TESTING=OFF` in `build-static`: some upstream
-  tests (`pcjx`, `fdc_read_id`) do not build and would break a full build.
+  directory (e.g. `build-tests`) so unit-test targets stay out of the main build.
 - Presets exist in `CMakePresets.json` (`regular`, `debug`, `development`, `dev_debug`,
   `ultra_debug`, plus macOS/Linux examples). Qt 6 only: `-DUSE_QT6=OFF` stops CMake.
 
@@ -53,13 +52,12 @@ mirror the layout of `src/`.
 
 ## Workflow
 
-1. Pick the build tree that matches the task (static for staging/release, dynamic for fast
-   iteration, test tree for GTest). Read `README.md` and `CLAUDE.md` "Building (Windows)"
-   before changing CMake options.
+1. Pick the build tree that matches the task (static for release, dynamic for fast iteration,
+   test tree for GTest). Read `README.md` and `CLAUDE.md` "Building (Windows)" before
+   changing CMake options.
 2. Configure and build; fix warnings as errors in spirit — submitted code must have none.
 3. Build the affected test target(s) and run `ctest` with `-R` filtered to those suites.
-4. For hardware changes, stage the build into a test rig and validate in a real guest OS;
-   never stage while Beige is running from a rig.
+4. For hardware changes, validate in a real guest OS where possible.
 5. Report the exact commands, exit status, and any checks you could not run.
 
 ## Output contract
@@ -72,5 +70,3 @@ filter), and any guest-OS validation or its absence. State explicitly what was n
 - Never claim a build or test passed without running it.
 - Do not introduce build-time dependencies without explaining them in the PR; do not commit
   CMake caches, build directories or executables.
-- The owner's ground rules (`Instructions/ground-rules.md` beside the repository) take
-  precedence over this skill.

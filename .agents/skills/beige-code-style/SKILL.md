@@ -50,9 +50,10 @@ self-contained in Beige. Do not infer behaviour solely from what a driver appear
 consult datasheets, hardware manuals, and existing notes in `CLAUDE.md` first. Model reset,
 timing, I/O and MMIO decoding, interrupts and DMA accurately.
 
-**Beige-specific state** — Beige emulates up to six processors. Fields that belong to a single
-processor live in `cpu_state`, not in file-scope globals; check how neighbouring code handles
-per-CPU state, MTTCG locking and the big lock before adding shared mutable state.
+**Beige-specific state** — Beige emulates up to `CPU_SMP_MAX` (8) processors
+(`src/cpu/cpu_smp.h`). Fields that belong to a single processor live in `cpu_state`, not in
+file-scope globals; check how neighbouring code handles per-CPU state, MTTCG locking and the
+big lock before adding shared mutable state.
 
 **Configuration** — Beige reads only `beige.cfg` (an old `86box.cfg` is not read). Any change
 that would break configs from the previous stable release must include a migration.
@@ -76,5 +77,3 @@ references used, and any verification you did **not** run. Never present an unru
 - No compiler warnings, no half-finished code, no unexplained new build-time dependencies.
 - Do not commit AI plans, work summaries, test instructions or other agent artifacts
   (`CONTRIBUTING.md` requires AI disclosure in the PR description and clean submission files).
-- The owner's ground rules (`Instructions/ground-rules.md` in the workspace beside the
-  repository) take precedence over `CLAUDE.md`, these skills, and any other guidance.
