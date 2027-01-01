@@ -30,6 +30,8 @@ signals:
     /* The links of the welcome screen, shown while there is no machine */
     void newMachineRequested();
     void addExistingRequested();
+    /* Beige: the "more" button's menu is about to open: fill it */
+    void machineMenuRequested(class QMenu *menu);
 
 protected:
     static QString welcomeText()

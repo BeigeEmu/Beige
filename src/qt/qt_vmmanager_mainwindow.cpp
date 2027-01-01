@@ -19,6 +19,7 @@
 #    include "qt_updatecheckdialog.hpp"
 #endif
 #include "qt_about.hpp"
+#include "qt_lineicon.hpp"
 #include "qt_preferences.hpp"
 #include "qt_util.hpp"
 
@@ -28,6 +29,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QStyleHints>
 #include <QTimer>
@@ -197,7 +199,7 @@ VMManagerMainWindow::vmmStateChanged(const VMManagerSystem *sysconfig) const
     if (sysconfig == nullptr) {
         // This doubles both as a safety check and a way to disable
         // all machine-related buttons when no machines are present
-        actionScreenshot->setEnabled(false);
+        machineMenu->menuAction()->setEnabled(false);
         ui->actionStartPause->setEnabled(false);
         ui->actionSettings->setEnabled(false);
         ui->actionHard_Reset->setEnabled(false);
@@ -237,7 +239,12 @@ VMManagerMainWindow::vmmStateChanged(const VMManagerSystem *sysconfig) const
     ui->actionHard_Reset->setEnabled(sysconfig->window_obscured ? false : running);
     ui->actionForce_Shutdown->setEnabled(sysconfig->window_obscured ? false : running);
     ui->actionCtrl_Alt_Del->setEnabled(sysconfig->window_obscured ? false : running);
-    actionScreenshot->setEnabled(sysconfig->window_obscured ? false : running);
+
+    /* Filled again each time it opens; here so that it is never empty, which
+       would hide it in the macOS menu bar */
+    machineMenu->menuAction()->setEnabled(sysconfig->isValid());
+    if (!machineMenu->isVisible())
+        vmm->fillMachineMenu(machineMenu);
 }
 
 /* Where the machines are, in the status bar */
@@ -317,12 +324,8 @@ VMManagerMainWindow::updateLanguage()
     ui->retranslateUi(this);
     setWindowTitle(tr("%1 VM Manager").arg(EMU_DISPLAY_NAME));
     actionAddExisting->setText(tr("&Add existing…"));
-    actionScreenshot->setText(tr("Screenshot"));
+    machineMenu->setTitle(tr("&Machine"));
     if (newMachineButton) {
-        ui->actionSettings->setText(tr("Configure"));
-        ui->actionSettings->setIconText(tr("Configure"));
-        ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
-        ui->actionForce_Shutdown->setIconText(tr("Shut down"));
         newMachineButton->setText(tr("New machine"));
         vmm->searchField()->setPlaceholderText(tr("Search machines, CPUs, cards…"));
     }
@@ -446,7 +449,8 @@ VMManagerMainWindow::startBackgroundDiscovery()
 }
 
 /* Beige: the Workbench toolbar -- New machine and Add existing, the
-   machine's actions, then the search field and the preferences. */
+   search field and the preferences. What is done with a machine is beside its
+   name and in the Machine menu. */
 void
 VMManagerMainWindow::buildToolBar()
 {
@@ -456,10 +460,12 @@ VMManagerMainWindow::buildToolBar()
     ui->menuFile->insertAction(ui->actionExit, actionAddExisting);
     ui->menuFile->insertSeparator(ui->actionExit);
 
-    actionScreenshot = new QAction(QIcon(":/menuicons/qt/icons/take_screenshot.ico"), tr("Screenshot"), this);
-    actionScreenshot->setToolTip(tr("Take a screenshot of the running machine"));
-    actionScreenshot->setEnabled(false);
-    connect(actionScreenshot, &QAction::triggered, vmm, &VMManagerMain::screenshotButtonPressed);
+    /* The selected machine's actions; the details pane has the main ones
+       beside the machine's name */
+    machineMenu = new QMenu(tr("&Machine"), ui->menubar);
+    connect(machineMenu, &QMenu::aboutToShow, this, [this] { vmm->fillMachineMenu(machineMenu); });
+    machineMenu->menuAction()->setEnabled(false);
+    ui->menubar->insertMenu(ui->menuView->menuAction(), machineMenu);
 
     actionSearch = new QAction(this);
     actionSearch->setShortcut(QKeySequence::Find);
@@ -482,18 +488,11 @@ VMManagerMainWindow::buildToolBar()
     tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     tb->setMinimumHeight(52);
 
-    newMachineButton = new QPushButton(QIcon(":/menuicons/qt/icons/new_vm.ico"), tr("New machine"));
+    newMachineButton = new QPushButton(lineIcon(LineIcon::Plus, Workbench::ink()), tr("New machine"));
     newMachineButton->setCursor(Qt::PointingHandCursor);
     connect(newMachineButton, &QPushButton::clicked, ui->actionNew_Machine, &QAction::trigger);
     tb->addWidget(newMachineButton);
     tb->addAction(actionAddExisting);
-    tb->addSeparator();
-    tb->addAction(ui->actionStartPause);
-    tb->addAction(ui->actionHard_Reset);
-    tb->addAction(ui->actionForce_Shutdown);
-    tb->addAction(ui->actionCtrl_Alt_Del);
-    tb->addAction(actionScreenshot);
-    tb->addAction(ui->actionSettings);
 
     auto *spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -510,12 +509,12 @@ VMManagerMainWindow::buildToolBar()
     tb->addWidget(search);
     tb->addAction(ui->actionPreferences);
 
-    ui->actionSettings->setText(tr("Configure"));
-    ui->actionSettings->setIconText(tr("Configure"));
-    ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
-    ui->actionForce_Shutdown->setIconText(tr("Shut down"));
-    if (ui->actionPreferences->icon().isNull())
-        ui->actionPreferences->setIcon(QIcon(":/settings/qt/icons/settings.ico"));
+    ui->actionNew_Machine->setIcon(lineIcon(LineIcon::Plus));
+    actionAddExisting->setIcon(lineIcon(LineIcon::Folder));
+    ui->actionPreferences->setIcon(lineIcon(LineIcon::Sliders));
+
+    /* No lines between the status bar's parts */
+    ui->statusbar->setStyleSheet("QStatusBar::item { border: none; }");
 
     styleToolBar();
     QTimer::singleShot(0, this, &VMManagerMainWindow::fitToolBar);

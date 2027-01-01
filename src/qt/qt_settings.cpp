@@ -87,8 +87,10 @@ extern "C" {
 #include <QComboBox>
 #include <QMessageBox>
 #include <QCheckBox>
+#include <QScrollArea>
 #include <QStyle>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <dirent.h>
 #include <unistd.h>
@@ -96,25 +98,34 @@ extern "C" {
 extern MainWindow *main_window;
 
 static const QVector<PagedDialog::Page> settingsPages = {
-    { "Machine",                 "machine"                 },
-    { "Display",                 "display"                 },
-    { "Input devices",           "input_devices"           },
-    { "Sound",                   "sound"                   },
-    { "Network",                 "network"                 },
-    { "Ports",                   "ports"                   },
-    { "Storage controllers",     "storage_controllers"     },
-    { "Hard disks",              "hard_disk"               },
-    { "Floppy & CD-ROM drives",  "floppy_and_cdrom_drives" },
-    { "Other removable devices", "other_removable_devices" },
-    { "Other peripherals",       "other_peripherals"       },
-    { "Modems",                  "modem"                   },
-    { "Integration",             "Beige-green"             },
+    { "Machine",                 "Computer"    },
+    { "Display",                 "Computer"    },
+    { "Sound",                   "Computer"    },
+    { "Input devices",           "Computer"    },
+    { "Hard disks",              "Drives"      },
+    { "Floppy & CD-ROM drives",  "Drives"      },
+    { "Other removable devices", "Drives"      },
+    { "Storage controllers",     "Drives"      },
+    { "Network",                 "Connections" },
+    { "Ports",                   "Connections" },
+    { "USB",                     "Connections" },
+    { "Modems",                  "Connections" },
+    { "Other cards",             "Connections" },
+    { "Integration",             "Connections" },
 };
+
+/* "ArcaOS 5.0 - Settings": with several machines open, which one's they are */
+static QString
+settingsTitle()
+{
+    const QString name = QString::fromUtf8(vm_name);
+    return name.isEmpty() ? Settings::tr("Settings") : QString("%1 - %2").arg(name, Settings::tr("Settings"));
+}
 
 Settings *Settings::settings = nullptr;
 
 Settings::Settings(QWidget *parent)
-    : PagedDialog(tr("Settings"), QSize(720, 472), settingsPages, parent)
+    : PagedDialog(settingsTitle(), QSize(720, 472), settingsPages, parent)
 {
     Settings::settings = this;
 
@@ -135,6 +146,8 @@ Settings::Settings(QWidget *parent)
     pageStack()->addWidget(machine);
     for (int i = PAGE_DISPLAY; i < PAGE_COUNT; i++)
         pageStack()->addWidget(new QWidget(this));
+
+    setSearchable(tr("Find a setting"));
 
     speedLight = new SpeedLight(this);
     setFooterWidget(speedLight);
@@ -326,6 +339,26 @@ Settings::ensurePage(int index)
 
                 if (machineId != ::machine)
                     floppyCdrom->onCurrentMachineChanged(machineId);
+            }
+            break;
+
+        case PAGE_USB:
+            /* Beige: the cards (Other cards' choice, saved with it) above what
+               is on the ports (Ports'). */
+            ensurePage(PAGE_PORTS);
+            ensurePage(PAGE_OTHER);
+            if (usb == nullptr) {
+                auto *inner  = new QWidget;
+                auto *layout = new QVBoxLayout(inner);
+                auto *area   = new QScrollArea;
+                layout->addWidget(otherPeripherals->usbPage());
+                layout->addWidget(ports->usbPage());
+                layout->addStretch(1);
+                area->setWidget(inner);
+                area->setWidgetResizable(true);
+                area->setFrameShape(QFrame::NoFrame);
+                usb = area;
+                placePage(PAGE_USB, usb);
             }
             break;
 

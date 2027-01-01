@@ -23,6 +23,7 @@
 #include "qt_vmmanager_listviewdelegate.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_theme.hpp"
+#include "qt_vmmanager_workbench.hpp"
 
 namespace {
 constexpr int kHeading = 30; /* group heading */
@@ -34,7 +35,6 @@ constexpr int kMarginX = 8;
 VMManagerListViewDelegate::VMManagerListViewDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
 {
-    default_icon = QIcon(":/settings/qt/icons/Beige-gray.ico");
 }
 
 VMManagerListViewDelegate::~VMManagerListViewDelegate()
@@ -119,19 +119,8 @@ VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 
     /* Icon badge */
     const QRect badge(row.left() + 10, row.top() + (row.height() - kBadge) / 2, kBadge, kBadge);
-    {
-        QPainterPath path;
-        path.addRoundedRect(QRectF(badge), 9, 9);
-        painter->fillPath(path, Workbench::mix(pal.color(QPalette::Text), pal.color(QPalette::Base), 0.08));
-        QIcon icon = default_icon;
-        if (const auto custom = index.data(VMManagerModel::Roles::Icon).toString(); !custom.isEmpty()) {
-            const QPixmap pm(custom);
-            if (!pm.isNull())
-                icon = QIcon(pm);
-        }
-        const int is = 26;
-        icon.paint(painter, QRect(badge.center().x() - is / 2 + 1, badge.center().y() - is / 2 + 1, is, is));
-    }
+    wbPaintBadge(painter, badge, index.data(VMManagerModel::Roles::Icon).toString(),
+                 index.data(VMManagerModel::Roles::CpuFamily).toString(), pal, opt.font);
 
     /* Right side: state */
     QFont small(opt.font);
@@ -146,10 +135,12 @@ VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
         dot         = isPaused ? Workbench::paused() : Workbench::running();
         stateTop    = isPaused ? tr("Paused") : tr("Running");
         stateBottom = Workbench::uptime(index.data(VMManagerModel::Roles::StartTime).toDateTime());
-    } else
-        stateBottom = Workbench::lastRun(index.data(VMManagerModel::Roles::LastUsed).toDateTime());
+    } else if (const auto last = index.data(VMManagerModel::Roles::LastUsed).toDateTime(); Workbench::hasRun(last))
+        /* A machine that never ran says so in its Overview only */
+        stateBottom = Workbench::lastRun(last);
+    const bool hasState = !stateTop.isEmpty() || !stateBottom.isEmpty();
 
-    const int stateWidth = qMax(sfm.horizontalAdvance(stateTop) + 14, sfm.horizontalAdvance(stateBottom));
+    const int stateWidth = !hasState ? 0 : qMax(sfm.horizontalAdvance(stateTop) + 14, sfm.horizontalAdvance(stateBottom));
     const int right      = row.right() - 12;
     painter->setFont(small);
     if (!stateTop.isEmpty()) {
@@ -169,7 +160,7 @@ VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 
     /* Name and the processor / memory line */
     const int   textLeft = badge.right() + 12;
-    const int   textW    = qMax(0, right - stateWidth - 10 - textLeft);
+    const int   textW    = qMax(0, right - stateWidth - (hasState ? 10 : 0) - textLeft);
     QFont       name(opt.font);
     name.setWeight(QFont::DemiBold);
     const QFontMetrics nfm(name);

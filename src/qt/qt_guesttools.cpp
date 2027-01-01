@@ -862,7 +862,7 @@ GuestTools::insertMedia(QWidget *parent)
     if (!guest_tools_enabled) {
         QMessageBox::information(parent, title,
                                  tr("Beige Guest Tools are off for this machine.\n\n"
-                                    "Turn them on in Settings > Other peripherals first, "
+                                    "Turn them on in Settings > Integration first, "
                                     "then install them."));
         return;
     }

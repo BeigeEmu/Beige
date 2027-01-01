@@ -28,7 +28,7 @@ public:
     void restore();
     void save(int soft);
 
-    /* Beige: Ports > USB, what is on each USB port, and the hub (1 the
+    /* Beige: the USB page, what is on each USB port, and the hub (1 the
        USB 1.1 one, 2 the USB 2.0 one, 0 none) chosen on one of them. */
     QString usbAssignment(int slot) const;
 
@@ -39,6 +39,7 @@ public:
     void comConfigured(int i);
     int     usbHub(int hub) const;
     void    refreshUsb();
+    QWidget *usbPage() const { return usbTab; }   /* shown by Settings on the USB page */
     /**
      * @brief Whether a parallel port is enabled in the dialog, saved or not.
      *

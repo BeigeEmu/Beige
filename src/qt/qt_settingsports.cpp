@@ -52,6 +52,7 @@ extern "C" {
 #include "qt_settings.hpp"
 #include "qt_usb_manager.hpp"
 #include "qt_settingsmodems.hpp"
+#include <QGroupBox>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QLabel>
@@ -431,7 +432,7 @@ SettingsPorts::save(int soft)
 
 /* ------------------------------------------------------------------ USB --- */
 
-/* Beige: the USB tab -- the USB controllers the machine will have (the
+/* Beige: the USB page's ports -- the USB controllers the machine will have (the
    motherboard's, a second one on the VIA 686 boards, the card), each with its
    ports, and under a port with a hub the hub's ports; on each, what is
    plugged in: the USB keyboard, the USB mouse, a USB 1.1 or 2.0 hub (on a
@@ -440,19 +441,17 @@ void
 SettingsPorts::buildUsbTab()
 {
     auto *layout = new QVBoxLayout();
-    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page, the USB card on Other peripherals; host devices are connected from the USB menu while the machine runs.")
+    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs.")
                               + " " + tr("Game controllers can also be plugged in, moved or removed here while it runs, without a reset."));
 
-    usbTab = new QWidget();
+    usbTab = new QGroupBox(tr("USB ports"));
     usbTab->setLayout(layout);
     intro->setWordWrap(true);
     layout->addWidget(intro);
-    layout->addStretch(1);
     for (int p = 0; p < USBN_PORTS; p++)
         usbCfg[p] = QString(usbn_port_cfg[p]);
     for (int h = 0; h < USBN_HUBS; h++)
         usbHubType[h] = usbn_hub_type[h];
-    ui->tabWidgetPorts->addTab(usbTab, QIcon(":/settings/qt/icons/usb.ico"), tr("USB"));
 }
 
 QString
@@ -603,7 +602,7 @@ SettingsPorts::refreshUsb()
         tree->addSpacing(6);
     }
     if (!any) {
-        auto *none = new QLabel(tr("This machine has no USB controller: choose a motherboard with USB, or fit a USB card on Other peripherals > USB."));
+        auto *none = new QLabel(tr("This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."));
         none->setWordWrap(true);
         tree->addWidget(none);
     }

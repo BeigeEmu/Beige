@@ -97,7 +97,7 @@ page_icon(const char *name)
 }
 
 /* The title above the page: its icon and name in bold, then a line (Qt's
-   headerIcon, headerLabel and headerLine in qt_pageddialog.ui). */
+   headerLabel and headerLine in qt_pageddialog.ui). */
 class PageHeader : public BView {
 public:
     PageHeader()

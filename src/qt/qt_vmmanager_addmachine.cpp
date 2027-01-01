@@ -30,11 +30,15 @@ extern "C" {
 // One for the main Wizard class and one for each page of the wizard
 
 VMManagerAddMachine::
-    VMManagerAddMachine(QWidget *parent)
+    VMManagerAddMachine(Kind kind, QWidget *parent)
     : QWizard(parent)
 {
-    setPage(Page_Intro, new IntroPage);
-    setPage(Page_WithExistingConfig, new WithExistingConfigPage);
+    /* Beige: New machine starts with the name; what there is already goes
+       through Add existing, which asks for it first */
+    if (kind == Kind::Existing) {
+        setPage(Page_Intro, new IntroPage);
+        setPage(Page_WithExistingConfig, new WithExistingConfigPage);
+    }
     setPage(Page_NameAndLocation, new NameAndLocationPage);
     setPage(Page_Conclusion, new ConclusionPage);
 
@@ -56,51 +60,78 @@ VMManagerAddMachine::
 #endif
     setOption(HaveHelpButton, false);
 
-    setWindowTitle(tr("Add new system wizard"));
+    setWindowTitle((kind == Kind::Existing) ? tr("Add existing") : tr("New machine"));
 }
 
 IntroPage::
     IntroPage(QWidget *parent)
+    : QWizardPage(parent)
 {
-    setTitle(tr("Introduction"));
+    setTitle(tr("Add existing"));
 
     setPixmap(QWizard::WatermarkPixmap, QPixmap(":assets/addvm-watermark.png"));
 
-    topLabel = new QLabel(tr("This will help you add a new system to Beige."));
-    // topLabel = new QLabel(tr("This will help you add a new system to Beige.\n\n Choose \"New configuration\" if you'd like to create a new machine.\n\nChoose \"Use existing configuration\" if you'd like to paste in an existing configuration from elsewhere."));
+    topLabel = new QLabel(tr("What do you want to add?"));
     topLabel->setWordWrap(true);
 
-    newConfigRadioButton = new QRadioButton(tr("New configuration"));
-    // auto newDescription = new QLabel(tr("Choose this option to start with a fresh configuration."));
-    existingConfigRadioButton = new QRadioButton(tr("Use existing configuration"));
-    // auto existingDescription = new QLabel(tr("Use this option if you'd like to paste in the configuration file from an existing system."));
-    newConfigRadioButton->setChecked(true);
+    folderRadioButton = new QRadioButton(tr("A machine's folder, with its disks and settings"));
+    folderRadioButton->setChecked(true);
+    folder = new QLineEdit;
+    folder->setPlaceholderText(tr("The folder with the machine's %1").arg(CONFIG_FILE));
+    browseButton = new QPushButton(tr("Browse…"));
+    configRadioButton = new QRadioButton(tr("Only a configuration, for a new machine"));
+
+    registerField("existingFolder", folder);
+    registerField("useExistingFolder", folderRadioButton);
+
+    const auto folderRow = new QHBoxLayout;
+    /* In line with the text of the choice above it */
+    folderRow->setContentsMargins(style()->pixelMetric(QStyle::PM_ExclusiveIndicatorWidth) + style()->pixelMetric(QStyle::PM_RadioButtonLabelSpacing), 0, 0, 8);
+    folderRow->addWidget(folder, 1);
+    folderRow->addWidget(browseButton);
 
     const auto layout = new QVBoxLayout();
     layout->addWidget(topLabel);
-    layout->addWidget(newConfigRadioButton);
-    // layout->addWidget(newDescription);
-    layout->addWidget(existingConfigRadioButton);
-    // layout->addWidget(existingDescription);
-
+    layout->addSpacing(8);
+    layout->addWidget(folderRadioButton);
+    layout->addLayout(folderRow);
+    layout->addWidget(configRadioButton);
+    layout->addStretch(1);
     setLayout(layout);
+
+    connect(folder, &QLineEdit::textChanged, this, &QWizardPage::completeChanged);
+    connect(folderRadioButton, &QRadioButton::toggled, this, [this](bool on) {
+        folder->setEnabled(on);
+        browseButton->setEnabled(on);
+        /* The folder is the whole answer: Finish instead of Next */
+        setFinalPage(on);
+        emit completeChanged();
+    });
+    connect(browseButton, &QPushButton::clicked, this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(this, tr("Add an existing machine: choose its folder"), QString(vmm_path));
+        if (!dir.isEmpty())
+            folder->setText(QDir::toNativeSeparators(dir));
+    });
+    setFinalPage(true);
+}
+
+bool
+IntroPage::isComplete() const
+{
+    return !folderRadioButton->isChecked() || !folder->text().trimmed().isEmpty();
 }
 
 int
 IntroPage::nextId() const
 {
-    if (newConfigRadioButton->isChecked()) {
-        return VMManagerAddMachine::Page_NameAndLocation;
-    } else {
-        return VMManagerAddMachine::Page_WithExistingConfig;
-    }
+    return folderRadioButton->isChecked() ? -1 : VMManagerAddMachine::Page_WithExistingConfig;
 }
 
 WithExistingConfigPage::
     WithExistingConfigPage(QWidget *parent)
 {
-    setTitle(tr("Use existing configuration"));
-    setSubTitle(tr("Paste the contents of the existing configuration file into the box below."));
+    setTitle(tr("Configuration"));
+    setSubTitle(tr("Paste the contents of the configuration file here, or load the file."));
 
     existingConfiguration    = new QPlainTextEdit();
     const auto monospaceFont = new QFont();
@@ -190,17 +221,17 @@ NameAndLocationPage::
 #endif
 
 #ifdef CUSTOM_SYSTEM_LOCATION
-    setTitle(tr("System name and location"));
-    setSubTitle(tr("Enter the name of the system and choose the location"));
+    setTitle(tr("Name and location"));
+    setSubTitle(tr("Name the machine and choose where it is kept"));
 #else
-    setTitle(tr("System name"));
-    setSubTitle(tr("Enter the name of the system"));
+    setTitle(tr("Name"));
+    setSubTitle(tr("Name the machine. Its folder gets this name."));
 #endif
 
     const auto chooseDirectoryButton = new QPushButton();
     chooseDirectoryButton->setText(tr("Browse…"));
 
-    const auto systemNameLabel = new QLabel(tr("System name:"));
+    const auto systemNameLabel = new QLabel(tr("Name:"));
     systemName                 = new QLineEdit();
     // Special event filter to override enter key
     systemName->installEventFilter(this);
@@ -208,7 +239,7 @@ NameAndLocationPage::
     systemNameValidation = new QLabel();
 
 #ifdef CUSTOM_SYSTEM_LOCATION
-    const auto systemLocationLabel = new QLabel(tr("System location:"));
+    const auto systemLocationLabel = new QLabel(tr("Location:"));
     systemLocation                 = new QLineEdit();
     systemLocation->setText(QDir::toNativeSeparators(vmm_path));
     registerField("systemLocation*", systemLocation);
@@ -285,15 +316,15 @@ NameAndLocationPage::isComplete() const
 #endif
     // return true if complete
     if (systemName->text().isEmpty()) {
-        systemNameValidation->setText(tr("Please enter a system name"));
+        systemNameValidation->setText(tr("Please enter a name"));
     } else if (!systemName->text().contains(dirValidate)) {
-        systemNameValidation->setText(tr("System name cannot contain certain characters"));
+        systemNameValidation->setText(tr("The name cannot contain certain characters"));
 #ifdef CUSTOM_SYSTEM_LOCATION
     } else if (const QDir newDir = QDir::cleanPath(systemLocation->text() + "/" + systemName->text()); newDir.exists()) {
 #else
     } else if (const QDir newDir = QDir::cleanPath(QString(vmm_path) + "/" + systemName->text()); newDir.exists()) {
 #endif
-        systemNameValidation->setText(tr("System name already exists"));
+        systemNameValidation->setText(tr("There is a machine with this name already"));
     } else {
         systemNameValidation->clear();
         nameValid = true;
@@ -301,11 +332,11 @@ NameAndLocationPage::isComplete() const
 
 #ifdef CUSTOM_SYSTEM_LOCATION
     if (systemLocation->text().isEmpty()) {
-        systemLocationValidation->setText(tr("Please enter a directory for the system"));
+        systemLocationValidation->setText(tr("Please choose a folder for the machine"));
     } else if (const auto dir = QDir(systemLocation->text()); !dir.exists()) {
         systemLocationValidation->setText(tr("Directory does not exist"));
     } else {
-        systemLocationValidation->setText(tr("A new directory for the system will be created in the selected directory above"));
+        systemLocationValidation->setText(tr("The machine gets a folder of its own in the one above"));
         locationValid = true;
     }
 
@@ -338,19 +369,19 @@ NameAndLocationPage::eventFilter(QObject *watched, QEvent *event)
 ConclusionPage::
     ConclusionPage(QWidget *parent)
 {
-    setTitle(tr("Complete"));
+    setTitle(tr("Ready"));
 
     setPixmap(QWizard::WatermarkPixmap, QPixmap(":assets/addvm-watermark.png"));
 
-    topLabel = new QLabel(tr("The wizard will now launch the configuration for the new system."));
+    topLabel = new QLabel(tr("The settings of the new machine open next, to choose its hardware."));
     topLabel->setWordWrap(true);
 
-    const auto systemNameLabel = new QLabel(tr("System name:"));
+    const auto systemNameLabel = new QLabel(tr("Name:"));
     systemNameLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     systemName = new QLabel();
     systemName->setWordWrap(true);
 #ifdef CUSTOM_SYSTEM_LOCATION
-    const auto systemLocationLabel = new QLabel(tr("System location:"));
+    const auto systemLocationLabel = new QLabel(tr("Location:"));
     systemLocationLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     systemLocation = new QLabel();
     systemLocation->setWordWrap(true);

@@ -194,6 +194,15 @@ VMManagerSystem::scanForConfigs(QWidget *parent, const QString &searchPath)
     return system_configs;
 }
 
+/* A section's keys in order, so that the first card is listed first: the hash
+   has them in another order at each start */
+static QStringList
+sortedKeys(const QHash<QString, QString> &config)
+{
+    QStringList keys = config.keys();
+    keys.sort();
+    return keys;
+}
 
 /* The size in bytes of hard disk <key> ("hdd_NN") of a machine in <dir>.
    hdd_NN_parameters = sectors, heads, cylinders, write protection, bus. Only a
@@ -596,6 +605,8 @@ VMManagerSystem::launchBeige(bool settings)
 #endif
         if (settings)
             socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::ShowSettings);
+        else if (!settingsOnly)
+            socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::ShowWindow);
         return;
     }
 
@@ -635,7 +646,8 @@ VMManagerSystem::launchBeige(bool settings)
     logEvent(settings ? tr("Settings opened") : tr("Machine started"));
     qDebug() << Q_FUNC_INFO << " Full Command:" << process->program() << " " << process->arguments();
     process->start();
-    updateTimestamp();
+    if (!settings) /* Beige: Configure is not a run */
+        updateTimestamp();
     clearPreview();
     if (!settings) {
         /* First screen once the machine has had time to connect and draw */
@@ -861,7 +873,7 @@ VMManagerSystem::setupVars()
     // Drives
     // First the number of disks
     QMap<QString, int> disks;
-    for (const auto &key : disk_config.keys()) {
+    for (const auto &key : sortedKeys(disk_config)) {
         // Assuming the format hdd_NN_*
         QStringList pieces = key.split('_');
         QString     disk   = QString("%1_%2").arg(pieces.at(0), pieces.at(1));
@@ -929,7 +941,7 @@ VMManagerSystem::setupVars()
 
     static auto floppy_match = QRegularExpression("fdd_\\d\\d_type", QRegularExpression::CaseInsensitiveOption);
     static auto cdrom_match  = QRegularExpression("cdrom_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : floppy_cdrom_config.keys()) {
+    for (const auto &key : sortedKeys(floppy_cdrom_config)) {
         if (key.contains(floppy_match)) {
             // auto device_number = key.split("_").at(1);
             auto floppy_internal_name = QString(floppy_cdrom_config[key]);
@@ -985,7 +997,7 @@ VMManagerSystem::setupVars()
     static auto mo_match    = QRegularExpression("mo_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto tape_match  = QRegularExpression("tape_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
     static auto md_match    = QRegularExpression("md_\\d\\d_parameters", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : removable_config.keys()) {
+    for (const auto &key : sortedKeys(removable_config)) {
         if (key.contains(rdisk_match) || key.contains(zip_match)) {
             auto device_number    = key.split("_").at(1);
             auto rdisk_parameters = QString(removable_config[key]);
@@ -1047,7 +1059,7 @@ VMManagerSystem::setupVars()
     // SCSI controllers
     QStringList scsiControllers;
     static auto scsi_match = QRegularExpression("scsicard_\\d", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : storage_config.keys()) {
+    for (const auto &key : sortedKeys(storage_config)) {
         if (key.contains(scsi_match)) {
             auto device_number      = key.split("_").at(1);
             auto scsi_internal_name = QString(storage_config[key]);
@@ -1073,7 +1085,7 @@ VMManagerSystem::setupVars()
     QStringList storageControllers;
     static auto fdc_match = QRegularExpression("fdc(_\\d)?", QRegularExpression::CaseInsensitiveOption); // futureproofing
     static auto hdc_match = QRegularExpression("hdc(_\\d)?", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : storage_config.keys()) {
+    for (const auto &key : sortedKeys(storage_config)) {
         if (key.contains(fdc_match)) {
             QString device_number;
             if (!key.contains('_'))
@@ -1137,7 +1149,7 @@ VMManagerSystem::setupVars()
     // Audio
     QStringList sndCards;
     static auto sndcard_match = QRegularExpression("sndcard\\d?", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : audio_config.keys()) {
+    for (const auto &key : sortedKeys(audio_config)) {
         if (key.contains(sndcard_match)) {
             auto device_number = key.right(1);
             if (device_number == "d") // card #1 has no number
@@ -1182,7 +1194,7 @@ VMManagerSystem::setupVars()
     // Network
     QStringList nicList;
     static auto nic_match = QRegularExpression("net_\\d\\d_card", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : network_config.keys()) {
+    for (const auto &key : sortedKeys(network_config)) {
         if (key.contains(nic_match)) {
             auto device_number     = key.split("_").at(1);
             auto nic_internal_name = QString(network_config[key]);
@@ -1266,7 +1278,7 @@ VMManagerSystem::setupVars()
     // By default lpt 1 is enabled unless otherwise specified
     static auto lpt_match   = QRegularExpression("lpt\\d_enabled", QRegularExpression::CaseInsensitiveOption);
     QList<bool> lpt_enabled = { true, false, false, false };
-    for (const auto &key : ports_config.keys()) {
+    for (const auto &key : sortedKeys(ports_config)) {
         if (key.contains(serial_match)) {
             if (auto serial_dev = key.split("_").at(0); !serial_dev.isEmpty()) {
                 auto serial_num = serial_dev.at(serial_dev.size() - 1);
@@ -1346,7 +1358,7 @@ VMManagerSystem::setupVars()
     // ISA RAM
     QStringList IsaMemCards;
     static auto isamem_match = QRegularExpression("isamem\\d_type", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : other_config.keys()) {
+    for (const auto &key : sortedKeys(other_config)) {
         if (key.contains(isamem_match)) {
             auto device_number        = QString("%1").arg(key.split("_").at(0).right(1).toInt() + 1);
             auto isamem_internal_name = QString(other_config[key]);
@@ -1362,7 +1374,7 @@ VMManagerSystem::setupVars()
     // ISA ROM
     QStringList IsaRomCards;
     static auto isarom_match = QRegularExpression("isarom\\d_type", QRegularExpression::CaseInsensitiveOption);
-    for (const auto &key : other_config.keys()) {
+    for (const auto &key : sortedKeys(other_config)) {
         if (key.contains(isarom_match)) {
             auto device_number        = QString("%1").arg(key.split("_").at(0).right(1).toInt() + 1);
             auto isarom_internal_name = QString(other_config[key]);
@@ -1438,6 +1450,10 @@ VMManagerSystem::setProcessEnvVars()
     QProcessEnvironment env          = QProcessEnvironment::systemEnvironment();
     QString             env_var_name = (socket_server_type == VMManagerServerSocket::ServerType::Standard) ? "VMM_BEIGE_SOCKET" : "BEIGE_MANAGER_SOCKET";
     env.insert(env_var_name, socket_server->getSocketPath());
+#ifdef HAS_COLOR_SCHEME_HINT
+    /* Beige: for a machine with no light or dark choice of its own */
+    env.insert(util::managerColorSchemeVariable, QString::number(color_scheme));
+#endif
     process->setProcessEnvironment(env);
 }
 
@@ -1473,7 +1489,8 @@ VMManagerSystem::getDisplayValue(VMManager::Display::Name key)
 void
 VMManagerSystem::sendGlobalConfigurationChanged()
 {
-    socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged);
+    socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged,
+                                     QJsonObject { { "color_scheme", color_scheme } });
 }
 
 void

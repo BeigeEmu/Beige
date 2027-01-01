@@ -79,6 +79,7 @@ private:
 
     int machineId = 0;
     int videoCard[GFXCARD_MAX]{};
+    class FittedRows *addOns = nullptr; /* Beige */
     QComboBox *videoSelectors[GFXCARD_MAX];
     QPushButton *videoConfigureButtons[GFXCARD_MAX];
     SettingsCompleter *videoCompleters[GFXCARD_MAX];

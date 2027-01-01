@@ -36,6 +36,7 @@
 #include <QStyleFactory>
 #include "qt_styleoverride.hpp"
 #include "qt_util.hpp"
+#include "qt_vmmanager_theme.hpp"
 
 #ifdef Q_OS_WINDOWS
 #    include <windows.h>
@@ -129,10 +130,22 @@ setupFormLayout(QFormLayout *layout)
 }
 
 #ifdef HAS_COLOR_SCHEME_HINT
+int
+managerColorScheme(void)
+{
+    bool      ok     = false;
+    const int scheme = qEnvironmentVariableIntValue(managerColorSchemeVariable, &ok);
+
+    return (ok && (scheme >= 0) && (scheme <= 2)) ? scheme : -1;
+}
+
 void
 applyColorScheme(void)
 {
-    switch (color_scheme) {
+    /* Beige: a machine with no choice of its own looks as its VM Manager does */
+    const int scheme = color_scheme ? color_scheme : qMax(0, managerColorScheme());
+
+    switch (scheme) {
         case 1:
             QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
             break;
@@ -176,28 +189,50 @@ neutralDarkAccent(const QStyle *style)
     return !name.compare("fusion", Qt::CaseInsensitive) || !name.compare("windows", Qt::CaseInsensitive);
 }
 
-/* Replaces the accent color of alternating rows with a neutral one where needed */
+#endif
+
+/* Beige: the program's accent instead of the system's, in every style and window; and
+   a neutral color for alternating rows where the accent would tint them */
 static void
 applyPaletteOverrides(void)
 {
-    static bool overridden = false;
+    /* Off the system's palette, not the last one set here */
+    qApp->setPalette(QPalette());
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const auto scheme = QGuiApplication::styleHints()->colorScheme();
+#    ifdef Q_OS_WINDOWS
+    /* A high contrast theme reports no color scheme: its colors stay */
+    if (scheme == Qt::ColorScheme::Unknown)
+        return;
+#    endif
+    const bool dark = (scheme == Qt::ColorScheme::Unknown) ? Workbench::isDark(qApp->palette())
+                                                           : (scheme == Qt::ColorScheme::Dark);
+#else
+    const bool dark = Workbench::isDark(qApp->palette());
+#endif
+    /* Only the roles set here are overridden, the rest keeps following the system */
+    QPalette     palette;
+    const QColor fill = Workbench::accentFill(dark);
+
+    for (const auto group : { QPalette::Active, QPalette::Inactive }) {
+        palette.setColor(group, QPalette::Highlight, fill);
+        palette.setColor(group, QPalette::HighlightedText, dark ? Workbench::ink() : QColor(Qt::white));
+        palette.setColor(group, QPalette::Link, fill);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        palette.setColor(group, QPalette::Accent, fill);
+#endif
+    }
+
+#ifdef NEUTRAL_DARK_ACCENT
     const auto  *proxy = qobject_cast<QProxyStyle *>(qApp->style());
     const QStyle *base = (proxy != nullptr) ? proxy->baseStyle() : qApp->style();
 
-    if (neutralDarkAccent(base)) {
-        /* Only the roles set here are overridden, the rest keeps following the system */
-        QPalette palette;
+    if (neutralDarkAccent(base))
         palette.setColor(QPalette::AlternateBase, qApp->palette().color(QPalette::Base).lighter(115));
-        qApp->setPalette(palette);
-        overridden = true;
-    } else if (overridden) {
-        /* An empty palette brings back the system one */
-        qApp->setPalette(QPalette());
-        overridden = false;
-    }
-}
 #endif
+    qApp->setPalette(palette);
+}
 
 /* Returns the style to use, empty for the default one of the platform */
 static QString
@@ -255,9 +290,7 @@ applyStyle(void)
         appliedName = name;
     }
 
-#ifdef NEUTRAL_DARK_ACCENT
     applyPaletteOverrides();
-#endif
 }
 
 #ifdef Q_OS_WINDOWS

@@ -29,7 +29,7 @@
    <item>
     <widget class="QLabel" name="labelSystemDir">
      <property name="text">
-      <string>System Directory:</string>
+      <string>Machines folder:</string>
      </property>
     </widget>
    </item>

@@ -25,7 +25,7 @@ public:
 private:
     Ui::PreferencesEmulator *ui;
 
-    class QCheckBox *hideSoundCanvas = nullptr; /* Beige */
+    class QCheckBox *showSoundCanvas = nullptr; /* Beige */
 };
 
 #endif // QT_PREFERENCESEMULATOR_HPP

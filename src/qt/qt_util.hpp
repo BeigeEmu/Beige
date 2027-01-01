@@ -37,6 +37,10 @@ void     copyImageToClipboard(const QImage &image);
 #    define HAS_COLOR_SCHEME_HINT
 /* Applies the configured color scheme */
 void applyColorScheme(void);
+/* Beige: the VM Manager hands its own color scheme (0 as the system, 1 light, 2 dark) to
+   the machines it starts in this environment variable; -1 when no manager did */
+constexpr char managerColorSchemeVariable[] = "BEIGE_MANAGER_COLOR_SCHEME";
+int            managerColorScheme(void);
 #endif
 /* Applies the configured Qt style, falling back to the default one. With the default
    style on Windows, Fusion stands in for the windowsvista style in dark mode. */

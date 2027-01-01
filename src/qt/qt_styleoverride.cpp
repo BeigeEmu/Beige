@@ -225,6 +225,21 @@ StyleOverride::drawControl(ControlElement element, const QStyleOption *option, Q
         return;
     }
 
+    /* Lists with rows in two shades get the accent as the selection's fill from
+       the windows11 style, but the text stays in the color for the list */
+    if ((element == CE_ItemViewItem) && isWindows11Style() && !isHighContrast()
+        && option->state.testAnyFlags(State_Selected | State_MouseOver)) {
+        const auto *view = qobject_cast<const QAbstractItemView *>(widget);
+        const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option);
+        if (view && item && view->alternatingRowColors()) {
+            QStyleOptionViewItem filled(*item);
+            for (const auto group : { QPalette::Active, QPalette::Inactive })
+                filled.palette.setColor(group, QPalette::Text, filled.palette.color(group, QPalette::HighlightedText));
+            QProxyStyle::drawControl(element, &filled, painter, widget);
+            return;
+        }
+    }
+
     QProxyStyle::drawControl(element, option, painter, widget);
 }
 

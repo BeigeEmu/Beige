@@ -19,9 +19,11 @@
 #include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QTextStream>
 #include <QWidget>
 
+#include "qt_lineicon.hpp"
 #include "qt_vmmanager_theme.hpp"
 #include "qt_vmmanager_workbench.hpp"
 
@@ -288,7 +290,7 @@ WbScreenshot::WbScreenshot(QWidget *parent)
 
     startButton = new QPushButton(tr("Start"), this);
     startButton->setCursor(Qt::PointingHandCursor);
-    startButton->setIcon(QIcon(":/menuicons/qt/icons/run.ico"));
+    startButton->setIcon(lineIcon(LineIcon::Play));
     startButton->hide();
     connect(startButton, &QPushButton::clicked, this, &WbScreenshot::startClicked);
 }
@@ -429,8 +431,79 @@ WbHwReport::read(const QString &path)
     return r;
 }
 
-QIcon
-wbIcon(const QString &resource)
+namespace {
+
+struct Family {
+    const char *group; /* VMManagerSystem::cpuFamilyGroupFor() */
+    const char *tag;
+    QRgb        darkFace, darkText;
+    QRgb        lightFace, lightText;
+};
+
+const Family families[] = {
+    { "8086 / 8088",       "8088", 0x3A3A3A, 0xD0D0D0, 0xE6E6E6, 0x444444 },
+    { "286",               "286",  0x4A3A1C, 0xF0C674, 0xF6E8C8, 0x6D4C08 },
+    { "386",               "386",  0x24402F, 0x9ADBB4, 0xD5EEDF, 0x17603A },
+    { "486 / 5x86",        "486",  0x1D3350, 0x9CC7FF, 0xD8E7FB, 0x1C4B8A },
+    { "Pentium / MMX",     "P5",   0x33294F, 0xC9B8FF, 0xE5DFFA, 0x4A3594 },
+    { "Pentium Pro",       "PPro", 0x44264A, 0xE9A9F2, 0xF5DCF8, 0x722C7E },
+    { "Pentium II",        "P II", 0x4A2A22, 0xF2A08A, 0xFADFD7, 0x8C3620 },
+    { "Pentium III",       "P III", 0x1F3F42, 0x8FD8DC, 0xD3EEF0, 0x145A60 },
+    { "Pentium 4",         "P4",   0x4A2336, 0xF59CC0, 0xFBDCE8, 0x8A2453 },
+    { "AMD K5 / K6",       "K6",   0x1E4038, 0x86DCC4, 0xD0EFE6, 0x0F5C49 },
+    { "Cyrix 6x86 / MII",  "6x86", 0x3B4020, 0xD3DC8A, 0xECF0CF, 0x545C10 },
+    { "IDT WinChip",       "C6",   0x2B3550, 0xB0BEF0, 0xDEE4FA, 0x35457F },
+    { "Rise mP6",          "mP6",  0x402B3A, 0xE0AECB, 0xF4DFEB, 0x74385A },
+    { "VIA C3",            "C3",   0x40301F, 0xE6B98A, 0xF4E3D1, 0x6F4518 },
+};
+
+}
+
+void
+wbPaintBadge(QPainter *painter, const QRectF &rect, const QString &iconFile, const QString &family, const QPalette &palette,
+             const QFont &font)
 {
-    return QIcon(resource);
+    const qreal  radius = rect.width() * 0.23;
+    QPainterPath face;
+    face.addRoundedRect(rect, radius, radius);
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    if (!iconFile.isEmpty()) {
+        const QPixmap pm(iconFile);
+        if (!pm.isNull()) {
+            const int side = qRound(rect.width() * 0.66);
+            painter->fillPath(face, Workbench::mix(palette.color(QPalette::Text), palette.color(QPalette::Base), 0.08));
+            QIcon(pm).paint(painter, QRect(qRound(rect.center().x() - side / 2.0), qRound(rect.center().y() - side / 2.0), side, side));
+            painter->restore();
+            return;
+        }
+    }
+
+    const bool dark = Workbench::isDark(palette);
+    QString    tag;
+    QColor     back = Workbench::mix(palette.color(QPalette::Text), palette.color(QPalette::Base), 0.10);
+    QColor     text = Workbench::muted(palette);
+    for (const auto &f : families) {
+        if (family == QLatin1String(f.group)) {
+            tag  = QLatin1String(f.tag);
+            back = QColor(dark ? f.darkFace : f.lightFace);
+            text = QColor(dark ? f.darkText : f.lightText);
+            break;
+        }
+    }
+    /* A processor outside the table: its maker's first letters */
+    if (tag.isEmpty())
+        tag = family.left(3).trimmed();
+
+    painter->fillPath(face, back);
+    QFont f(font);
+    f.setBold(true);
+    f.setPixelSize(qMax(8, qRound(rect.width() * 0.32)));
+    while ((f.pixelSize() > 8) && (QFontMetricsF(f).horizontalAdvance(tag) > rect.width() - 6))
+        f.setPixelSize(f.pixelSize() - 1);
+    painter->setFont(f);
+    painter->setPen(text);
+    painter->drawText(rect, Qt::AlignCenter, tag);
+    painter->restore();
 }

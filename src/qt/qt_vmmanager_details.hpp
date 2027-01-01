@@ -71,6 +71,10 @@ private:
     QLabel      *subLabel;
     QPushButton *primaryButton;
     QPushButton *configureButton;
+    QPushButton *pauseButton;
+    QPushButton *resetButton;
+    QPushButton *stopButton;
+    QWidget     *actionRow;
     QToolButton *moreButton;
 
     /* Tabs */
@@ -79,8 +83,10 @@ private:
 
     /* Overview */
     WbScreenshot *screenshot;
-    QGridLayout  *tileGrid;
-    QGridLayout  *cardGrid;
+    QVBoxLayout  *factsList;
+    QLabel       *uptimeLabel = nullptr;
+    QLabel       *drivesTitle;
+    QGridLayout  *driveGrid;
 
     /* Hardware */
     QVBoxLayout *componentsList;
@@ -98,8 +104,11 @@ private:
     QWidget        *buildHardware();
     void            updateConfig(VMManagerSystem *passed_sysconfig);
     void            updateScreenshots(VMManagerSystem *passed_sysconfig);
-    void            updateTiles();
-    void            updateCards();
+    void            updateFacts();
+    void            updateUptime();
+    QString         uptimeText() const;
+    void            updateDrives();
+    void            fitHeader();
     void            updateHardware();
     void            updateLog();
     void            primaryClicked();
@@ -113,6 +122,7 @@ private slots:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 };
 
 #endif // QT_VMMANAGER_DETAILS_H

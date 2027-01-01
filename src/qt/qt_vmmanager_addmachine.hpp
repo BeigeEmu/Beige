@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QWizard>
@@ -37,7 +38,13 @@ public:
         Page_Conclusion
     };
 
-    explicit VMManagerAddMachine(QWidget *parent = nullptr);
+    /* Beige: New machine, or Add existing */
+    enum class Kind {
+        New,
+        Existing
+    };
+
+    explicit VMManagerAddMachine(Kind kind, QWidget *parent = nullptr);
 };
 
 class IntroPage : public QWizardPage {
@@ -45,12 +52,15 @@ class IntroPage : public QWizardPage {
 
 public:
     explicit IntroPage(QWidget *parent = nullptr);
-    [[nodiscard]] int nextId() const override;
+    [[nodiscard]] int  nextId() const override;
+    [[nodiscard]] bool isComplete() const override;
 
 private:
     QLabel       *topLabel;
-    QRadioButton *newConfigRadioButton;
-    QRadioButton *existingConfigRadioButton;
+    QRadioButton *folderRadioButton;
+    QRadioButton *configRadioButton;
+    QLineEdit    *folder;
+    QPushButton  *browseButton;
 };
 
 class WithExistingConfigPage final : public QWizardPage {

@@ -27,65 +27,101 @@
     <number>0</number>
    </property>
    <item>
-    <widget class="QCheckBox" name="openDirUsrPath">
-     <property name="toolTip">
-      <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;When selecting media images (CD-ROM, floppy, etc.) the open dialog will start in the same directory as the Beige configuration file. This setting will likely only make a difference on macOS.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+    <widget class="QGroupBox" name="groupBoxPausing">
+     <property name="title">
+      <string>Pausing</string>
      </property>
-     <property name="text">
-      <string>Select media images from program working directory</string>
-     </property>
+     <layout class="QVBoxLayout" name="verticalLayoutPausing">
+      <item>
+       <widget class="QCheckBox" name="checkBoxAutoPause">
+        <property name="text">
+         <string>Auto-pause on focus loss</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="checkBoxAutoDialogPause">
+        <property name="text">
+         <string>Auto-pause on dialog boxes</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
-    <widget class="QCheckBox" name="checkBoxAutoPause">
-     <property name="text">
-      <string>Auto-pause on focus loss</string>
+    <widget class="QGroupBox" name="groupBoxConfirmations">
+     <property name="title">
+      <string>Confirmations</string>
      </property>
+     <layout class="QVBoxLayout" name="verticalLayoutConfirmations">
+      <item>
+       <widget class="QCheckBox" name="checkBoxConfirmSave">
+        <property name="text">
+         <string>Ask for confirmation before saving settings</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="checkBoxConfirmExit">
+        <property name="text">
+         <string>Ask for confirmation before quitting</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="checkBoxConfirmHardReset">
+        <property name="text">
+         <string>Ask for confirmation before hard resetting</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
-    <widget class="QCheckBox" name="checkBoxAutoDialogPause">
-     <property name="text">
-      <string>Auto-pause on dialog boxes</string>
+    <widget class="QGroupBox" name="groupBoxFiles">
+     <property name="title">
+      <string>Files</string>
      </property>
+     <layout class="QVBoxLayout" name="verticalLayoutFiles">
+      <item>
+       <widget class="QCheckBox" name="openDirUsrPath">
+        <property name="toolTip">
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;When selecting media images (CD-ROM, floppy, etc.) the open dialog will start in the same directory as the Beige configuration file. This setting will likely only make a difference on macOS.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+        </property>
+        <property name="text">
+         <string>Select media images from program working directory</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="checkBoxCHDPrecache">
+        <property name="text">
+         <string>Precache CHD files into memory</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
-    <widget class="QCheckBox" name="checkBoxConfirmSave">
-     <property name="text">
-      <string>Ask for confirmation before saving settings</string>
+    <widget class="QGroupBox" name="groupBoxStartup">
+     <property name="title">
+      <string>Startup</string>
      </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="checkBoxConfirmExit">
-     <property name="text">
-      <string>Ask for confirmation before quitting</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="checkBoxConfirmHardReset">
-     <property name="text">
-      <string>Ask for confirmation before hard resetting</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="checkBoxCHDPrecache">
-     <property name="text">
-      <string>Precache CHD files into memory</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="checkBoxDisableVMM">
-     <property name="toolTip">
-      <string>When checked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started.</string>
-     </property>
-     <property name="text">
-      <string>Disable the VM Manager</string>
-     </property>
+     <layout class="QVBoxLayout" name="verticalLayoutStartup">
+      <item>
+       <widget class="QCheckBox" name="checkBoxUseVMM">
+        <property name="toolTip">
+         <string>When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started.</string>
+        </property>
+        <property name="text">
+         <string>Use the VM Manager</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
