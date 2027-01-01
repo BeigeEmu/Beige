@@ -43,7 +43,12 @@ extern "C" {
 #include "qt_util.hpp"
 
 #include "qt_settingsstoragecontrollers.hpp"
+#include <QComboBox>
+#include <QGridLayout>
+#include <QLabel>
+#include <QPushButton>
 #include "ui_qt_settingsstoragecontrollers.h"
+#include "qt_fittedrows.hpp"
 
 SettingsStorageControllers::SettingsStorageControllers(QWidget *parent)
     : QWidget(parent)
@@ -76,6 +81,26 @@ SettingsStorageControllers::SettingsStorageControllers(QWidget *parent)
     ui->checkBoxIDETurbo->setChecked(ide_turbo > 0);
 
     ui->checkBoxCassette->setChecked(cassette_enable > 0);
+
+    /* Beige: only the cards there are, and a link for the next one */
+    auto *hdcs = new FittedRows(tr("Add a hard disk controller"), ui->groupBoxHD);
+    for (int i = 1; i <= HDC_MAX; i++)
+        hdcs->addCombo({ findChild<QLabel *>(QString("labelHD%1").arg(i)), findChild<QComboBox *>(QString("comboBoxHD%1").arg(i)),
+                          findChild<QPushButton *>(QString("pushButtonHD%1").arg(i)) },
+                        findChild<QComboBox *>(QString("comboBoxHD%1").arg(i)));
+    hdcs->insertLink(ui->gridLayoutHD, HDC_MAX);
+
+    /* Beige: only the cards there are, and a link for the next one */
+    auto *scsi = new FittedRows(tr("Add a SCSI controller"), ui->tabSCSIControllers);
+    for (int i = 1; i <= SCSI_CARD_MAX; i++)
+        scsi->addCombo({ findChild<QLabel *>(QString("labelSCSI%1").arg(i)), findChild<QComboBox *>(QString("comboBoxSCSI%1").arg(i)),
+                          findChild<QPushButton *>(QString("pushButtonSCSI%1").arg(i)) },
+                        findChild<QComboBox *>(QString("comboBoxSCSI%1").arg(i)));
+    scsi->insertLink(ui->gridLayoutSCSI, SCSI_CARD_MAX);
+
+    auto *cd = new FittedRows(tr("Add a CD-ROM controller"), ui->widget);
+    cd->addCombo({ ui->labelCDInterface, ui->comboBoxCDInterface, ui->pushButtonCDInterface }, ui->comboBoxCDInterface);
+    cd->insertLink(ui->gridLayout, 2);
 
     onCurrentMachineChanged(machine);
 }
@@ -230,9 +255,6 @@ SettingsStorageControllers::onCurrentMachineChanged(int machineId)
     ui->comboBoxFD->setCurrentIndex(selectedRow);
 
     /*CD interface controller config*/
-    ui->labelCDInterface->setVisible(true);
-    ui->comboBoxCDInterface->setVisible(true);
-    ui->pushButtonCDInterface->setVisible(true);
 
     model       = ui->comboBoxCDInterface->model();
     removeRows  = model->rowCount();

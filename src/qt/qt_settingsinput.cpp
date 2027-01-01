@@ -88,7 +88,7 @@ SettingsInput::SettingsInput(QWidget *parent)
     }
 
     /* Beige: under the keyboard and mouse, in red, a USB one that is not
-       connected to a port yet (Settings > Ports > USB). */
+       connected to a port yet (Settings > USB). */
     labelUsbNote = new QLabel(this);
     labelUsbNote->setWordWrap(true);
     labelUsbNote->setStyleSheet("QLabel { color: #c00000; }");
@@ -476,12 +476,12 @@ SettingsInput::refreshUsbNote()
     if (Settings::settings == nullptr)
         return;
     if (usbKeyboard() && (Settings::settings->currentUsbAssigned("keyboard") < 0))
-        lines << tr("The USB keyboard is not connected to a USB port: it stays unplugged until you connect it in Ports > USB.");
+        lines << tr("The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page.");
     if (usbMouse() && (Settings::settings->currentUsbAssigned("mouse") < 0))
-        lines << tr("The USB mouse is not connected to a USB port: it stays unplugged until you connect it in Ports > USB.");
+        lines << tr("The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page.");
     for (int i = 0; i < usbGamepads(); i++) {
         if (JOYSTICK_PRESENT(0, i) && (Settings::settings->currentUsbAssigned(QString("gamepad%1").arg(i + 1).toUtf8().constData()) < 0))
-            lines << tr("USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it in Ports > USB.").arg(i + 1);
+            lines << tr("USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page.").arg(i + 1);
     }
     labelUsbNote->setText(lines.join("\n"));
     labelUsbNote->setVisible(!lines.isEmpty());

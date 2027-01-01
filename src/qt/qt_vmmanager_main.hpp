@@ -76,8 +76,11 @@ public slots:
     void screenshotButtonPressed() const;
     /* Beige: adds a machine folder from elsewhere (copied into the machines folder) */
     void addExistingMachine();
+    /* Beige: the selected machine's actions, in the menu given */
+    void fillMachineMenu(class QMenu *menu);
     void searchSystems(const QString &text) const;
     void newMachineWizard();
+    void addFromWizard(const class VMManagerAddMachine &wizard);
     void updateGlobalSettings();
     void deleteSystem(VMManagerSystem *sysconfig);
     void addNewSystem(const QString &name, const QString &dir, const QString &displayName = QString(), const QString &configFile = {});

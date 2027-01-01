@@ -9,7 +9,8 @@
  *          Beige VM manager details module: the Workbench's right side.
  *          The header names the machine, its board and folder, with its
  *          main action (Start, Resume or Show window), Configure and a menu
- *          of the rest. Overview has its screen, four figures and six cards;
+ *          of the rest. Overview has its screen, the facts beside it and a
+ *          card for each drive;
  *          Hardware its components and which card sits in which slot, from
  *          the report the machine writes at each hard reset (hwreport.c);
  *          Notes and Log what they say.
@@ -30,6 +31,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -38,6 +40,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "qt_lineicon.hpp"
 #include "qt_preferences.hpp"
 #include "qt_util.hpp"
 #include "qt_vmmanager_details.hpp"
@@ -77,7 +80,13 @@ void
 setMuted(QLabel *l, qreal scale = 1.0)
 {
     QPalette p = l->palette();
-    p.setColor(QPalette::WindowText, Workbench::muted(QApplication::palette()));
+    /* By group: GTK's themes dim the text of a window that isn't active */
+    QPalette app = QApplication::palette();
+    for (const auto group : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+        app.setCurrentColorGroup(group);
+        app.setColor(group, QPalette::Text, app.color(group, QPalette::WindowText));
+        p.setColor(group, QPalette::WindowText, Workbench::muted(app));
+    }
     l->setPalette(p);
     if (scale != 1.0) {
         QFont f = l->font();
@@ -112,6 +121,28 @@ parts(const QString &value)
             list << p.trimmed();
     }
     return list;
+}
+
+/* "[PCI] S3 Trio64V+": the name alone, its bus apart */
+QString
+withoutBus(const QString &name, QString *bus = nullptr)
+{
+    static const QRegularExpression prefix(QStringLiteral("^\\[([^\\]]*)\\]\\s*"));
+    const auto                      match = prefix.match(name);
+
+    if (!match.hasMatch())
+        return name;
+    if (bus)
+        *bus = match.captured(1);
+    return name.mid(match.capturedLength());
+}
+
+QStringList
+withoutBuses(QStringList names)
+{
+    for (auto &name : names)
+        name = withoutBus(name);
+    return names;
 }
 
 /* Slot pills: the bus's colour, readable in either scheme */
@@ -157,6 +188,8 @@ actionButton(const QString &text, const QIcon &icon = {})
     auto *b = new QPushButton(icon, text);
     b->setCursor(Qt::PointingHandCursor);
     b->setMinimumHeight(34);
+    b->setProperty("label", text);
+    b->setAccessibleName(text);
     return b;
 }
 
@@ -256,6 +289,7 @@ VMManagerDetails::VMManagerDetails(QWidget *parent)
     logLayout->setContentsMargins(0, 18, 0, 18);
     logView = new QPlainTextEdit;
     logView->setReadOnly(true);
+    logView->setPlaceholderText(tr("Nothing yet: starts, stops and status changes of this machine show here while the manager runs."));
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     logView->setFont(mono);
     logLayout->addWidget(logView);
@@ -265,11 +299,9 @@ VMManagerDetails::VMManagerDetails(QWidget *parent)
 
     uptimeTimer = new QTimer(this);
     uptimeTimer->setInterval(5 * 1000);
-    connect(uptimeTimer, &QTimer::timeout, this, &VMManagerDetails::updateTiles);
+    connect(uptimeTimer, &QTimer::timeout, this, &VMManagerDetails::updateUptime);
     uptimeTimer->start();
 
-    tileGrid->setColumnStretch(0, 1);
-    tileGrid->setColumnStretch(1, 1);
     applyColors();
     reset();
 }
@@ -306,51 +338,82 @@ VMManagerDetails::buildHeader(QVBoxLayout *layout)
     titles->addWidget(subLabel);
     row->addLayout(titles, 1);
 
+    actionRow     = new QWidget;
+    auto *buttons = new QHBoxLayout(actionRow);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(8);
     primaryButton = actionButton(tr("Start"));
     connect(primaryButton, &QPushButton::clicked, this, &VMManagerDetails::primaryClicked);
-    configureButton = actionButton(tr("Configure"), QIcon(":/settings/qt/icons/settings.ico"));
+    configureButton = actionButton(tr("Configure"), lineIcon(LineIcon::Sliders));
     connect(configureButton, &QPushButton::clicked, this, [this] { sysconfig->launchSettings(); });
+    pauseButton = actionButton(tr("Pause"), lineIcon(LineIcon::Pause));
+    connect(pauseButton, &QPushButton::clicked, this, [this] { sysconfig->pauseButtonPressed(); });
+    resetButton = actionButton(tr("Reset"), lineIcon(LineIcon::Reset));
+    resetButton->setToolTip(tr("Hard reset"));
+    connect(resetButton, &QPushButton::clicked, this, [this] { sysconfig->restartButtonPressed(); });
+    stopButton = actionButton(tr("Shut down"), lineIcon(LineIcon::Power));
+    stopButton->setToolTip(tr("Force shutdown"));
+    connect(stopButton, &QPushButton::clicked, this, [this] { sysconfig->shutdownForceButtonPressed(); });
     moreButton = new QToolButton;
     moreButton->setText(QString::fromUtf8("\u22ef"));
     moreButton->setToolTip(tr("More actions"));
+    moreButton->setAccessibleName(tr("More actions"));
     moreButton->setMinimumSize(34, 34);
     moreButton->setPopupMode(QToolButton::InstantPopup);
     moreButton->setCursor(Qt::PointingHandCursor);
-    moreButton->setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }");
 
+    /* The machine's whole menu, the same as in the menu bar and the list */
     auto *menu = new QMenu(moreButton);
-    auto *aReset  = menu->addAction(QIcon(":/menuicons/qt/icons/hard_reset.ico"), tr("&Hard reset"));
-    auto *aStop   = menu->addAction(QIcon(":/menuicons/qt/icons/stop.ico"), tr("&Force shutdown"));
-    auto *aCad    = menu->addAction(QIcon(":/menuicons/qt/icons/send_cad.ico"), tr("&Ctrl+Alt+Del"));
-    auto *aShot   = menu->addAction(QIcon(":/menuicons/qt/icons/take_screenshot.ico"), tr("Take &screenshot"));
-    menu->addSeparator();
-    auto *aFolder = menu->addAction(tr("&Open folder…"));
-    auto *aShots  = menu->addAction(tr("Open screenshots &folder…"));
-    connect(aReset, &QAction::triggered, this, [this] { sysconfig->restartButtonPressed(); });
-    connect(aStop, &QAction::triggered, this, [this] { sysconfig->shutdownForceButtonPressed(); });
-    connect(aCad, &QAction::triggered, this, [this] { sysconfig->cadButtonPressed(); });
-    connect(aShot, &QAction::triggered, this, [this] { sysconfig->screenshotButtonPressed(); });
-    const auto openDir = [](const QString &path) {
-        QDir dir(path);
-        if (!dir.exists())
-            dir.mkpath(".");
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir.canonicalPath()));
-    };
-    connect(aFolder, &QAction::triggered, this, [this, openDir] { openDir(sysconfig->config_dir); });
-    connect(aShots, &QAction::triggered, this, [this, openDir] { openDir(sysconfig->config_dir + "/screenshots/"); });
-    connect(menu, &QMenu::aboutToShow, this, [this, aReset, aStop, aCad, aShot] {
-        const bool running = (sysconfig->process->state() == QProcess::Running) && !sysconfig->window_obscured;
-        aReset->setEnabled(running);
-        aStop->setEnabled(running);
-        aCad->setEnabled(running);
-        aShot->setEnabled(running);
-    });
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] { emit machineMenuRequested(menu); });
     moreButton->setMenu(menu);
 
-    row->addWidget(primaryButton, 0, Qt::AlignTop);
-    row->addWidget(configureButton, 0, Qt::AlignTop);
-    row->addWidget(moreButton, 0, Qt::AlignTop);
+    for (QWidget *w : std::initializer_list<QWidget *> { primaryButton, pauseButton, resetButton, stopButton, configureButton, moreButton })
+        buttons->addWidget(w);
+    /* Narrower than its buttons' text it may get: fitHeader() leaves their icons */
+    actionRow->setMinimumWidth(1);
+    row->addWidget(actionRow, 0, Qt::AlignTop);
     layout->addLayout(row);
+}
+
+/* The buttons beside the name show their text while it fits, and their icons
+   alone when the pane is too narrow for it */
+void
+VMManagerDetails::fitHeader()
+{
+    const QList<QPushButton *> buttons = { primaryButton, pauseButton, resetButton, stopButton, configureButton };
+    const int                  spacing = actionRow->layout()->spacing();
+    int                        full    = moreButton->sizeHint().width();
+
+    for (auto *b : buttons) {
+        b->setText(b->property("label").toString());
+        b->setAccessibleName(b->text());
+        if (!b->isHidden())
+            full += b->sizeHint().width() + spacing;
+    }
+    const int  title  = qMin(360, qMax(nameLabel->sizeHint().width() + statusPill->sizeHint().width() + 12, 240));
+    const bool narrow = (width() > 0) && (full + title + iconLabel->width() + 2 * 16 + 2 * 26 > width());
+    if (narrow) {
+        full = moreButton->sizeHint().width();
+        for (auto *b : buttons) {
+            b->setText(QString());
+            if (!b->isHidden())
+                full += b->sizeHint().width() + spacing;
+        }
+    }
+    for (auto *b : buttons) {
+        if (b->toolTip().isEmpty() || b->property("ownTip").toBool()) {
+            b->setProperty("ownTip", true);
+            b->setToolTip(narrow ? b->property("label").toString() : QString());
+        }
+    }
+    actionRow->setMinimumWidth(full);
+}
+
+void
+VMManagerDetails::resizeEvent(QResizeEvent *event)
+{
+    VMManagerDetailsPane::resizeEvent(event);
+    fitHeader();
 }
 
 QWidget *
@@ -362,20 +425,26 @@ VMManagerDetails::buildOverview()
     v->setSpacing(16);
 
     auto *top = new QHBoxLayout;
-    top->setSpacing(16);
+    top->setSpacing(22);
     screenshot = new WbScreenshot;
     connect(screenshot, &WbScreenshot::startClicked, this, [this] { sysconfig->startButtonPressed(); });
-    top->addWidget(screenshot, 3, Qt::AlignTop);
-    tileGrid = new QGridLayout;
-    tileGrid->setSpacing(12);
-    top->addLayout(tileGrid, 2);
+    top->addWidget(screenshot, 1, Qt::AlignTop);
+    factsList = new QVBoxLayout;
+    factsList->setSpacing(0);
+    top->addLayout(factsList, 1);
     v->addLayout(top);
 
-    cardGrid = new QGridLayout;
-    cardGrid->setSpacing(12);
-    cardGrid->setColumnStretch(0, 1);
-    cardGrid->setColumnStretch(1, 1);
-    v->addLayout(cardGrid);
+    drivesTitle = new QLabel(tr("Drives"));
+    QFont f     = drivesTitle->font();
+    f.setWeight(QFont::DemiBold);
+    drivesTitle->setFont(f);
+    v->addSpacing(4);
+    v->addWidget(drivesTitle);
+    driveGrid = new QGridLayout;
+    driveGrid->setSpacing(12);
+    for (int i = 0; i < 3; i++)
+        driveGrid->setColumnStretch(i, 1);
+    v->addLayout(driveGrid);
     v->addStretch(1);
     return page;
 }
@@ -420,18 +489,6 @@ VMManagerDetails::buildHardware()
     setMuted(slotsNote, 0.92);
     sv->addWidget(slotsNote);
 
-    /* Legend */
-    auto *legend = new QHBoxLayout;
-    legend->setSpacing(6);
-    for (const char *bus : { "AGP", "PCI", "ISA", "EISA", "VLB", "Onboard" }) {
-        auto *pill = new WbPill;
-        pill->setText(QString(bus) == "Onboard" ? tr("Onboard") : QString(bus));
-        pillColors(pill, bus);
-        legend->addWidget(pill);
-    }
-    legend->addStretch(1);
-    sv->addSpacing(6);
-    sv->addLayout(legend);
     sv->addStretch(1);
     h->addWidget(slotCard, 1, Qt::AlignTop);
     return page;
@@ -453,12 +510,14 @@ VMManagerDetails::reset()
     primaryButton->setEnabled(false);
     configureButton->setEnabled(false);
     moreButton->setEnabled(false);
+    for (auto *b : { pauseButton, resetButton, stopButton })
+        b->hide();
     paintPrimary(primaryButton, Workbench::running());
     tabBar->setEnabled(false);
     screenshot->setScreen({}, WbScreenshot::Mode::Off, {});
     screenshot->startButton->hide();
-    clearLayout(tileGrid);
-    clearLayout(cardGrid);
+    clearLayout(factsList);
+    clearLayout(driveGrid);
     clearLayout(componentsList);
     clearLayout(slotsList);
     slotsSummary->clear();
@@ -507,7 +566,6 @@ VMManagerDetails::updateConfig(VMManagerSystem *passed_sysconfig)
 {
     sysconfig = passed_sysconfig;
 
-    /* The icon in a rounded badge */
     {
         const qreal dpr = devicePixelRatioF();
         QPixmap     badge(QSize(60, 60) * dpr);
@@ -515,18 +573,8 @@ VMManagerDetails::updateConfig(VMManagerSystem *passed_sysconfig)
         badge.fill(Qt::transparent);
         QPainter p(&badge);
         p.setRenderHint(QPainter::Antialiasing);
-        QPainterPath path;
-        path.addRoundedRect(QRectF(0.5, 0.5, 59, 59), 13, 13);
-        p.fillPath(path, Workbench::mix(palette().color(QPalette::Text), palette().color(QPalette::Base), 0.08));
-        p.setPen(Workbench::border(palette()));
-        p.drawPath(path);
-        QIcon icon(":/settings/qt/icons/Beige-gray.ico");
-        if (!sysconfig->icon.isEmpty()) {
-            const QPixmap pm(sysconfig->icon);
-            if (!pm.isNull())
-                icon = QIcon(pm);
-        }
-        icon.paint(&p, QRect(12, 12, 36, 36));
+        wbPaintBadge(&p, QRectF(0, 0, 60, 60), sysconfig->icon, sysconfig->cpuFamilyGroup, palette(), font());
+        p.end();
         iconLabel->setPixmap(badge);
     }
 
@@ -547,8 +595,8 @@ VMManagerDetails::updateConfig(VMManagerSystem *passed_sysconfig)
     subLabel->setToolTip(QDir::toNativeSeparators(sysconfig->config_dir));
 
     updateScreenshots(sysconfig);
-    updateTiles();
-    updateCards();
+    updateFacts();
+    updateDrives();
     updateHardware();
 }
 
@@ -573,144 +621,162 @@ VMManagerDetails::updateScreenshots(VMManagerSystem *passed_sysconfig)
     screenshot->startButton->setEnabled(!passed_sysconfig->window_obscured);
 }
 
-void
-VMManagerDetails::updateTiles()
+/* "1h 12m" while it runs, when it last ran otherwise */
+QString
+VMManagerDetails::uptimeText() const
 {
-    clearLayout(tileGrid);
-    if (!sysconfig->isValid())
-        return;
-
-    const bool active = sysconfig->getProcessStatus() != VMManagerSystem::ProcessStatus::Stopped;
-    struct Tile {
-        QString label;
-        QString value;
-        QString sub;
-    };
-    QList<Tile> tiles;
-    if (active)
-        tiles << Tile { tr("Uptime"), Workbench::uptime(sysconfig->startTime), tr("since %1").arg(sysconfig->startTime.toString("HH:mm")) };
-    else
-        tiles << Tile { tr("Last run"), Workbench::lastRun(sysconfig->timestamp()), QString() };
-    tiles << Tile { tr("Processor"), sysconfig->cpuShort, sysconfig->cpuFamilyGroup };
-    tiles << Tile { tr("Memory"), sysconfig->memShort, QString() };
-    /* The size is the tile's value already when there is one disk. */
-    QStringList disks = parts(value(VMManager::Display::Name::Disks));
-    if (!sysconfig->diskCount)
-        disks.clear();
-    for (int i = 0; i < qMin(disks.size(), sysconfig->diskModels.size()); i++) {
-        if (disks.size() == 1)
-            disks[i] = sysconfig->diskModels[i] + "\n" + disks[i].section('(', -1).chopped(1);
-        else
-            disks[i] += "\n" + sysconfig->diskModels[i];
-    }
-    tiles << Tile { tr("Disks"), sysconfig->diskCount ? Workbench::size(sysconfig->diskBytes) : tr("None"), disks.join("\n") };
-
-    for (int i = 0; i < tiles.size(); i++) {
-        auto *card = new WbCard;
-        auto *v    = new QVBoxLayout(card);
-        v->setContentsMargins(14, 12, 14, 12);
-        v->setSpacing(3);
-        auto *l = new QLabel(tiles[i].label);
-        setMuted(l, 0.9);
-        v->addWidget(l);
-        auto *val = new QLabel(tiles[i].value);
-        QFont f   = val->font();
-        f.setPointSizeF(f.pointSizeF() * 1.3);
-        f.setWeight(QFont::DemiBold);
-        val->setFont(f);
-        val->setWordWrap(true);
-        v->addWidget(val);
-        if (!tiles[i].sub.isEmpty()) {
-            auto *s = new QLabel(tiles[i].sub);
-            setMuted(s, 0.88);
-            s->setWordWrap(true);
-            v->addWidget(s);
-        }
-        v->addStretch(1);
-        tileGrid->addWidget(card, i / 2, i % 2);
-    }
+    if (sysconfig->getProcessStatus() != VMManagerSystem::ProcessStatus::Stopped)
+        return tr("%1, since %2").arg(Workbench::uptime(sysconfig->startTime), sysconfig->startTime.toString("HH:mm"));
+    return Workbench::hasRun(sysconfig->timestamp()) ? Workbench::lastRun(sysconfig->timestamp()) : tr("Never");
 }
 
 void
-VMManagerDetails::updateCards()
+VMManagerDetails::updateUptime()
 {
-    clearLayout(cardGrid);
+    if (uptimeLabel && sysconfig->isValid())
+        uptimeLabel->setText(uptimeText());
+}
+
+/* The facts beside the screen, each said once */
+void
+VMManagerDetails::updateFacts()
+{
+    clearLayout(factsList);
+    uptimeLabel = nullptr;
     if (!sysconfig->isValid())
         return;
 
     using N = VMManager::Display::Name;
-    struct Info {
-        QString icon;
-        QString label;
-        QString value;
-        QStringList sub;
-    };
-    QList<Info> cards;
 
-    cards << Info { "machine", tr("System"), sysconfig->machineName,
-                    { value(N::CPU), sysconfig->memShort } };
+    const auto addFact = [this](const QString &name, const QString &val, const QStringList &subs, bool last = false) {
+        auto *row = new QWidget;
+        auto *g   = new QGridLayout(row);
+        g->setContentsMargins(0, 8, 0, 8);
+        g->setHorizontalSpacing(14);
+        g->setVerticalSpacing(2);
+        auto *l = new QLabel(name);
+        setMuted(l);
+        l->setFixedWidth(qMax(96, l->fontMetrics().horizontalAdvance(name)));
+        g->addWidget(l, 0, 0, Qt::AlignTop);
+        auto *v = label(val);
+        v->setWordWrap(true);
+        g->addWidget(v, 0, 1);
+        if (!subs.isEmpty()) {
+            auto *s = label(subs.join("\n"));
+            setMuted(s, 0.9);
+            s->setWordWrap(true);
+            g->addWidget(s, 1, 1);
+        }
+        g->setColumnStretch(1, 1);
+        factsList->addWidget(row);
+        if (!last) {
+            auto *line = new QFrame;
+            line->setFixedHeight(1);
+            line->setAutoFillBackground(true);
+            QPalette p = line->palette();
+            p.setColor(QPalette::Window, Workbench::border(palette()));
+            line->setPalette(p);
+            factsList->addWidget(line);
+        }
+        return v;
+    };
+    /* A card with its bus, or with the others of its kind */
+    const auto addCards = [&addFact](const QString &name, QStringList cards, bool last = false) {
+        QString     bus;
+        QStringList sub;
+        const QString first = cards.isEmpty() ? tr("None") : withoutBus(cards.takeFirst(), &bus);
+        if (!bus.isEmpty() && cards.isEmpty())
+            sub << bus;
+        sub << withoutBuses(cards);
+        addFact(name, first, sub, last);
+    };
+
+    const bool active = sysconfig->getProcessStatus() != VMManagerSystem::ProcessStatus::Stopped;
+    uptimeLabel       = addFact(active ? tr("Uptime") : tr("Last run"), uptimeText(), {});
+    addFact(tr("Processor"), sysconfig->cpuShort, {});
+    addFact(tr("Memory"), sysconfig->memShort, {});
 
     auto video = parts(value(N::Video));
     if (!value(N::Voodoo).isEmpty())
         video << value(N::Voodoo);
     if (!value(N::VideoCapture).isEmpty())
         video << value(N::VideoCapture);
-    cards << Info { "display", tr("Display"), video.value(0, tr("None")), video.mid(1) };
-
-    auto storage = parts(value(N::StorageController)) + parts(value(N::SCSIController));
-    QStringList storageSub = parts(value(N::Disks));
-    storageSub << parts(value(N::CD)) << parts(value(N::MD));
-    cards << Info { "hard_disk", tr("Storage"), storage.isEmpty() ? tr("On-board controllers") : storage.first(),
-                    storage.mid(1) + storageSub };
+    addCards(tr("Video"), video);
 
     auto audio = parts(value(N::Audio));
-    QStringList audioSub = audio.mid(1);
-    if (!value(N::MidiOut).isEmpty())
-        audioSub << tr("MIDI: %1").arg(value(N::MidiOut));
-    cards << Info { "sound", tr("Audio"), audio.value(0, tr("None")), audioSub };
+    if (!value(N::MidiOut).isEmpty() && (value(N::MidiOut) != tr("None")))
+        audio << tr("MIDI: %1").arg(withoutBus(value(N::MidiOut)));
+    addCards(tr("Sound"), audio);
+    addCards(tr("Network"), parts(value(N::NIC)), true);
+    factsList->addStretch(1);
+}
 
-    auto nic = parts(value(N::NIC));
-    cards << Info { "network", tr("Network"), nic.value(0, tr("None")), nic.mid(1) };
+/* A card for each drive: what it is, then its kind, bus and size */
+void
+VMManagerDetails::updateDrives()
+{
+    clearLayout(driveGrid);
+    if (!sysconfig->isValid())
+        return;
 
-    QStringList input;
-    if (!value(N::Mouse).isEmpty())
-        input << value(N::Mouse);
-    if (!value(N::Joystick).isEmpty() && (value(N::Joystick) != tr("None")))
-        input << value(N::Joystick);
-    cards << Info { "input_devices", tr("Input"), value(N::Keyboard).isEmpty() ? tr("Keyboard") : value(N::Keyboard), input };
+    using N = VMManager::Display::Name;
+    struct Drive {
+        QString name;
+        QString about;
+    };
+    QList<Drive>  drives;
+    const QString dot = QString::fromUtf8(" \u00b7 ");
 
-    for (int i = 0; i < cards.size(); i++) {
+    /* "Disk 1: 4.0 GiB (IDE)" and the disk's model */
+    const auto disks = sysconfig->diskCount ? parts(value(N::Disks)) : QStringList();
+    for (int i = 0; i < disks.size(); i++) {
+        static const QRegularExpression form(QStringLiteral("([0-9.]+ \\S+) \\(([^)]*)\\)$"));
+        const auto                      m = form.match(disks[i]);
+        QStringList                     about { tr("Hard disk") };
+        if (m.hasMatch())
+            about << m.captured(2) << m.captured(1);
+        drives << Drive { sysconfig->diskModels.value(i, disks[i]), about.join(dot) };
+    }
+    /* "8x Beige DVD 5.00 (ATAPI)" */
+    const auto add = [&](N which, const QString &kind) {
+        for (const auto &text : parts(value(which))) {
+            const int   open = text.lastIndexOf(" (");
+            QStringList about { kind };
+            QString     name = text;
+            if ((open > 0) && text.endsWith(')')) {
+                about << text.mid(open + 2).chopped(1);
+                name = text.left(open);
+            }
+            drives << Drive { name.simplified(), about.join(dot) };
+        }
+    };
+    add(N::CD, tr("CD/DVD drive"));
+    int letter = 0;
+    for (const auto &text : parts(value(N::Floppy))) {
+        if (text != tr("None"))
+            drives << Drive { text, (letter < 2) ? tr("Floppy drive %1:").arg(QChar('A' + letter)) : tr("Floppy drive") };
+        letter++;
+    }
+    add(N::RDisk, tr("Removable disk"));
+    add(N::MO, tr("MO drive"));
+    add(N::Tape, tr("Tape drive"));
+    add(N::MD, tr("MD DATA drive"));
+
+    drivesTitle->setVisible(!drives.isEmpty());
+    for (int i = 0; i < drives.size(); i++) {
         auto *card = new WbCard;
         auto *v    = new QVBoxLayout(card);
-        v->setContentsMargins(16, 14, 16, 14);
-        v->setSpacing(4);
-        auto *head  = new QHBoxLayout;
-        head->setSpacing(7);
-        auto *icon  = new QLabel;
-        icon->setPixmap(QIcon(":/settings/qt/icons/" + cards[i].icon + ".ico").pixmap(16, 16));
-        head->addWidget(icon);
-        head->addWidget(heading(cards[i].label));
-        head->addStretch(1);
-        v->addLayout(head);
-        auto *val = label(cards[i].value);
-        QFont f   = val->font();
-        f.setWeight(QFont::DemiBold);
-        val->setFont(f);
-        val->setWordWrap(true);
-        v->addWidget(val);
-        QStringList sub;
-        for (const auto &s : cards[i].sub) {
-            if (!s.isEmpty())
-                sub << s;
-        }
-        if (!sub.isEmpty()) {
-            auto *s = label(sub.join(QString::fromUtf8(" \u00b7 ")));
-            setMuted(s, 0.9);
-            s->setWordWrap(true);
-            v->addWidget(s);
-        }
+        v->setContentsMargins(14, 12, 14, 12);
+        v->setSpacing(3);
+        auto *name = label(drives[i].name);
+        name->setWordWrap(true);
+        v->addWidget(name);
+        auto *about = label(drives[i].about);
+        setMuted(about, 0.9);
+        about->setWordWrap(true);
+        v->addWidget(about);
         v->addStretch(1);
-        cardGrid->addWidget(card, i / 2, i % 2);
+        driveGrid->addWidget(card, i / 3, i % 3);
     }
 }
 
@@ -802,14 +868,15 @@ VMManagerDetails::updateHardware()
     auto video = parts(value(N::Video));
     if (!value(N::Voodoo).isEmpty())
         video << value(N::Voodoo);
+    video = withoutBuses(video);
     addComponent(tr("Video"), video.value(0), video.mid(1));
-    addComponent(tr("Video capture"), value(N::VideoCapture), {});
-    auto audio = parts(value(N::Audio));
+    addComponent(tr("Video capture"), withoutBus(value(N::VideoCapture)), {});
+    auto audio = withoutBuses(parts(value(N::Audio)));
     addComponent(tr("Sound"), audio.value(0), audio.mid(1));
-    addComponent(tr("MIDI out"), value(N::MidiOut), {});
-    auto nic = parts(value(N::NIC));
+    addComponent(tr("MIDI out"), withoutBus(value(N::MidiOut)), {});
+    auto nic = withoutBuses(parts(value(N::NIC)));
     addComponent(tr("Network"), nic.value(0), nic.mid(1));
-    auto ctrl = parts(value(N::StorageController)) + parts(value(N::SCSIController));
+    auto ctrl = withoutBuses(parts(value(N::StorageController)) + parts(value(N::SCSIController)));
     QStringList diskSub = ctrl;
     if (sysconfig->diskCount > 1)
         diskSub.prepend(tr("%1 in all").arg(Workbench::size(sysconfig->diskBytes)));
@@ -823,7 +890,7 @@ VMManagerDetails::updateHardware()
         input << value(N::Joystick);
     addComponent(tr("Input"), value(N::Keyboard), input);
     addComponent(tr("Ports"), QString("%1\n%2").arg(value(N::Serial), value(N::Parallel)).trimmed(), {});
-    const auto pcmcia = parts(value(N::PCMCIA));
+    const auto pcmcia = withoutBuses(parts(value(N::PCMCIA)));
     addComponent(tr("PCMCIA"), pcmcia.value(0), pcmcia.mid(1));
 
     /* ---- Slots ---- */
@@ -961,7 +1028,7 @@ VMManagerDetails::updateHardware()
         h->addWidget(pill);
         auto *names = new QVBoxLayout;
         names->setSpacing(0);
-        auto *n = label(r.name);
+        auto *n = label(withoutBus(r.name));
         if (r.empty)
             setMuted(n);
         n->setWordWrap(true);
@@ -1003,10 +1070,8 @@ VMManagerDetails::updateHardware()
 void
 VMManagerDetails::updateLog()
 {
-    if (sysconfig->eventLog.isEmpty())
-        logView->setPlainText(tr("Nothing yet: starts, stops and status changes of this machine show here while the manager runs."));
-    else
-        logView->setPlainText(sysconfig->eventLog.join("\n"));
+    /* Empty, the placeholder says what will be here */
+    logView->setPlainText(sysconfig->eventLog.join("\n"));
     logView->moveCursor(QTextCursor::End);
 }
 
@@ -1060,25 +1125,33 @@ VMManagerDetails::updateProcessStatus()
     else
         statusPill->setToolTip(QString());
 
-    if ((status == VMManagerSystem::ProcessStatus::Paused) || (status == VMManagerSystem::ProcessStatus::PausedWaiting)) {
-        primaryButton->setText(tr("Resume"));
-        primaryButton->setIcon(QIcon(":/menuicons/qt/icons/run.ico"));
+    const bool paused = (status == VMManagerSystem::ProcessStatus::Paused) || (status == VMManagerSystem::ProcessStatus::PausedWaiting);
+    if (paused) {
+        primaryButton->setProperty("label", tr("Resume"));
+        primaryButton->setIcon(lineIcon(LineIcon::Play, Workbench::ink()));
         paintPrimary(primaryButton, Workbench::paused());
     } else if (running) {
-        primaryButton->setText(tr("Show window"));
-        primaryButton->setIcon(QIcon(":/settings/qt/icons/display.ico"));
-        paintPrimary(primaryButton, Workbench::accent());
+        primaryButton->setProperty("label", tr("Show window"));
+        primaryButton->setIcon(lineIcon(LineIcon::Window, Workbench::ink()));
+        paintPrimary(primaryButton, Workbench::running());
     } else {
-        primaryButton->setText(tr("Start"));
-        primaryButton->setIcon(QIcon(":/menuicons/qt/icons/run.ico"));
+        primaryButton->setProperty("label", tr("Start"));
+        primaryButton->setIcon(lineIcon(LineIcon::Play, Workbench::ink()));
         paintPrimary(primaryButton, Workbench::running());
     }
-
-    primaryButton->setEnabled(!sysconfig->window_obscured);
-    configureButton->setEnabled(!sysconfig->window_obscured);
+    /* Off: start it or set it up; on: pause, reset or stop it (its settings
+       are in the menu then) */
+    const bool on = running && !sysconfig->isSettingsOnly();
+    pauseButton->setVisible(on && !paused);
+    resetButton->setVisible(on);
+    stopButton->setVisible(on);
+    configureButton->setVisible(!on);
+    for (auto *b : { primaryButton, pauseButton, resetButton, stopButton, configureButton })
+        b->setEnabled(!sysconfig->window_obscured);
+    fitHeader();
 
     updateScreenshots(sysconfig);
-    updateTiles();
+    updateFacts();
 }
 
 void
@@ -1134,6 +1207,13 @@ VMManagerDetails::applyColors()
                                       "QTabBar::tab:selected { border-bottom: 2px solid %2; color: %3; font-weight: 600; }"
                                       "QTabBar::tab:hover:!selected { color: %3; }")
                                   .arg(Workbench::muted(palette()).name(), Workbench::accent().name(), palette().color(QPalette::Text).name()));
+        const QString plain = QString("QPushButton { border: 1px solid %1; border-radius: 7px; padding: 6px 14px; background: %2; }"
+                                      "QPushButton:hover { border-color: %3; } QPushButton:pressed { background: %1; }"
+                                      "QPushButton:disabled { color: %4; }")
+                                  .arg(Workbench::border(palette()).name(), Workbench::card(palette()).name(),
+                                       Workbench::accent().name(), Workbench::muted(palette()).name());
+        for (auto *b : { pauseButton, resetButton, stopButton, configureButton })
+            b->setStyleSheet(plain);
         moreButton->setStyleSheet(QString("QToolButton { border: 1px solid %1; border-radius: 7px; font-size: 14pt; padding: 0 6px; }"
                                           "QToolButton:hover { background: %2; } QToolButton::menu-indicator { image: none; width: 0; }")
                                       .arg(Workbench::border(palette()).name(), Workbench::card(palette()).name()));

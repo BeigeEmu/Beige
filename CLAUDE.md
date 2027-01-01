@@ -211,7 +211,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   shares the machine's own `[General]` -- the keys differ -- and `[Manager]` holds the manager's
   preferences (`vmm_discord_presence`, `vmm_update_check`...; Discord was `[Emulator]
   discord_presence` before, read from there once via `moved_setting_section()`).
-- VM Manager is optional and off by default (Preferences > Emulator, "Disable the VM Manager";
+- VM Manager is optional and off by default (Preferences > Emulator, "Use the VM Manager"; the key stays `vmm_disabled`;
   ours, not upstream's). Preferences pages: upstream's General, Emulator, our Cores, upstream's Input, Key bindings, our
   Status bar, and upstream's VM Manager page under the manager.
   Its default machines folder is `VMs\` beside the exe (created when the manager is on). Its window is the
@@ -628,7 +628,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Machine tab; the code is upstream's but for one difference in `nvr_time_sync()`: a fixed year
   is an offset from the host's year at the hard reset (`fixed_year_host`), so syncs after a pause
   keep the clock running (upstream pins the year at every sync, so New Year's Eve goes back).
-- Settings layout (2026-10-28): the page list ends Other peripherals, Modems, Integration ("Ports
+- UI design, 2027-01-01 (branch `New-UI`). Accent: beige in every window (`applyPaletteOverrides()`, `Workbench::accentFill()`), the text on it
+  `HighlightedText`; the windows11 style writes a selected row of a view with alternating row colours in `Text`, which `StyleOverride` corrects.
+  Icons: `lineIcon()` (`qt_lineicon.cpp`, painted in the text's colour, no Svg module); `LinkButton` for links. VM Manager: machines without an icon get a
+  badge with their CPU family (`wbPaintBadge()`); a machine's actions are beside its name (`fitHeader()`: icons only when narrow) and all of them in
+  `VMManagerMain::fillMachineMenu()`, the one menu behind Machine, "..." and the list's context menu; the Overview is a list of facts (`updateFacts()`) and a row of
+  drives. Protocol message `ShowWindow` raises a running machine's window on every platform. The manager gives its light/dark choice to its machines
+  (environment `BEIGE_MANAGER_COLOR_SCHEME` at the start, a message when it changes); a machine with a `color_scheme` of its own keeps it. Add existing is the
+  wizard (`VMManagerAddMachine::Kind::Existing`).
+  Settings: `PagedDialog::Page` is a name and a group, in the order of the `PAGE_*` enum (Computer, Drives, Connections); its API takes page indices, the list has
+  rows for the headings too. The search (`setSearchable()`, Ctrl+F) indexes labels, check boxes, group boxes and tabs as they are shown, so a new setting needs
+  nothing; `FittedRows` (`qt_fittedrows.cpp`) hides the rows of cards that aren't fitted and its link shows the next one (`PagedDialog` turns it on once it has
+  taken its size with every row shown). A new row of cards goes in one. It never changes what a list holds. USB is a page of its own, made of Other cards'
+  controller list (`SettingsOtherPeripherals::usbPage()`) and Ports' port tree (`SettingsPorts::usbPage()`), each saved by its owner; "Other cards" was "Other
+  peripherals" (the config section keeps that name). Older entries here that say "Other peripherals > USB" or "Ports > USB" mean this page.
+- Settings layout (2026-10-28, before the groups above): the page list ends Other peripherals, Modems, Integration ("Ports
   (COM & LPT)" is "Ports"). Other peripherals' tabs are USB (up to four cards, `usbn_card_get/set()`,
   config `usb_card`, `usb_card_2`-`_4`, ports `card_1`, `card2_1`...; offered up to the free PCI slots of
   the machine that ran last -- `pci_get_normal_slots()`/`pci_get_normal_cards()`, recorded by

@@ -929,6 +929,12 @@ main(int argc, char *argv[])
         QObject::connect(&manager_socket, &VMManagerClientSocket::update_preview, main_window, []() {
             RendererStack::requestPreview(QDir(QString::fromUtf8(usr_path)).filePath("vmm-preview.png"));
         });
+        QObject::connect(&manager_socket, &VMManagerClientSocket::show_window, main_window, []() {
+            if (main_window->isMinimized())
+                main_window->setWindowState(main_window->windowState() & ~Qt::WindowMinimized);
+            main_window->raise();
+            main_window->activateWindow();
+        });
         QObject::connect(&manager_socket, &VMManagerClientSocket::request_shutdown, main_window, &MainWindow::close);
         QObject::connect(&manager_socket, &VMManagerClientSocket::force_shutdown, []() {
             do_stop();

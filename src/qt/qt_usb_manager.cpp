@@ -149,7 +149,7 @@ UsbManager::portExistsFor(int machineId, const int *cards, int hub, int slot)
     return (role >= 0) && ((slot % USBN_ROOT_PORTS) < machinePorts(machineId, cards, role));
 }
 
-/* A port by the controller it is on, as Settings > Ports > USB names it. */
+/* A port by the controller it is on, as Settings > USB names it. */
 QString
 UsbManager::portLabel(int slot)
 {
@@ -301,7 +301,7 @@ UsbManager::connectToVm(const usbn_host_info_t &d, bool quiet)
     }
     if (port < 0) {
         if (!quiet)
-            QMessageBox::warning(parentWidget, tr("USB"), tr("All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, free a port in Settings > Ports > USB, or add a USB hub in Settings > Other peripherals."));
+            QMessageBox::warning(parentWidget, tr("USB"), tr("All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."));
         return false;
     }
 

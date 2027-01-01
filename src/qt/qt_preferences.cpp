@@ -67,18 +67,18 @@ extern "C" {
 #endif
 
 static const QVector<PagedDialog::Page> preferencesPages = {
-    { "General",      "settings"                },
-    { "Emulator",     "emulator"                },
-    { "Sound",        "sound"                   },
-    { "Input",        "input_devices"           },
-    { "Key bindings", "key_bindings"            },
-    { "Status bar",   "floppy_and_cdrom_drives" },
+    { "General", nullptr },
+    { "Emulator", nullptr },
+    { "Sound", nullptr },
+    { "Input", nullptr },
+    { "Key bindings", nullptr },
+    { "Status bar", nullptr },
 };
 
 extern class MainWindow *main_window;
 
-static const PagedDialog::Page coresPage   = { "Cores", "processor" };
-static const PagedDialog::Page managerPage = { "VM Manager", "Beige-gray" };
+static const PagedDialog::Page coresPage   = { "Cores", nullptr };
+static const PagedDialog::Page managerPage = { "VM Manager", nullptr };
 
 static QVector<PagedDialog::Page>
 pageList(bool showManager)

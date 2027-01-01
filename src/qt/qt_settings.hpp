@@ -34,7 +34,7 @@ public:
     int currentPcmciaCard(int s) const;
     int currentUsbCard(int i = 0) const;
     void currentUsbCards(int *cards) const;   /* USBN_CARDS of them */
-    /* Beige: the USB state as the pages have it now (Ports > USB). */
+    /* Beige: the USB state as the pages have it now (the USB page). */
     int     currentUsbHub(int hub) const;
     bool    currentUsbKeyboard() const;
     bool    currentUsbMouse() const;
@@ -62,16 +62,17 @@ private:
     enum {
         PAGE_MACHINE = 0,
         PAGE_DISPLAY,
-        PAGE_INPUT,
         PAGE_SOUND,
-        PAGE_NETWORK,
-        PAGE_PORTS,
-        PAGE_STORAGE,
+        PAGE_INPUT,
         PAGE_HARDDISKS,
         PAGE_FLOPPYCDROM,
         PAGE_REMOVABLE,
-        PAGE_OTHER,
+        PAGE_STORAGE,
+        PAGE_NETWORK,
+        PAGE_PORTS,
+        PAGE_USB,
         PAGE_MODEMS,
+        PAGE_OTHER,
         PAGE_INTEGRATION,
         PAGE_COUNT
     };
@@ -96,6 +97,7 @@ private:
     SettingsOtherRemovable     *otherRemovable;
     SettingsOtherPeripherals   *otherPeripherals;
     class SettingsModems *modems = nullptr;
+    QWidget              *usb    = nullptr;   /* Beige: the USB cards and the USB ports */
     class SpeedLight     *speedLight = nullptr;
 
     friend class SettingsMachine;

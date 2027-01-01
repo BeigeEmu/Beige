@@ -151,6 +151,9 @@ VMManagerProtocol::getManagerMessageType(const QJsonObject &json_document)
     if (message_type == "UpdatePreview")
         return VMManagerProtocol::ManagerMessage::UpdatePreview;
 
+    if (message_type == "ShowWindow")
+        return VMManagerProtocol::ManagerMessage::ShowWindow;
+
     return VMManagerProtocol::ManagerMessage::UnknownMessage;
 }
 

@@ -30,6 +30,8 @@ class SettingsOtherPeripherals : public QWidget {
 
     QWidget *modems      = nullptr;
     QWidget *integration = nullptr;
+    QWidget          *usb = nullptr;               /* the USB page's cards */
+    class FittedRows *usbRows = nullptr;
     class QComboBox *usbMore[USBN_CARDS] {};       /* cards 2 to 4 (index 1-3) */
     class QLabel    *usbMoreLabel[USBN_CARDS] {};
     class QComboBox *usbBox(int i) const;
@@ -51,6 +53,7 @@ public:
        rows (their settings are saved with it). */
     QWidget *modemsPage() const { return modems; }
     QWidget *integrationPage() const { return integration; }
+    QWidget *usbPage() const { return usb; }
 
     void restore();
     void save(int soft);

@@ -44,7 +44,12 @@ extern "C" {
 #    include "qt_soundcanvas.hpp"
 #endif
 #include "qt_util.hpp"
+#include <QComboBox>
+#include <QGridLayout>
+#include <QLabel>
+#include <QPushButton>
 #include "ui_qt_settingssound.h"
+#include "qt_fittedrows.hpp"
 
 SettingsSound::SettingsSound(QWidget *parent)
     : QWidget(parent)
@@ -180,6 +185,14 @@ SettingsSound::SettingsSound(QWidget *parent)
            "44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."));
 
     ui->checkBoxSoundInput->setChecked(sound_input_enabled > 0);
+
+    /* Beige: only the cards there are, and a link for the next one */
+    auto *cards = new FittedRows(tr("Add a sound card"), ui->widget);
+    for (int i = 1; i <= SOUND_CARD_MAX; i++)
+        cards->addCombo({ findChild<QLabel *>(QString("labelSoundCard%1").arg(i)), findChild<QComboBox *>(QString("comboBoxSoundCard%1").arg(i)),
+                          findChild<QPushButton *>(QString("pushButtonConfigureSoundCard%1").arg(i)) },
+                        findChild<QComboBox *>(QString("comboBoxSoundCard%1").arg(i)));
+    cards->insertLink(ui->gridLayout, SOUND_CARD_MAX);
 
     onCurrentMachineChanged(machine);
 }

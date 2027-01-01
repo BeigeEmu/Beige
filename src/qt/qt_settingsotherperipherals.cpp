@@ -67,6 +67,8 @@ extern "C" {
 #include "qt_settings.hpp"
 #include "qt_settingsotherperipherals.hpp"
 #include "qt_settingspcmcia.hpp"
+#include "qt_fittedrows.hpp"
+#include "qt_linkbutton.hpp"
 #include "ui_qt_settingsotherperipherals.h"
 
 #include "qt_deviceconfig.hpp"
@@ -214,16 +216,16 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
 {
     ui->setupUi(this);
 
-    /* Beige: the tabs are USB, PCMCIA, ISA and Arcade IO.  The rows of
+    /* Beige: the tabs are PCMCIA, ISA, Arcade IO and Capture.  The rows of
        the old General tab move there, and the internal modem and the Guest
-       Tools onto pages of their own (Modems, Integration: modemsPage() and
-       integrationPage(), shown by Settings); their settings stay this page's. */
+       Tools and the USB cards onto pages of their own (Modems, Integration,
+       USB: modemsPage(), integrationPage() and usbPage(), shown by Settings); their settings stay this page's. */
     {
         QTabWidget *tabs = ui->tabWidgetSound;
 
-        /* USB: the controller cards (what is on the ports is Ports > USB). */
-        auto *usbTab    = new QWidget();
-        auto *usbLayout = new QVBoxLayout(usbTab);
+        /* USB: the controller cards (what is on the ports is Ports'). */
+        usb             = new QGroupBox(tr("USB cards"));
+        auto *usbLayout = new QVBoxLayout(usb);
         auto *usbRow    = new QHBoxLayout();
         ui->gridLayout->removeItem(ui->horizontalLayoutUSB);
         ui->labelUSB->setText(tr("Card 1:"));
@@ -242,8 +244,11 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
                     on_comboBoxUSB_currentIndexChanged(0);
             });
         }
+        usbRows = new FittedRows(tr("Add a USB card"), usb);
+        for (int i = 0; i < USBN_CARDS; i++)
+            usbRows->addCombo({ (i > 0) ? usbMoreLabel[i] : ui->labelUSB, usbBox(i) }, usbBox(i));
+        usbLayout->addWidget(usbRows->link(), 0, Qt::AlignLeft);
         usbLayout->addWidget(ui->labelUSBHint);
-        usbLayout->addStretch(1);
 
         /* PCMCIA: the PC Card controller and its sockets. */
         pcmcia = new SettingsPcmcia(this);
@@ -268,6 +273,20 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
         romLayout->addWidget(ui->widget_3);
         isaLayout->addWidget(romBox);
         isaLayout->addStretch(1);
+        auto *memRows = new FittedRows(tr("Add a memory card"), ui->widgetMemExp);
+        for (int i = 1; i <= ISAMEM_MAX; i++)
+            memRows->addCombo({ ui->widgetMemExp->findChild<QLabel *>(QString("labelMemExpCard%1").arg(i)),
+                                ui->widgetMemExp->findChild<QComboBox *>(QString("comboBoxMemExpCard%1").arg(i)),
+                                ui->widgetMemExp->findChild<QPushButton *>(QString("pushButtonConfigureMemExpCard%1").arg(i)) },
+                              ui->widgetMemExp->findChild<QComboBox *>(QString("comboBoxMemExpCard%1").arg(i)));
+        memRows->insertLink(ui->gridLayoutMemExp, ISAMEM_MAX);
+        auto *romRows = new FittedRows(tr("Add a ROM card"), ui->widget_3);
+        for (int i = 1; i <= ISAROM_MAX; i++)
+            romRows->addCombo({ ui->widget_3->findChild<QLabel *>(QString("labelIsaRomCard%1").arg(i)),
+                                ui->widget_3->findChild<QComboBox *>(QString("comboBoxIsaRomCard%1").arg(i)),
+                                ui->widget_3->findChild<QPushButton *>(QString("pushButtonConfigureIsaRomCard%1").arg(i)) },
+                              ui->widget_3->findChild<QComboBox *>(QString("comboBoxIsaRomCard%1").arg(i)));
+        romRows->insertLink(ui->gridLayoutRom, ISAROM_MAX);
         auto *isaTab = new QScrollArea();
         isaTab->setWidget(isaInner);
         isaTab->setWidgetResizable(true);
@@ -322,11 +341,10 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
         /* The old tabs go; the new ones in their order, VFIO (if built) last. */
         for (QWidget *old : { ui->tabGeneral, ui->tabMemExp, ui->tabIsaRom })
             tabs->removeTab(tabs->indexOf(old));
-        tabs->insertTab(0, usbTab, QIcon(":/settings/qt/icons/usb.ico"), tr("USB"));
-        tabs->insertTab(1, pcmcia, QIcon(":/settings/qt/icons/pcmcia.ico"), tr("PCMCIA"));
-        tabs->insertTab(2, isaTab, QIcon(":/settings/qt/icons/isa_memory.ico"), tr("ISA"));
-        tabs->insertTab(3, arcadeTab, QIcon(":/settings/qt/icons/other_peripherals.ico"), tr("Arcade IO"));
-        tabs->insertTab(4, captureTab, QIcon(":/settings/qt/icons/display.ico"), tr("Capture"));
+        tabs->insertTab(0, pcmcia, QIcon(":/settings/qt/icons/pcmcia.ico"), tr("PCMCIA"));
+        tabs->insertTab(1, isaTab, QIcon(":/settings/qt/icons/isa_memory.ico"), tr("ISA"));
+        tabs->insertTab(2, arcadeTab, QIcon(":/settings/qt/icons/other_peripherals.ico"), tr("Arcade IO"));
+        tabs->insertTab(3, captureTab, QIcon(":/settings/qt/icons/display.ico"), tr("Capture"));
         tabs->setCurrentIndex(0);
     }
 
@@ -814,9 +832,9 @@ SettingsOtherPeripherals::updateUSBHint()
     if (!pci)
         text = tr("A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one.");
     else if (UsbManager::machineHasOnboardUsb(machineId))
-        text = tr("This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen in Ports > USB.") + " " + slotText;
+        text = tr("This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below.") + " " + slotText;
     else
-        text = tr("Each card has two ports; what is plugged into them is chosen in Ports > USB.") + " " + slotText;
+        text = tr("Each card has two ports; what is plugged into them is chosen below.") + " " + slotText;
     if (!usbn_host_available())
         text += " " + tr("This build has no USB passthrough, so devices on the host cannot be connected.");
 

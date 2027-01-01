@@ -40,6 +40,5 @@ private:
     [[nodiscard]] static bool startsGroup(const QModelIndex &index);
     [[nodiscard]] static int  groupCount(const QModelIndex &index);
 
-    QIcon default_icon;
 };
 #endif // QT_VMMANAGER_LISTVIEWDELEGATE_H

@@ -44,6 +44,7 @@ public:
         ManagerIdentity,
         TakeScreenshot,   /* Beige */
         UpdatePreview,    /* Beige: write vmm-preview.png */
+        ShowWindow,       /* Beige: bring the machine's window to the front */
         UnknownMessage,
     };
 

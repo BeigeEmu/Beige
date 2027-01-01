@@ -153,6 +153,12 @@ add_library(ui STATIC
     qt_mediaplaylist.hpp
     qt_toast.cpp
     qt_toast.hpp
+    qt_fittedrows.cpp
+    qt_fittedrows.hpp
+    qt_lineicon.cpp
+    qt_lineicon.hpp
+    qt_linkbutton.cpp
+    qt_linkbutton.hpp
     qt_rendererstack.cpp
     qt_rendererstack.hpp
     qt_rendererstack.ui

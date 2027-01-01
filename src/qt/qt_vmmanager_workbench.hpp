@@ -154,7 +154,9 @@ struct WbHwReport {
     static WbHwReport read(const QString &path);
 };
 
-/* The style's icon for a standard action, tinted for the theme */
-QIcon wbIcon(const QString &resource);
+/* A machine's badge: its own icon when it has one, else its processor family
+   ("286", "P II") in the family's colour */
+void wbPaintBadge(QPainter *painter, const QRectF &rect, const QString &iconFile, const QString &family, const QPalette &palette,
+                  const QFont &font);
 
 #endif

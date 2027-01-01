@@ -18,6 +18,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include "qt_util.hpp"
+
 extern "C" {
 #include "beige/plat.h"
 #include "beige/config.h"
@@ -195,6 +197,9 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
         case VMManagerProtocol::ManagerMessage::UpdatePreview:
             emit update_preview();
             break;
+        case VMManagerProtocol::ManagerMessage::ShowWindow:
+            emit show_window();
+            break;
         case VMManagerProtocol::ManagerMessage::RequestStatus:
             qDebug("Status request command received from manager");
             break;
@@ -205,6 +210,11 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
         case VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged:
             {
                 config_load_global();
+#ifdef HAS_COLOR_SCHEME_HINT
+                const auto scheme = VMManagerProtocol::getParams(json).value("color_scheme");
+                if (scheme.isDouble())
+                    qputenv(util::managerColorSchemeVariable, QByteArray::number(scheme.toInt()));
+#endif
                 emit globalConfigurationReloaded();
                 break;
             }

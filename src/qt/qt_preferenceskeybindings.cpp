@@ -54,7 +54,7 @@ PreferencesKeyBindings::PreferencesKeyBindings(QWidget *parent)
     QAbstractItemModel *model = new QStandardItemModel(0, 2, this);
 
     model->setHeaderData(0, Qt::Horizontal, tr("Action"));
-    model->setHeaderData(1, Qt::Horizontal, tr("Keybind"));
+    model->setHeaderData(1, Qt::Horizontal, tr("Shortcut"));
     ui->treeViewKeys->setModel(model);
 
     model->insertRows(0, NUM_ACCELS);
@@ -133,7 +133,7 @@ PreferencesKeyBindings::on_treeViewKeys_doubleClicked(const QModelIndex &idx)
         for (int x = 0; x < NUM_ACCELS; x++) {
             if (QString(acc_keys_t[x].seq) == keyseq.toString(QKeySequence::PortableText)) {
                 // That key is already in use
-                QMessageBox::warning(this, tr("Bind conflict"), tr("This key combo is already in use."), QMessageBox::StandardButton::Ok);
+                QMessageBox::warning(this, tr("Key bindings"), tr("This key combo is already in use."), QMessageBox::StandardButton::Ok);
                 return;
             }
         }

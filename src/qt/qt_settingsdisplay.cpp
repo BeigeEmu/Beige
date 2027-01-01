@@ -45,6 +45,7 @@ extern "C" {
 #include "qt_settings_completer.hpp"
 #include "qt_settingsdisplay.hpp"
 #include "ui_qt_settingsdisplay.h"
+#include "qt_fittedrows.hpp"
 #include "qt_util.hpp"
 #include "qt_defs.hpp"
 #include "qt_settingsinput.hpp"
@@ -117,6 +118,32 @@ SettingsDisplay::SettingsDisplay(QWidget *parent)
     ui->checkBoxXga->setChecked(xga_standalone_enabled);
     ui->checkBoxDa2->setChecked(da2_standalone_enabled);
     ui->checkBoxWab->setChecked(pc98_wab_enabled);
+
+    /* Beige: only the cards there are; links add the others */
+    QLabel *const videoLabels[] = { ui->labelVideo, ui->labelVideoSecondary, ui->labelVideoThird, ui->labelVideoFourth };
+    auto         *cards         = new FittedRows(tr("Add a video card"), ui->widget);
+    for (int slot = 0; slot < GFXCARD_MAX; slot++)
+        cards->addCombo({ videoLabels[slot], videoSelectors[slot], videoConfigureButtons[slot] }, videoSelectors[slot], slot == 0);
+    addOns = new FittedRows(tr("Add a 3D or add-on card"), ui->widget);
+    const struct {
+        QCheckBox   *checkBox;
+        QPushButton *configureButton;
+    } accelerators[] = {
+        { ui->checkBoxVoodoo,  ui->pushButtonConfigureVoodoo  },
+        { ui->checkBox8514,    ui->pushButtonConfigure8514    },
+        { ui->checkBoxXga,     ui->pushButtonConfigureXga     },
+        { ui->checkBoxDa2,     ui->pushButtonConfigureDa2     },
+        { ui->checkBoxPowerVR, ui->pushButtonConfigurePowerVR },
+        { ui->checkBoxWab,     ui->pushButtonConfigureWab     }
+    };
+    for (const auto &a : accelerators) {
+        auto *box = a.checkBox;
+        addOns->addChoice({ box, a.configureButton }, box->text(), [box] { return box->isChecked(); },
+                          [box] { return box->isEnabled(); }, [box] { box->setChecked(true); });
+    }
+    /* Below their rows: the later one first, as it moves the rows after it */
+    addOns->insertLink(ui->gridLayout, 10);
+    cards->insertLink(ui->gridLayout, GFXCARD_MAX);
 
     onCurrentMachineChanged(machine);
 }
@@ -401,22 +428,8 @@ SettingsDisplay::updateAccelerators()
 
     ui->pushButtonConfigureVoodoo->setEnabled(machineHasPci && ui->checkBoxVoodoo->isChecked());
 
-    const struct {
-        QCheckBox *checkBox;
-        QPushButton *configureButton;
-    } accelerators[] = {
-        { ui->checkBoxVoodoo,  ui->pushButtonConfigureVoodoo  },
-        { ui->checkBox8514,    ui->pushButtonConfigure8514    },
-        { ui->checkBoxXga,     ui->pushButtonConfigureXga     },
-        { ui->checkBoxDa2,     ui->pushButtonConfigureDa2     },
-        { ui->checkBoxWab,     ui->pushButtonConfigureWab     },
-        { ui->checkBoxPowerVR, ui->pushButtonConfigurePowerVR }
-    };
-    for (const auto &accelerator : accelerators) {
-        const bool available = accelerator.checkBox->isEnabled();
-        accelerator.checkBox->setVisible(available);
-        accelerator.configureButton->setVisible(available);
-    }
+    /* Shows those this machine can have */
+    addOns->refresh();
 
     emit speedChanged();
 }

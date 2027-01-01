@@ -50,7 +50,7 @@ private:
     QLabel        *statusFolder;
     QLabel        *statusHost;
     QAction       *actionAddExisting;
-    QAction       *actionScreenshot;
+    class QMenu   *machineMenu;
     QAction       *actionSearch;
     class QPushButton *newMachineButton = nullptr;
     void           buildToolBar();

@@ -81,6 +81,21 @@ card(const QPalette &p)
     return mix(p.color(QPalette::Text), p.color(QPalette::Base), isDark(p) ? 0.05 : 0.03);
 }
 
+/* What the style fills checked boxes, default buttons and selections with:
+   the same beige, darker on a light scheme, where the style's text on it is white */
+inline QColor
+accentFill(bool dark)
+{
+    return dark ? accent() : QColor(0x8A, 0x67, 0x34);
+}
+
+/* Text and icons on the accent and on the state colours */
+inline QColor
+ink()
+{
+    return QColor(0x15, 0x16, 0x1A);
+}
+
 /* The accent as text: beige reads on dark, a darker brown on light */
 inline QColor
 accentText(const QPalette &p)
@@ -104,11 +119,18 @@ uptime(const QDateTime &since)
     return QCoreApplication::translate("Workbench", "%1d %2h").arg(s / 86400).arg((s % 86400) / 3600);
 }
 
-/* "Never", "Today, 14:02", "Yesterday", "5 days ago", "2026-10-03" */
+/* A machine that never ran has no time, or the epoch */
+inline bool
+hasRun(const QDateTime &when)
+{
+    return when.isValid() && (when.date().year() >= 2000);
+}
+
+/* "Never run", "Today, 14:02", "Yesterday", "5 days ago", "2026-10-03" */
 inline QString
 lastRun(const QDateTime &when)
 {
-    if (!when.isValid() || (when.date().year() < 2000))
+    if (!hasRun(when))
         return QCoreApplication::translate("Workbench", "Never run");
     const qint64 days = when.date().daysTo(QDate::currentDate());
     if (days <= 0)

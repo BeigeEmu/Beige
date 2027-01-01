@@ -34,15 +34,15 @@ PreferencesEmulator::PreferencesEmulator(QWidget *parent)
     ui->checkBoxConfirmSave->setChecked(confirm_save);
     ui->checkBoxConfirmHardReset->setChecked(confirm_reset);
     ui->checkBoxCHDPrecache->setChecked(chd_precache_level > 0);
-    ui->checkBoxDisableVMM->setChecked(vmm_disabled != 0);
+    /* Beige: asked the positive way round; the setting keeps its old sense */
+    ui->checkBoxUseVMM->setChecked(vmm_disabled == 0);
 
 #ifdef USE_SOUNDCANVAS
     /* Beige: the Sound Canvas's front panel; the piano icon still shows it. */
-    hideSoundCanvas = new QCheckBox(tr("Don't show the Roland Sound Canvas panel when the synth starts"));
-    hideSoundCanvas->setToolTip(tr("The status bar's piano icon shows the panel at any time."));
-    hideSoundCanvas->setChecked(soundcanvas_hide_panel != 0);
-    /* Before the spacer at the end. */
-    ui->verticalLayoutEmulator->insertWidget(ui->verticalLayoutEmulator->count() - 1, hideSoundCanvas);
+    showSoundCanvas = new QCheckBox(tr("Show the Roland Sound Canvas panel when the synth starts"));
+    showSoundCanvas->setToolTip(tr("The status bar's piano icon shows the panel at any time."));
+    showSoundCanvas->setChecked(soundcanvas_hide_panel == 0);
+    ui->verticalLayoutStartup->addWidget(showSoundCanvas);
 #endif
 }
 
@@ -61,7 +61,7 @@ PreferencesEmulator::save()
     confirm_save            = ui->checkBoxConfirmSave->isChecked() ? 1 : 0;
     confirm_reset           = ui->checkBoxConfirmHardReset->isChecked() ? 1 : 0;
     chd_precache_level      = ui->checkBoxCHDPrecache->isChecked() ? 1 : 0;
-    vmm_disabled            = ui->checkBoxDisableVMM->isChecked() ? 1 : 0;
-    if (hideSoundCanvas)
-        soundcanvas_hide_panel = hideSoundCanvas->isChecked() ? 1 : 0;
+    vmm_disabled            = ui->checkBoxUseVMM->isChecked() ? 0 : 1;
+    if (showSoundCanvas)
+        soundcanvas_hide_panel = showSoundCanvas->isChecked() ? 0 : 1;
 }

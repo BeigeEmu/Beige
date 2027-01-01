@@ -14,6 +14,7 @@
  *          Copyright 2026 Marcos Alves
  */
 #include "qt_speedlight.hpp"
+#include "qt_linkbutton.hpp"
 
 #include <QApplication>
 #include <QDir>
@@ -197,7 +198,7 @@ SpeedLight::SpeedLight(QWidget *parent)
     : QWidget(parent)
     , light(new QLabel(this))
     , text(new QLabel(this))
-    , again(new QToolButton(this))
+    , again(new LinkButton(tr("Test again"), this))
 {
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -209,9 +210,7 @@ SpeedLight::SpeedLight(QWidget *parent)
     light->setObjectName("speedLight");
     text->setObjectName("speedLightText");
     again->setObjectName("speedLightTestAgain");
-    again->setText(tr("Test again"));
     again->setToolTip(tr("Measure this computer's speed again (about two seconds)"));
-    again->setAutoRaise(true);
 
     auto *host = HostSpeed::instance();
     connect(again, &QToolButton::clicked, host, &HostSpeed::test);
