@@ -2031,6 +2031,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `src/haiku` has itself). Since 2026-12-22 it has what the Qt UI has (USB, PCMCIA, modems, Guest Tools, I/O boards,
   the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages,
   the speed light, `haiku_speedlight.cpp`);
+  both keep the machines in `~/config/non-packaged/data/Beige/Virtual Machines` (the Qt build since 2027-01-01: Qt's own
+  `AppDataLocation` there is the system cache, so never use it on Haiku for anything that must last; machines left in it
+  are moved when the manager opens, `plat_haiku_move_cached_vms()`);
   put a new Qt feature there too. Still different: flat drive and device lists (Qt sorts and groups them), file
   panels without an "All files" choice, no guest input from secondary monitor windows, no update check and no VNC.
   `src/qt/softkeyboard_layouts.hpp` is shared by both and must stay free of Qt. Build the packages on beta6, not on
