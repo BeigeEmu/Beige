@@ -5631,7 +5631,7 @@ msgid "Weitek WTL 3167 coprocessor"
 msgstr "Сопроцессор Weitek WTL 3167"
 
 msgid "Time && Date"
-msgstr "Время && дата"
+msgstr "Дата и время"
 
 msgid "Line: dials out to %1:%2"
 msgstr "Линия: соединение с %1:%2"

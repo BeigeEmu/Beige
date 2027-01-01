@@ -1015,7 +1015,7 @@ msgid "Floppy & CD-ROM drives"
 msgstr "Unidades de disquete e CD-ROM"
 
 msgid "Other removable devices"
-msgstr "Outros dispostivos removíveis"
+msgstr "Outros dispositivos removíveis"
 
 msgid "Other peripherals"
 msgstr "Outros dispositivos"
