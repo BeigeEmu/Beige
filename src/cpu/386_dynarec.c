@@ -891,6 +891,9 @@ exec386_dynarec_int_marked(void)
 #    endif
             }
         }
+        /* A holder waited for may have made a block on a page this
+           processor's tables still write directly (exec386_dynarec_dyn()). */
+        mem_tlb_check_stale();
         exec386_dynarec_int();
         __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
     } else
@@ -967,6 +970,21 @@ exec386_dynarec_dyn(const int dbg)
                     __asm__ volatile("yield");
 #    endif
                 }
+                continue;
+            }
+            /* The dispatch loop looked at this before the mark was set. A
+               holder of the code lock since then, waited for above or not
+               met at all, may have put the first block on a page that this
+               processor's tables still write directly, and such a write
+               would leave the block as it was. From here on a holder waits
+               for the mark, so looking again now misses none. The address
+               is looked up again too, in the emptied tables. */
+            if (UNLIKELY(mem_tlb_is_stale())) {
+                __atomic_store_n(mark, 0, __ATOMIC_RELEASE);
+                mem_tlb_check_stale();
+                phys_addr = get_phys(cs + cpu_state.pc);
+                if (cpu_state.abrt || (_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL))
+                    break;
                 continue;
             }
             hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
@@ -1067,6 +1085,20 @@ exec386_dynarec_dyn(const int dbg)
     /* Beige: the lookup, the checks and a compile are made under the code
        lock (cpu_lock.h), let go only while the block runs. */
     codegen_lock();
+
+    /* As above: the lock may have been waited for. */
+    if (UNLIKELY(cpu_atomic_active) && !cpu_state.abrt) {
+        if (UNLIKELY(mem_tlb_is_stale())) {
+            mem_tlb_check_stale();
+            phys_addr = get_phys(cs + cpu_state.pc);
+        }
+        if (!cpu_state.abrt && UNLIKELY(_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL)) {
+            codegen_unlock();
+            JSTAT(JSTAT_DEVICE_INT);
+            exec386_dynarec_int_marked();
+            return;
+        }
+    }
 
     hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
     block = &codeblock[codeblock_hash[hash]];
