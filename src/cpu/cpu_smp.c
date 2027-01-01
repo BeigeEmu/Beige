@@ -240,6 +240,7 @@ cpu_smp_fix_copied(cpu_state_t *s, int n)
     s->pc_pccache     = 0xffffffff;
     s->pc_pccache2    = (uint8_t *) 0xffffffff;
     s->_get_phys_phys = 0xffffffff;
+    s->_xlat_gen      = 0; /* not the copied processor's: mem_tlb_select(n) gives it its own */
     /* Its TLB tables are put back by mem_tlb_select(n) before it runs. */
     s->_readlookup2   = NULL;
     s->_writelookup2  = NULL;

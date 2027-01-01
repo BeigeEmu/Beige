@@ -418,6 +418,7 @@ typedef struct {
        translated and its physical page */
     uint32_t     _get_phys_virt;
     uint32_t     _get_phys_phys;
+    uint32_t     _xlat_gen; /* mem_xlat_gen: names this processor's translations as they are now (mem.c) */
     /* The processor's TLB tables (mem.c, mem_tlb_select()): readlookup2,
        writelookup2 and page_lookup */
     uintptr_t       *_readlookup2;
@@ -787,6 +788,7 @@ static const uint8_t mod1_ss[8]    = { 0, 0, 1, 1, 0, 0, 1, 0 };
 #define cpu_lapic_irr_link_mask cpu_state._irr_link_mask
 #define get_phys_virt           cpu_state._get_phys_virt
 #define get_phys_phys           cpu_state._get_phys_phys
+#define mem_xlat_gen            cpu_state._xlat_gen
 #define readlookup2             cpu_state._readlookup2
 #define writelookup2            cpu_state._writelookup2
 #define page_lookup             cpu_state._page_lookup

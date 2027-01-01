@@ -501,27 +501,36 @@ resetreadlookup(void)
    bump it: that only evicts the running processor's own. */
 uint32_t mem_tlb_gen;
 
-/* Beige (Phase 4a): bumped by every invalidation of the running processor's
-   translations: the read table emptied (CR3 load, INVLPG, the flushes, a
-   mapping or A20 change, another processor's invalidation honoured), a TLB
-   reset, a switch to another processor's TLB. Not by entering ring 3, which
-   empties the tables only because their entries carry no user bit
-   (flushmmucache_ring3()), nor by an entry the ring evicts. A block link
-   keeps the translation of its target's page while this has not moved,
-   as an instruction TLB would (codegen_link_patch()). */
-uint32_t mem_xlat_gen = 1;
+/* Beige (Phase 4a): mem_xlat_gen (cpu_state) takes a new value at every
+   invalidation of the running processor's translations: the read table
+   emptied (CR3 load, INVLPG, the flushes, a mapping or A20 change, another
+   processor's invalidation honoured), a TLB reset, a switch to another
+   processor's TLB. Not by entering ring 3, which empties the tables only
+   because their entries carry no user bit (flushmmucache_ring3()), nor by
+   an entry the ring evicts. A block link keeps the translation of its
+   target's page while this has not moved, as an instruction TLB would
+   (codegen_link_patch()).
+   The links are every processor's, and each has its own translations: with
+   processors at the same time, one that found its value in a link another
+   filled would run that one's page at this address, another program's code.
+   So each has its own value, and all come from this one count: no two
+   processors ever have the same. */
+static uint32_t mem_xlat_last __attribute__((aligned(64)));
 
 /* 31 bits: bit 31 marks a link key filled outside ring 3 (codegen_link.h) */
 static void
 mem_xlat_bump(void)
 {
-    mem_xlat_gen = (mem_xlat_gen + 1) & 0x7fffffff;
-    if (!mem_xlat_gen) {
-        mem_xlat_gen = 1;
+    uint32_t gen;
+
+    do {
+        gen = (cpu_atomic_active ? __atomic_add_fetch(&mem_xlat_last, 1, __ATOMIC_RELAXED) : ++mem_xlat_last) & 0x7fffffff;
 #ifdef USE_DYNAREC
-        codegen_link_xlat_wrap();
+        if (!gen)
+            codegen_link_xlat_wrap();
 #endif
-    }
+    } while (!gen); /* 0 is no processor's */
+    mem_xlat_gen = gen;
 }
 
 #endif /* CPU_FX */
