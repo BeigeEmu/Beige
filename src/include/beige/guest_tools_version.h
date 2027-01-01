@@ -12,9 +12,9 @@
 
 #define GT_TOOLS_VERSION_MAJOR 1
 #define GT_TOOLS_VERSION_MINOR 1
-#define GT_TOOLS_REVISION      7
+#define GT_TOOLS_REVISION      8
 
-#define GT_TOOLS_VERSION_STR   "1.1.7"
+#define GT_TOOLS_VERSION_STR   "1.1.8"
 
 /* As the agents send it in HELLO: major.minor.revision, 8.8.16 bits. */
 #define GT_TOOLS_VERSION       (((unsigned long) GT_TOOLS_VERSION_MAJOR << 24) | \

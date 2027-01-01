@@ -52,6 +52,7 @@
 
 #define POLL_FAST_MS 10 /* the host pointer is over the display */
 #define POLL_SLOW_MS 50
+#define DRAG_DROP_MS 2000 /* the arrow may stay hidden this long after a drag's button */
 
 static HAB            hab;
 static HMQ            hmq;
@@ -431,14 +432,25 @@ session_full_screen(ULONG session)
     return last_full;
 }
 
+/* WinGetPhysKeyState() knows nothing of the mouse's buttons. */
+static int
+button_down(void)
+{
+    return ((WinGetKeyState(HWND_DESKTOP, VK_BUTTON1) | WinGetKeyState(HWND_DESKTOP, VK_BUTTON2) |
+             WinGetKeyState(HWND_DESKTOP, VK_BUTTON3)) & 0x8000) != 0;
+}
+
 /* A full-screen session (DOS, Win-OS/2, OS/2) has the mouse to itself, and
    so has a program that hides the pointer (a DOS window that took it). The
    foreground session is 1 for all of PM by the book, but newer kernels give
    the windowed session's own number. */
 static int
-pointer_free(void)
+pointer_free(int following)
 {
-    ULONG session = 1;
+    static int   dragging;
+    static ULONG drag_time;
+    ULONG        session = 1;
+    ULONG        now     = 0;
 
     if (DosQuerySysInfo(QSV_FOREGROUND_FS_SESSION, QSV_FOREGROUND_FS_SESSION,
                         &session, sizeof(session)) == NO_ERROR) {
@@ -446,19 +458,33 @@ pointer_free(void)
         if ((session != 1) && session_full_screen(session))
             return 0;
     }
-    return WinQuerySysValue(HWND_DESKTOP, SV_POINTERLEVEL) == 0;
+    if (WinQuerySysValue(HWND_DESKTOP, SV_POINTERLEVEL) == 0) {
+        dragging = 0;
+        return 1;
+    }
+    /* PM's own drag and drop hides the arrow and draws it with the icon: hidden
+       since a button went down while it followed, it still does, and for a
+       moment after the button, for the drop. */
+    DosQuerySysInfo(QSV_MS_COUNT, QSV_MS_COUNT, &now, sizeof(now));
+    if (following && button_down()) {
+        drag_time = now;
+        dragging  = 1;
+    }
+    return following && dragging && ((now - drag_time) < DRAG_DROP_MS);
 }
 
 static void
 poll(void)
 {
-    int    follow = opt_pointer && pointer_free();
+    static int following;
+    int        follow = opt_pointer && pointer_free(following);
     ULONG  status;
     ULONG  flags;
     ULONG  seq;
     USHORT x;
     USHORT y;
 
+    following = follow;
     put_dword(follow ? (GT_STATE_POINTER | (moved ? GT_STATE_NUDGE : 0)) : 0);
     moved  = 0;
     status = command(GT_CMD_POLL);
