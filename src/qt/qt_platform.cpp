@@ -19,6 +19,7 @@
  *          Copyright 2026 gdwnldsKSC
  */
 #ifdef __HAIKU__
+#    include <FindDirectory.h>
 #    include <OS.h>
 #endif
 
@@ -1280,6 +1281,50 @@ plat_get_temp_dir(char *outbuf, const uint8_t len)
     path_slash(outbuf);
 }
 
+#ifdef Q_OS_HAIKU
+/* Beige: Qt's AppDataLocation is in Haiku's system cache, which may be emptied
+   at any time: no place for machines. They go where the native build
+   (src/haiku/haiku_paths.cpp) keeps them, in the user's own data folder. */
+static QString
+haiku_vmm_dir()
+{
+    char folder[1024];
+    if (find_directory(B_USER_NONPACKAGED_DATA_DIRECTORY, -1, true, folder, sizeof(folder)) != B_OK)
+        return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(VMM_PATH);
+    return QDir(QString::fromUtf8(folder)).filePath(EMU_NAME "/" VMM_PATH);
+}
+
+/* Machines an earlier version left in the cache are moved to the new default
+   folder when the manager opens it. A link stays at the old place, for paths
+   that name it. */
+void
+plat_haiku_move_cached_vms()
+{
+    if (portable_mode)
+        return;
+
+    const QDir from(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(VMM_PATH));
+    const QDir to(haiku_vmm_dir());
+    if (!from.exists() || (QDir::cleanPath(QString::fromUtf8(vmm_path)) != QDir::cleanPath(to.path())) || (from.canonicalPath() == to.canonicalPath()))
+        return;
+    if (!to.mkpath("."))
+        return;
+
+    for (const QString &name : from.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+        QString free = name;
+        for (int i = 2; to.exists(free); i++)
+            free = QString("%1 (%2)").arg(name).arg(i);
+        const QString source = from.filePath(name);
+        const QString target = to.filePath(free);
+        if (QDir().rename(source, target)) {
+            QFile::link(target, source);
+            pclog("# Machine moved from %s to %s\n", source.toUtf8().constData(), target.toUtf8().constData());
+        } else
+            pclog("# Machine could not be moved from %s\n", source.toUtf8().constData());
+    }
+}
+#endif
+
 void
 plat_get_vmm_dir(char *outbuf, const size_t len)
 {
@@ -1292,8 +1337,13 @@ plat_get_vmm_dir(char *outbuf, const size_t len)
 #else
     if (portable_mode)
         path = QDir(exe_path).filePath(VMM_PATH);
+#    ifdef Q_OS_HAIKU
+    else
+        path = haiku_vmm_dir();
+#    else
     else
         path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(VMM_PATH);
+#    endif
 #endif
 
     strncpy(outbuf, path.toUtf8().constData(), len);

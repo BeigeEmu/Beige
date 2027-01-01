@@ -690,6 +690,10 @@ main(int argc, char *argv[])
         // vmm.exec();
         VMManagerConfig::migratePreferences();
         QTimer::singleShot(0, [] {
+#ifdef Q_OS_HAIKU
+            extern void plat_haiku_move_cached_vms();
+            plat_haiku_move_cached_vms();
+#endif
             const auto vmm_main_window = new VMManagerMainWindow();
             vmm_main_window->show();
             /* Load the cached list and start background discovery from the event
