@@ -80,7 +80,13 @@ void
 setMuted(QLabel *l, qreal scale = 1.0)
 {
     QPalette p = l->palette();
-    p.setColor(QPalette::WindowText, Workbench::muted(QApplication::palette()));
+    /* By group: GTK's themes dim the text of a window that isn't active */
+    QPalette app = QApplication::palette();
+    for (const auto group : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+        app.setCurrentColorGroup(group);
+        app.setColor(group, QPalette::Text, app.color(group, QPalette::WindowText));
+        p.setColor(group, QPalette::WindowText, Workbench::muted(app));
+    }
     l->setPalette(p);
     if (scale != 1.0) {
         QFont f = l->font();
