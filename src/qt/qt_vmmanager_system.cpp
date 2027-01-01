@@ -57,6 +57,7 @@ extern "C" {
 #include <beige/fdd.h>
 #include <beige/fdc_ext.h>
 #include <beige/hdc.h>
+#include <beige/hdd.h>
 #include <beige/gameport.h>
 #include <beige/isartc.h>
 #include <beige/isamem.h>
@@ -193,6 +194,32 @@ VMManagerSystem::scanForConfigs(QWidget *parent, const QString &searchPath)
     return system_configs;
 }
 
+
+/* The size in bytes of hard disk <key> ("hdd_NN") of a machine in <dir>.
+   hdd_NN_parameters = sectors, heads, cylinders, write protection, bus. Only a
+   SASI disk can have other than 512-byte sectors; as on the settings page, its
+   image says so, or else its format. */
+static qint64
+hardDiskBytes(const QHash<QString, QString> &config, const QString &key, const QString &dir, uint32_t *sector_size)
+{
+    const QStringList pieces = config[key + "_parameters"].split(",");
+
+    *sector_size = 512;
+    if (pieces.last().trimmed() == "sasi") {
+        /* As the machine reads it: relative to its folder or the emulator's, or absolute. */
+        QString name = config[key + "_fn"];
+        if (name.startsWith("<exe_path>/"))
+            name = QDir(QString::fromUtf8(exe_path)).filePath(name.mid(11));
+        const QByteArray fn   = QDir(dir).filePath(name).toUtf8();
+        hdd_image_info_t info = {};
+        if ((hdd_image_probe(fn.constData(), &info) == HDD_IMAGE_OK) && info.sector_size)
+            *sector_size = info.sector_size;
+        else if (image_is_hdi(fn.constData()) || image_is_nhd(fn.constData(), 0) || image_is_thd(fn.constData()))
+            *sector_size = 256;
+    }
+    return pieces.value(0).trimmed().toLongLong() * pieces.value(1).trimmed().toLongLong()
+        * pieces.value(2).trimmed().toLongLong() * *sector_size;
+}
 
 // Case-folded canonical path for deduplication (Windows paths are case-insensitive)
 static QString normalizedConfigKey(const QString &path)
@@ -843,15 +870,15 @@ VMManagerSystem::setupVars()
         // Converting a string to an int back to a string to remove the zero (e.g. 01 to 1)
         auto        disk_number = QString::number(key.split("_").last().toInt());
         QStringList pieces      = disk_config[disk_parameter_key].split(",");
-        QString     sectors     = pieces.value(0).trimmed();
-        QString     heads       = pieces.value(1).trimmed();
-        QString     cylinders   = pieces.value(2).trimmed();
         QString     bus_type    = pieces.value(pieces.length() - 1).trimmed();
         // Add separator for each subsequent value, skipping the first
         if (!new_disk_display.isEmpty()) {
             new_disk_display.append(QString("%1").arg(VMManagerDetailSection::sectionSeparator));
         }
-        const qint64 diskSizeRaw = (cylinders.toLongLong() * heads.toLongLong() * sectors.toLongLong()) >> 11;
+        /* 256-byte geometries are just below their nominal size, so round up. */
+        uint32_t     sector_size = 512;
+        const qint64 bytes       = hardDiskBytes(disk_config, key, config_dir, &sector_size);
+        const qint64 diskSizeRaw = ((sector_size == 256) ? (bytes + 0xfffff) : bytes) >> 20;
         QString diskSizeFinal;
         QString unit = tr("MiB");
         if (diskSizeRaw >= 1024) {
@@ -1685,7 +1712,8 @@ VMManagerSystem::setupWorkbenchVars(int ci)
         const auto p = it.value().split(',');
         if (p.size() < 3)
             continue;
-        diskBytes += (qint64) p[0].trimmed().toLongLong() * p[1].trimmed().toLongLong() * p[2].trimmed().toLongLong() * 512;
+        uint32_t sector_size;
+        diskBytes += hardDiskBytes(disk_config, it.key().chopped(11), config_dir, &sector_size); /* less "_parameters" */
         diskCount++;
     }
 

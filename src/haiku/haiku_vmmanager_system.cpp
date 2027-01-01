@@ -663,7 +663,25 @@ VmmSystem::SetupVars()
         const int64       heads      = atoll(field(parameters, 1).c_str());
         const int64       cylinders  = atoll(field(parameters, 2).c_str());
         const std::string bus        = trimmed(pieces.back());
-        const int64       size_raw   = (cylinders * heads * sectors) >> 11;
+        /* Only a SASI disk can have other than 512-byte sectors; as on the
+           settings page, its image says so, or else its format. 256-byte
+           geometries are just below their nominal size, so round up. */
+        uint32            sector_size = 512;
+        if (bus == "sasi") {
+            std::string      fn = get(disk_config, key + "_fn");
+            hdd_image_info_t info;
+            memset(&info, 0, sizeof(info));
+            if (fn.compare(0, 11, "<exe_path>/") == 0)
+                fn = std::string(exe_path) + "/" + fn.substr(11);
+            else if (!fn.empty() && (fn[0] != '/'))
+                fn = config_dir + "/" + fn;
+            if ((hdd_image_probe(fn.c_str(), &info) == HDD_IMAGE_OK) && info.sector_size)
+                sector_size = info.sector_size;
+            else if (image_is_hdi(fn.c_str()) || image_is_nhd(fn.c_str(), 0) || image_is_thd(fn.c_str()))
+                sector_size = 256;
+        }
+        const int64       bytes      = cylinders * heads * sectors * sector_size;
+        const int64       size_raw   = ((sector_size == 256) ? (bytes + 0xfffff) : bytes) >> 20;
         char              size[32];
         const char       *unit = "MiB";
         if (size_raw >= 1024) {
