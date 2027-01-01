@@ -659,18 +659,18 @@ VmmSystem::SetupVars()
     for (const auto &key : disks) {
         const std::string parameters = get(disk_config, key + "_parameters");
         const auto        pieces     = split(parameters, ',');
-        const long        sectors    = atol(field(parameters, 0).c_str());
-        const long        heads      = atol(field(parameters, 1).c_str());
-        const long        cylinders  = atol(field(parameters, 2).c_str());
+        const int64       sectors    = atoll(field(parameters, 0).c_str());
+        const int64       heads      = atoll(field(parameters, 1).c_str());
+        const int64       cylinders  = atoll(field(parameters, 2).c_str());
         const std::string bus        = trimmed(pieces.back());
-        const long        size_raw   = (cylinders * heads * sectors) >> 11;
+        const int64       size_raw   = (cylinders * heads * sectors) >> 11;
         char              size[32];
         const char       *unit = "MiB";
-        if (size_raw > 1000) {
+        if (size_raw >= 1024) {
             unit = "GiB";
-            snprintf(size, sizeof(size), "%.1f", size_raw / 1000.0);
+            snprintf(size, sizeof(size), "%.1f", size_raw / 1024.0);
         } else
-            snprintf(size, sizeof(size), "%ld", size_raw);
+            snprintf(size, sizeof(size), "%lld", (long long) size_raw);
         std::string prefix;
         if (disks.size() > 1)
             prefix = "Disk " + number_string(atol(split(key, '_').back().c_str())) + ": ";

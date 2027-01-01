@@ -29,8 +29,10 @@
 #include <Messenger.h>
 #include <Path.h>
 #include <StatusBar.h>
+#include <StringView.h>
 #include <TextControl.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -289,6 +291,8 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
     format     = new Choice("format", "Image Format:", MSG_HD_FORMAT);
     block_size = new Choice("block_size", "Block Size:", MSG_SETTINGS_IGNORE);
 
+    geometry_note = new BStringView("geometry_note", "");
+
     progress = new BStatusBar("progress");
     progress->SetMaxValue(100);
 
@@ -312,6 +316,7 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
             .AddMenuField(format->field, 0, 5, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
             .AddMenuField(block_size->field, 0, 6, B_ALIGN_HORIZONTAL_UNSET, 1, 3)
         .End()
+        .Add(geometry_note)
         .Add(progress)
         .AddGlue()
         .AddGroup(B_HORIZONTAL)
@@ -733,6 +738,7 @@ void
 HarddiskDialog::ExistingFileSelected(const std::string &name, bool precheck)
 {
     file_ok = false;
+    geometry_note->SetText("");
     UpdateOk();
     if (name.empty())
         return;
@@ -808,6 +814,9 @@ HarddiskDialog::ExistingFileSelected(const std::string &name, bool precheck)
     SetGeometryText();
     RecalcSelection();
     EnableGeometry(true);
+    if (info.chs_guessed)
+        geometry_note->SetText("This image does not store its geometry, so the values above are a guess from its size.\n"
+                               "If the disk does not start, enter the values it was made with.");
     file_ok = true;
     UpdateOk();
 }
@@ -1156,11 +1165,12 @@ HarddiskDialog::MessageReceived(BMessage *message)
             {
                 if (busy || diff)
                     break;
-                const uint32 typed = (uint32) strtoul(size_text->Text(), nullptr, 10);
+                const uint32 typed = (uint32) std::min(strtoull(size_text->Text(), nullptr, 10), 0xffffffffULL);
                 if (typed == ShownMiB())
                     break;
-                /* hdd_image_calc_chs() keeps to what a VHD can hold. The
-                   size typed stays as it is. */
+                /* hdd_image_calc_chs() keeps to what a VHD can hold. Rounding
+                   to whole cylinders loses less than 2 MiB and leaves the size
+                   as typed; a disk cut to a limit shows its real size. */
                 if (!existing && (SectorSize() == 256)) {
                     /* The PC-9801-27's BIOS offers 5, 10, 15, 20, 30 and
                        40 MB. */
@@ -1175,6 +1185,8 @@ HarddiskDialog::MessageReceived(BMessage *message)
                 RecalcSelection();
                 if ((cylinders > max_cylinders) || (heads > max_heads) || (sectors > max_sectors))
                     CheckAndAdjust();
+                else if (((uint64) typed << 20) >= ((uint64) cylinders * heads * sectors * SectorSize() + (2u << 20)))
+                    RecalcSize();
                 break;
             }
 

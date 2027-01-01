@@ -339,6 +339,7 @@ typedef struct hdd_image_info_t {
     uint32_t spt;
     uint32_t vhd_blocksize;
     uint64_t size_bytes;
+    uint8_t  chs_guessed; /* The image stores no geometry: C/H/S were worked out from its size. */
 } hdd_image_info_t;
 
 enum {

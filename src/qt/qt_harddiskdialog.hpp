@@ -6,6 +6,7 @@
 #include <QDialog>
 
 class QComboBox;
+class QLabel;
 
 namespace Ui {
 class HarddiskDialog;
@@ -61,6 +62,9 @@ private:
     uint32_t max_cylinders = 0;
 
     bool disallowSizeModifications = false;
+
+    /* Existing images: says that the geometry shown is a guess. */
+    QLabel *labelGeometryNote = nullptr;
 
     QStringList filters;
 

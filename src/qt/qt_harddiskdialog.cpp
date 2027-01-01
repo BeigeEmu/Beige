@@ -30,6 +30,7 @@ extern "C" {
 #include <QMessageBox>
 #include <QHBoxLayout>
 #include <QComboBox>
+#include <QLabel>
 #include <QDebug>
 
 #include <QDir>
@@ -180,6 +181,12 @@ HarddiskDialog::HarddiskDialog(bool existing, QWidget *parent)
 
         ui->comboBoxFormat->hide();
         ui->labelFormat->hide();
+
+        /* In the place of the two rows only a new image has. */
+        labelGeometryNote = new QLabel(tr("This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."), this);
+        labelGeometryNote->setWordWrap(true);
+        labelGeometryNote->hide();
+        ui->gridLayout->addWidget(labelGeometryNote, 5, 0, 2, 9);
 
         connect(ui->fileField, &FileField::fileSelected, this, &HarddiskDialog::onExistingFileSelected);
     } else {
@@ -557,6 +564,7 @@ HarddiskDialog::onExistingFileSelected(const QString &fileName, bool precheck)
     hdd_image_info_t info         = {};
 
     fileReady_ = false;
+    labelGeometryNote->hide();
     updateOkButton();
     ui->lineEditSectorSize->setText(QStringLiteral("512"));
 
@@ -630,6 +638,7 @@ HarddiskDialog::onExistingFileSelected(const QString &fileName, bool precheck)
     ui->lineEditSectors->setEnabled(true);
     ui->lineEditSize->setEnabled(true);
     ui->comboBoxType->setEnabled(true);
+    labelGeometryNote->setVisible(info.chs_guessed);
     fileReady_ = true;
     updateOkButton();
 }
@@ -915,7 +924,7 @@ void
 HarddiskDialog::on_lineEditSize_textEdited(const QString &text)
 {
     disallowSizeModifications = true;
-    uint32_t size             = text.toUInt();
+    const uint32_t size       = (uint32_t) qMin(text.toULongLong(), (qulonglong) UINT32_MAX);
     if (!existingImageDialog && IS_ARCH(harddiskDialogMachine(), MACHINE_PC98) &&
         bus() == HDD_BUS_SASI && imageFormat() == IMG_FMT_HDI) {
         /* The board BIOS offers clean 5/10/15/20/30/40 MB user geometries.
@@ -952,11 +961,18 @@ HarddiskDialog::on_lineEditSize_textEdited(const QString &text)
     ui->lineEditSectors->setText(QString::number(sectors_));
     recalcSelection();
 
-    checkAndAdjustCylinders();
-    checkAndAdjustHeads();
-    checkAndAdjustSectors();
+    bool limited = !checkAndAdjustCylinders();
+    limited |= !checkAndAdjustHeads();
+    limited |= !checkAndAdjustSectors();
 
     disallowSizeModifications = false;
+
+    /* Rounding to whole cylinders loses less than 2 MiB and leaves the number
+       as typed. A disk cut to what the bus or the geometry can hold shows the
+       size it really gets. */
+    const uint64_t bytes = static_cast<uint64_t>(cylinders_) * heads_ * sectors_ * sectorSize();
+    if (limited || (((uint64_t) size << 20) >= (bytes + (2u << 20))))
+        recalcSize();
 }
 
 void
