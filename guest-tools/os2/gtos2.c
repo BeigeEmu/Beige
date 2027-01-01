@@ -59,7 +59,7 @@
 #define DRAG_DROP_MS 2000 /* the arrow may stay hidden this long after a drag's button */
 
 #define ASIDE_NO     0
-#define ASIDE_YES    1 /* a full-screen Win-OS/2 session's agent has the channel */
+#define ASIDE_YES    1 /* a full-screen DOS or Win-OS/2 session's agent has the channel */
 #define ASIDE_BACK   2 /* ours again; from here up, waiting for that one to stop */
 #define ASIDE_END    6
 
@@ -407,8 +407,8 @@ host_clipboard_changed(void)
 
 /* ---- Pointer ----------------------------------------------------------- */
 
-#define FULL_OTHER  1
-#define FULL_WINOS2 2
+#define FULL_OTHER 1
+#define FULL_DOS   2 /* DOS, Win-OS/2 perhaps: both may be listed as PROG_VDM */
 
 /* Whether a session has the whole screen, by its entry in the switch list. */
 static int
@@ -440,12 +440,12 @@ session_full_screen(ULONG session)
         last = session;
         switch (list->aswentry[i].swctl.bProgType) {
             case PROG_FULLSCREEN:
-            case PROG_VDM:
                 last_full = FULL_OTHER;
                 break;
+            case PROG_VDM:
             case PROG_31_ENH:
             case PROG_31_STD:
-                last_full = FULL_WINOS2;
+                last_full = FULL_DOS;
                 break;
         }
     }
@@ -466,13 +466,14 @@ button_down(void)
    foreground session is 1 for all of PM by the book, but newer kernels give
    the windowed session's own number. */
 static int
-front_full_screen(void)
+front_full_screen(ULONG *number)
 {
     ULONG session = 1;
 
     if (DosQuerySysInfo(QSV_FOREGROUND_FS_SESSION, QSV_FOREGROUND_FS_SESSION,
                         &session, sizeof(session)) == NO_ERROR) {
         session &= 0xff; /* ArcaOS sets a bit above the number for full screen */
+        *number = session;
         if (session != 1)
             return session_full_screen(session);
     }
@@ -503,18 +504,23 @@ pointer_free(int following, int full)
     return following && dragging && ((now - drag_time) < DRAG_DROP_MS);
 }
 
-/* Whether the channel is the session's agent's now. Its last POLL may be half
+/* Whether the channel is the session's agent's now (in a plain DOS session
+   nobody takes it, and the emulator captures the mouse). Its last POLL may be half
    done when the session leaves the front: it gets a few ticks to end it. */
 static int
-stand_aside(int full)
+stand_aside(int full, ULONG session)
 {
-    if (full == FULL_WINOS2) {
+    static USHORT turn;
+
+    if (full == FULL_DOS) {
         if (aside == ASIDE_NO) {
             put_dword(0);
             command(GT_CMD_POLL);
         }
-        if (aside != ASIDE_YES)
-            outpw(GT_PORT_TURN, GT_TURN_WINOS2);
+        if ((aside != ASIDE_YES) || (turn != (GT_TURN_SESSION | session))) {
+            turn = (USHORT) (GT_TURN_SESSION | session);
+            outpw(GT_PORT_TURN, turn);
+        }
         aside = ASIDE_YES;
         return 1;
     }
@@ -539,8 +545,9 @@ static void
 poll(void)
 {
     static int following;
-    int        full   = front_full_screen();
-    int        follow = opt_pointer && pointer_free(following, full);
+    ULONG      session = 1;
+    int        full    = front_full_screen(&session);
+    int        follow  = opt_pointer && pointer_free(following, full);
     ULONG  status;
     ULONG  flags;
     ULONG  seq;
@@ -548,7 +555,7 @@ poll(void)
     USHORT y;
 
     following = follow;
-    if (turns && stand_aside(full)) {
+    if (turns && stand_aside(full, session)) {
         poll_fast = 0;
         return;
     }

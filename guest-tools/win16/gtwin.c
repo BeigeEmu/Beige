@@ -9,7 +9,8 @@
  * opens its ports to programs, so there is no driver.
  *
  * It also runs inside Win-OS/2, for the full-screen sessions OS/2's own agent
- * cannot steer the pointer in; that one tells it when to (GT_PORT_TURN).
+ * cannot steer the pointer in; that one tells it when to (GT_PORT_TURN). In a
+ * Win-OS/2 window OS/2's agent does it all, and this one ends at once.
  *
  *   GTWIN /install     copy to the Windows directory, start from WIN.INI
  *   GTWIN /uninstall   stop it and remove it
@@ -147,20 +148,51 @@ gt_hello(void)
     return 1;
 }
 
-/* Whether the channel is ours now: in Win-OS/2, OS/2's agent comes first. An
-   emulator that cannot say whose turn it is leaves it to that one. */
+/* Whether the channel is ours now: in Win-OS/2, OS/2's agent comes first, and
+   names the session in front when it stands aside. Sessions behind that one run
+   on, each with its agent: this one's session is the one in front when it
+   starts. An emulator that cannot say whose turn it is leaves it to OS/2's. */
 static int
 our_turn(void)
 {
-    WORD turn;
+    static WORD own;
+    WORD        turn;
 
     if (!on_os2)
         return 1;
     turn = inpw(GT_PORT_TURN);
-    if ((turn == GT_TURN_NONE) || (turn == GT_TURN_WINOS2))
+    if (turn == GT_TURN_NONE)
         return 1;
+    if ((turn & 0xff00) == GT_TURN_SESSION) {
+        if (own == 0)
+            own = turn;
+        if (turn == own)
+            return 1;
+    }
     greeted = 0;
     return 0;
+}
+
+/* In a Win-OS/2 window: SYSTEM.INI names a display driver of its own for them. */
+static int
+in_os2_window(void)
+{
+    char    seamless[80];
+    char    path[144];
+    HMODULE mod = GetModuleHandle("DISPLAY");
+    int     n;
+    int     p;
+
+    if (!on_os2 || (mod == NULL) || !GetModuleFileName(mod, path, sizeof(path)))
+        return 0;
+    GetPrivateProfileString("boot", "display.drv", "", seamless, sizeof(seamless), "SYSTEM.INI");
+    p = lstrlen(path);
+    n = lstrlen(seamless);
+    if ((n > 0) && (p >= n) && (lstrcmpi(path + p - n, seamless) == 0))
+        return 0;
+    GetPrivateProfileString("boot", "sdisplay.drv", "", seamless, sizeof(seamless), "SYSTEM.INI");
+    n = lstrlen(seamless);
+    return (n > 0) && (p >= n) && (lstrcmpi(path + p - n, seamless) == 0);
 }
 
 /* ---- Pointer ----------------------------------------------------------- */
@@ -203,9 +235,11 @@ poll(void)
     if (!our_turn())
         return 0;
     if (!greeted) {
-        greeted = gt_hello();
+        greeted  = gt_hello();
         last_x   = 0xffff;
         have_seq = 0;
+        if (greeted && !IsWindowVisible(hwnd))
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
     }
 
     state = follow ? GT_STATE_POINTER : 0;
@@ -680,9 +714,11 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     opt_pointer   = GetProfileInt(SECTION, "Pointer", 1) != 0;
     opt_clipboard = GetProfileInt(SECTION, "Clipboard", 1) != 0;
 
+    if (in_os2_window())
+        return 0;
     if (our_turn())
         greeted = gt_hello();
-    if (our_turn() && !greeted) {
+    if (!on_os2 && !greeted) { /* in Win-OS/2 it tries again on its turn */
         if (!quiet)
             MessageBox(NULL, "The emulator did not answer the agent.", AGENT_TITLE, MB_OK | MB_ICONSTOP);
         return 1;
@@ -708,7 +744,7 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     AppendMenu(menu, MF_STRING, ID_CLIPBOARD, "Shared &clipboard");
     AppendMenu(menu, MF_STRING, ID_ABOUT, "&About...");
     check_menu();
-    if (our_turn()) /* not in a Win-OS/2 window, where OS/2's agent does it all */
+    if (greeted) /* else once its turn comes */
         ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
 
     /* Windows 3.x timers tick every 55 ms: while the host pointer moves over
