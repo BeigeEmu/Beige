@@ -410,19 +410,27 @@ host_clipboard_changed(void)
 #define FULL_OTHER 1
 #define FULL_DOS   2 /* DOS, Win-OS/2 perhaps: both may be listed as PROG_VDM */
 
-/* Whether a session has the whole screen, by its entry in the switch list. */
+/* Whether a session has the whole screen, by its entry in the switch list. Its
+   type changes when Alt+Home puts a DOS window on the whole screen or back,
+   and the session's number doesn't: so the list is read again now and then. */
+#define LIST_MS 200
+
 static int
 session_full_screen(ULONG session)
 {
     static ULONG last      = 0xffffffff;
     static int   last_full = 0;
+    static ULONG last_time = 0;
+    ULONG        now       = 0;
     ULONG        count;
     ULONG        bytes;
     ULONG        i;
     SWBLOCK     *list;
 
-    if (session == last)
+    DosQuerySysInfo(QSV_MS_COUNT, QSV_MS_COUNT, &now, sizeof(now));
+    if ((session == last) && ((now - last_time) < LIST_MS))
         return last_full;
+    last_time = now;
 
     /* Remembered only once it is found: a new session comes to the front
        before it is in the list. */
