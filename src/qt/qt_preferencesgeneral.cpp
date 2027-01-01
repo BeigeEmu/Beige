@@ -64,11 +64,11 @@ PreferencesGeneral::PreferencesGeneral(QWidget *parent)
     ui->radioButtonLight->setChecked(color_scheme == 1);
     ui->radioButtonDark->setChecked(color_scheme == 2);
 
+#ifdef HAS_COLOR_SCHEME_HINT
     /* Beige: a machine with no choice of its own follows the manager's */
     if (util::managerColorScheme() >= 0)
         ui->radioButtonSystem->setText(tr("Same as the VM Manager"));
-
-#ifndef HAS_COLOR_SCHEME_HINT
+#else
     /* Qt can't switch color schemes on its own on this platform and version */
     ui->groupBoxColorScheme->setHidden(true);
 #endif
