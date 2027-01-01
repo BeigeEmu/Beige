@@ -1233,7 +1233,7 @@ main(int argc, char **argv)
 
         if (!do_install && !quiet &&
             (message(HWND_DESKTOP, "Install " AGENT_TITLE " so it starts with the desktop?\n\n"
-                                   "(No runs it this time only.)", MB_YESNO | MB_QUERY) == MBID_YES))
+                                   "Clicking \"No\" runs it this time only", MB_YESNO | MB_QUERY) == MBID_YES))
             do_install = 1;
         if (!do_install)
             ret = agent();
