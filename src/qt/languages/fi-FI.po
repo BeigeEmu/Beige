@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55-näyttöadapteri"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2 -grafiikka"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1515,36 +1515,38 @@ msgid "Use regular expressions in search box"
 msgstr "Käytä säännöllisiä lausekkeita (regex) hakukentässä"
 
 msgid "Delete virtual machines to Recycle Bin"
-msgstr ""
+msgstr "Siirrä poistettavat virtuaalikoneet roskakoriin"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "Näytä käynnissä olevat koneet Discord-tilassani"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "Näytettävät tiedot:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "Koneen nimi ja laitteisto"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "Vain laitteisto"
 
 msgid "No details"
-msgstr ""
+msgstr "Ei tietoja"
 
 msgid "Using %1"
-msgstr ""
+msgstr "Käytössä %1"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n kone aktiivisena"
+msgstr[1] "%n konetta aktiivisena"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+%n muu)"
+msgstr[1] " (+%n muuta)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -2050,7 +2052,7 @@ msgid "Auto-pause on focus loss"
 msgstr "Automaattinen tauko tarkennuksen hävitessä"
 
 msgid "Auto-pause on dialog boxes"
-msgstr ""
+msgstr "Automaattinen tauko valintaikkunoiden aikana"
 
 msgid "WinBox is no longer supported"
 msgstr "WinBoxia ei enää tueta"
@@ -3272,7 +3274,7 @@ msgid "Ask for confirmation before quitting"
 msgstr "Kysy varmistusta ennen lopettamista"
 
 msgid "Precache CHD files into memory"
-msgstr ""
+msgstr "Lataa CHD-tiedostot ennalta muistiin"
 
 msgid "Options"
 msgstr "Asetukset"
@@ -3595,13 +3597,13 @@ msgid "Dark"
 msgstr "Tumma"
 
 msgid "Style:"
-msgstr ""
+msgstr "Tyyli:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windowsin oma"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Perinteinen Windows"
 
 msgid "Force interpretation"
 msgstr "Pakota tulkinta"
@@ -3643,13 +3645,13 @@ msgid "System Default"
 msgstr "Järjestelmän oletus"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Uudelleennäytteistys:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "nopein, heikoin laatu"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "hitain, paras laatu"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Levykuvaa tai kansiota \"%s\" ei voitu avata."
@@ -3905,7 +3907,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Nimi:"
 
 msgid "Chipset:"
 msgstr ""
@@ -3947,13 +3949,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -3977,7 +3979,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Näytönohjain"
 
 msgid "IDE"
 msgstr ""
@@ -4151,7 +4153,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modeemi"
 
 msgid "Network card"
 msgstr ""
@@ -4166,7 +4168,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Tuntematon"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4187,7 +4189,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Jatka"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4683,3 +4685,505 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools ei ole käytössä tässä koneessa.\n\nOta se ensin käyttöön kohdassa Asetukset > Integrointi ja asenna se sitten."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Vaihda pikanäppäin"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Asetusta ei löytynyt"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Näytä Roland Sound Canvas -paneeli syntetisaattorin käynnistyessä"
+
+msgid "Same as the VM Manager"
+msgstr "Sama kuin virtuaalikoneiden hallinnassa"
+
+msgid "Shortcut"
+msgstr "Pikanäppäin"
+
+msgid "Find a setting"
+msgstr "Etsi asetusta"
+
+msgid "Add a video card"
+msgstr "Lisää näytönohjain"
+
+msgid "Add a 3D or add-on card"
+msgstr "Lisää 3D- tai lisäkortti"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-näppäimistöä ei ole liitetty USB-porttiin: se pysyy irrotettuna, kunnes liität sen USB-sivulla."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-hiirtä ei ole liitetty USB-porttiin: se pysyy irrotettuna, kunnes liität sen USB-sivulla."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-peliohjainta %1 ei ole liitetty USB-porttiin: se pysyy irrotettuna, kunnes liität sen USB-sivulla."
+
+msgid "USB cards"
+msgstr "USB-kortit"
+
+msgid "Add a USB card"
+msgstr "Lisää USB-kortti"
+
+msgid "Add a memory card"
+msgstr "Lisää muistikortti"
+
+msgid "Add a ROM card"
+msgstr "Lisää ROM-kortti"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Tässä emolevyssä on oma USB-ohjain; jokainen kortti lisää sen rinnalle kaksi porttia. Kuhunkin porttiin liitetty laite valitaan alta."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Jokaisessa kortissa on kaksi porttia; niihin liitetyt laitteet valitaan alta."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Kuhunkin USB-porttiin koneen käynnistyessä liitetty laite. USB-näppäimistö, -hiiri ja -peliohjaimet valitaan Syöttölaitteet-sivulla; isäntäkoneen laitteet yhdistetään USB-valikosta koneen ollessa käynnissä."
+
+msgid "USB ports"
+msgstr "USB-portit"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Tässä koneessa ei ole USB-ohjainta: valitse emolevy, jossa on USB, tai asenna USB-kortti yllä."
+
+msgid "Add a sound card"
+msgstr "Lisää äänikortti"
+
+msgid "Add a hard disk controller"
+msgstr "Lisää kiintolevyohjain"
+
+msgid "Add a SCSI controller"
+msgstr "Lisää SCSI-ohjain"
+
+msgid "Add a CD-ROM controller"
+msgstr "Lisää CD-ohjain"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Kaikki virtuaalikoneen USB-portit ovat käytössä tai varattuina. Katkaise ensin jonkin laitteen yhteys USB-valikosta, tai vapauta portti tai lisää USB-keskitin kohdassa Asetukset > USB."
+
+msgid "Add existing"
+msgstr "Lisää olemassa oleva"
+
+msgid "What do you want to add?"
+msgstr "Mitä haluat lisätä?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Koneen kansio levyineen ja asetuksineen"
+
+msgid "The folder with the machine's %1"
+msgstr "Kansio, jossa koneen %1 on"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Vain määritys uutta konetta varten"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Lisää olemassa oleva kone: valitse sen kansio"
+
+msgid "Configuration"
+msgstr "Määritys"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Liitä määritystiedoston sisältö tähän tai lataa tiedosto."
+
+msgid "Name and location"
+msgstr "Nimi ja sijainti"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Nimeä kone ja valitse sen sijainti"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Nimeä kone. Sen kansio saa saman nimen."
+
+msgid "Location:"
+msgstr "Sijainti:"
+
+msgid "Please enter a name"
+msgstr "Anna nimi"
+
+msgid "The name cannot contain certain characters"
+msgstr "Nimessä on kiellettyjä merkkejä"
+
+msgid "There is a machine with this name already"
+msgstr "Samanniminen kone on jo olemassa"
+
+msgid "Please choose a folder for the machine"
+msgstr "Valitse koneelle kansio"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Kone saa oman kansion yllä olevaan kansioon"
+
+msgid "Ready"
+msgstr "Valmis"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Seuraavaksi avautuvat uuden koneen asetukset, joissa valitaan sen laitteisto."
+
+msgid "Overview"
+msgstr "Yleiskatsaus"
+
+msgid "Hardware"
+msgstr "Laitteisto"
+
+msgid "Notes"
+msgstr "Muistiinpanot"
+
+msgid "Log"
+msgstr "Loki"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Muistiinpanoja tästä koneesta: mihin sitä käytetään, mitä siihen on asennettu, mitä pitää muistaa…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Ei vielä mitään: tämän koneen käynnistykset, pysäytykset ja tilan muutokset näkyvät tässä hallinnan ollessa käynnissä."
+
+msgid "Reset"
+msgstr "Käynnistä uudelleen"
+
+msgid "Shut down"
+msgstr "Sammuta"
+
+msgid "More actions"
+msgstr "Lisää toimintoja"
+
+msgid "Drives"
+msgstr "Asemat"
+
+msgid "Components"
+msgstr "Komponentit"
+
+msgid "Slots"
+msgstr "Korttipaikat"
+
+msgid "No machines yet"
+msgstr "Ei vielä koneita"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Luo kone valitsemalla Uusi kone tai siirrä konekansioita tänne: %1"
+
+msgid "%1, since %2"
+msgstr "%1, alkaen %2"
+
+msgid "Never"
+msgstr "Ei koskaan"
+
+msgid "Uptime"
+msgstr "Käyntiaika"
+
+msgid "Last run"
+msgstr "Viimeksi käytetty"
+
+msgid "Memory"
+msgstr "Muisti"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD-asema"
+
+msgid "Floppy drive %1:"
+msgstr "Levykeasema %1:"
+
+msgid "Floppy drive"
+msgstr "Levykeasema"
+
+msgid "Removable disk"
+msgstr "Irrotettava levy"
+
+msgid "MO drive"
+msgstr "MO-asema"
+
+msgid "Tape drive"
+msgstr "Nauha-asema"
+
+msgid "MD DATA drive"
+msgstr "MD DATA -asema"
+
+msgid "Chipset: %1"
+msgstr "Piirisarja: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Valvonta"
+
+msgid "Video capture"
+msgstr "Videokaappaus"
+
+msgid "MIDI out"
+msgstr "MIDI-ulostulo"
+
+msgid "%1 in all"
+msgstr "yhteensä %1"
+
+msgid "Floppy"
+msgstr "Levyke"
+
+msgid "Bridge"
+msgstr "Silta"
+
+msgid "Card"
+msgstr "Kortti"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Tyhjä"
+
+msgid "Off: a video card is fitted"
+msgstr "Pois: näytönohjain asennettu"
+
+msgid "Off: a sound card is fitted"
+msgstr "Pois: äänikortti asennettu"
+
+msgid "Off: a network card is fitted"
+msgstr "Pois: verkkokortti asennettu"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Emolevy on vaihtunut koneen edellisen käytön jälkeen: käynnistä kone kerran, niin näet, missä paikassa kukin kortti on."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Käynnistä kone kerran, niin näet, missä paikassa kukin kortti on."
+
+msgid "As of the machine's last start, %1."
+msgstr "Tilanne koneen viimeisimmässä käynnistyksessä: %1."
+
+msgid "Starting"
+msgstr "Käynnistyy"
+
+msgid "Powered off"
+msgstr "Sammutettu"
+
+msgid "Process ID %1"
+msgstr "Prosessin tunnus %1"
+
+msgid "Resume"
+msgstr "Jatka"
+
+msgid "Show window"
+msgstr "Näytä ikkuna"
+
+msgid "Active"
+msgstr "Aktiiviset"
+
+msgid "&Add existing…"
+msgstr "&Lisää olemassa oleva…"
+
+msgid "Show &window"
+msgstr "Näytä &ikkuna"
+
+msgid "All"
+msgstr "Kaikki"
+
+msgid "Show every machine"
+msgstr "Näytä kaikki koneet"
+
+msgid "Show only machines with this processor family"
+msgstr "Näytä vain koneet, joissa on tämän suoritinperheen suoritin"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Tiedostoa %1 ei ole kansiossa %2: kansio ei ole kone."
+
+msgid "That machine is already in the list."
+msgstr "Kone on jo luettelossa."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Kone kopioidaan koneiden kansioon:\n%1\n\nAlkuperäinen pysyy paikallaan."
+
+msgid "The machine could not be copied."
+msgstr "Koneen kopiointi epäonnistui."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Hae koneita, suorittimia, kortteja…"
+
+msgid "%1 beside %2"
+msgstr "%1 tiedoston %2 vieressä"
+
+msgid "&Machine"
+msgstr "&Kone"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Lisää konekansio muualta"
+
+msgid "Search (Ctrl+F)"
+msgstr "Haku (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Isännän suoritin %1%"
+
+msgid "Settings opened"
+msgstr "Asetukset avattu"
+
+msgid "Machine started"
+msgstr "Kone käynnistetty"
+
+msgid "The process ended with exit code %1"
+msgstr "Prosessi päättyi poistumiskoodiin %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Tuntematon kone"
+
+msgid "Unknown CPU"
+msgstr "Tuntematon suoritin"
+
+msgid "Screenshot taken"
+msgstr "Kuvakaappaus otettu"
+
+msgid "Waiting for the screen…"
+msgstr "Odotetaan näyttöä…"
+
+msgid "Live · %1"
+msgstr "Live · %1"
+
+msgid "Live"
+msgstr "Live"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Aloita <a href=\"#newmachine\">luomalla uusi kone</a> tai <a href=\"#addexisting\">lisäämällä olemassa oleva</a>."
+
+msgid "Use a custom icon:"
+msgstr "Käytä omaa kuvaketta:"
+
+msgid "Images"
+msgstr "Kuvat"
+
+msgid "Could not open the icon file."
+msgstr "Kuvaketiedostoa ei voitu avata."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 t %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 pv %2 t"
+
+msgid "Never run"
+msgstr "Ei koskaan käynnistetty"
+
+msgid "Today, %1"
+msgstr "Tänään, %1"
+
+msgid "Yesterday"
+msgstr "Eilen"
+
+msgid "Pausing"
+msgstr "Tauotus"
+
+msgid "Confirmations"
+msgstr "Vahvistukset"
+
+msgid "Files"
+msgstr "Tiedostot"
+
+msgid "Startup"
+msgstr "Käynnistys"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Kun tämä ei ole valittuna, Beige käynnistää emuloidun koneen suoraan eikä avaa virtuaalikoneiden hallintaa. Tulee voimaan, kun Beige käynnistetään seuraavan kerran."
+
+msgid "Use the VM Manager"
+msgstr "Käytä virtuaalikoneiden hallintaa"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Älä välitä multimedianäppäimiä isännälle"
+
+msgid "Change…"
+msgstr "Vaihda…"
+
+msgid "Machines folder:"
+msgstr "Koneiden kansio:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Käytä virtuaalikoneiden hallinnan klassista ulkoasua (tulee voimaan seuraavassa käynnistyksessä)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Virtuaalikoneiden hallinnan ulkoasu ennen Workbench-ulkoasua. Tulee voimaan, kun hallinta käynnistetään seuraavan kerran."
+
+msgid "Test again"
+msgstr "Testaa uudelleen"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Mittaa tämän tietokoneen nopeus uudelleen (noin kaksi sekuntia)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Arvioitu nopeus: pysynee 100%:ssa"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Arvioitu nopeus: voi pudota alle 100%:n"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Arvioitu nopeus: tuskin pysyy 100%:ssa"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Arvioitu nopeus: testataan tätä tietokonetta..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Arvioitu nopeus: testi epäonnistui"
+
+msgid "Estimated speed: no estimate"
+msgstr "Arvioitu nopeus: ei arviota"
+
+msgid "Computer"
+msgstr "Tietokone"
+
+msgid "Connections"
+msgstr "Liitännät"
+
+msgid "Other cards"
+msgstr "Muut kortit"
+
+msgid "Modems"
+msgstr "Modeemit"
+
+msgid "Integration"
+msgstr "Integrointi"
+
+msgid "Onboard"
+msgstr "Emolevyllä"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n kone"
+msgstr[1] "%n konetta"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n suoritin"
+msgstr[1] "%n suoritinta"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n kortti asennettu"
+msgstr[1] "%n korttia asennettu"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n päivä sitten"
+msgstr[1] "%n päivää sitten"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "mahtuu vielä %n"
+msgstr[1] "mahtuu vielä %n"

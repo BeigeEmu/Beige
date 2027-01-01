@@ -3600,13 +3600,13 @@ msgid "Dark"
 msgstr "Dunkel"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows Nativ"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows Klassisch"
 
 msgid "Force interpretation"
 msgstr "Erzwingen der Interpretation"
@@ -3952,7 +3952,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Name:"
 
 msgid "Chipset:"
 msgstr ""
@@ -3994,13 +3994,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4024,7 +4024,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Grafik"
 
 msgid "IDE"
 msgstr ""
@@ -4198,7 +4198,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
@@ -4213,7 +4213,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Unbekannt"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4234,7 +4234,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Fortsetzen"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4730,3 +4730,505 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Die Beige Guest Tools sind für diese Maschine ausgeschaltet.\n\nSchalten Sie sie zuerst unter Einstellungen > Integration ein und installieren Sie sie dann."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Tastenkürzel ändern"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Keine Einstellung gefunden"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Roland-Sound-Canvas-Bedienfeld beim Start des Synthesizers anzeigen"
+
+msgid "Same as the VM Manager"
+msgstr "Wie im VM Manager"
+
+msgid "Shortcut"
+msgstr "Tastenkürzel"
+
+msgid "Find a setting"
+msgstr "Einstellung suchen"
+
+msgid "Add a video card"
+msgstr "Grafikkarte hinzufügen"
+
+msgid "Add a 3D or add-on card"
+msgstr "3D- oder Zusatzkarte hinzufügen"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Die USB-Tastatur ist mit keinem USB-Anschluss verbunden: Sie bleibt ausgesteckt, bis Sie sie auf der Seite „USB“ anschließen."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Die USB-Maus ist mit keinem USB-Anschluss verbunden: Sie bleibt ausgesteckt, bis Sie sie auf der Seite „USB“ anschließen."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Der USB-Gamecontroller %1 ist mit keinem USB-Anschluss verbunden: Er bleibt ausgesteckt, bis Sie ihn auf der Seite „USB“ anschließen."
+
+msgid "USB cards"
+msgstr "USB-Karten"
+
+msgid "Add a USB card"
+msgstr "USB-Karte hinzufügen"
+
+msgid "Add a memory card"
+msgstr "Speicherkarte hinzufügen"
+
+msgid "Add a ROM card"
+msgstr "ROM-Karte hinzufügen"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Diese Hauptplatine hat einen eigenen USB-Controller; jede Karte fügt zwei weitere Anschlüsse hinzu. Was an den einzelnen Anschlüssen steckt, wird unten ausgewählt."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Jede Karte hat zwei Anschlüsse; was daran steckt, wird unten ausgewählt."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Was beim Start der Maschine an den einzelnen USB-Anschlüssen steckt. USB-Tastatur, -Maus und -Gamecontroller werden auf der Seite „Eingabegeräte“ ausgewählt; Geräte des Hosts werden bei laufender Maschine über das USB-Menü verbunden."
+
+msgid "USB ports"
+msgstr "USB-Anschlüsse"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Diese Maschine hat keinen USB-Controller: Wählen Sie eine Hauptplatine mit USB oder bauen Sie oben eine USB-Karte ein."
+
+msgid "Add a sound card"
+msgstr "Soundkarte hinzufügen"
+
+msgid "Add a hard disk controller"
+msgstr "Festplattencontroller hinzufügen"
+
+msgid "Add a SCSI controller"
+msgstr "SCSI-Controller hinzufügen"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROM-Controller hinzufügen"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Alle USB-Anschlüsse der virtuellen Maschine sind belegt oder zugewiesen. Trennen Sie zuerst ein Gerät über das USB-Menü, oder geben Sie unter Einstellungen > USB einen Anschluss frei bzw. fügen Sie dort einen USB-Hub hinzu."
+
+msgid "Add existing"
+msgstr "Vorhandene hinzufügen"
+
+msgid "What do you want to add?"
+msgstr "Was möchten Sie hinzufügen?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Den Ordner einer Maschine mit ihren Datenträgern und Einstellungen"
+
+msgid "The folder with the machine's %1"
+msgstr "Der Ordner mit der %1 der Maschine"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Nur eine Konfiguration für eine neue Maschine"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Vorhandene Maschine hinzufügen: Ordner auswählen"
+
+msgid "Configuration"
+msgstr "Konfiguration"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Fügen Sie hier den Inhalt der Konfigurationsdatei ein oder laden Sie die Datei."
+
+msgid "Name and location"
+msgstr "Name und Speicherort"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Benennen Sie die Maschine und wählen Sie ihren Speicherort"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Benennen Sie die Maschine. Ihr Ordner erhält diesen Namen."
+
+msgid "Location:"
+msgstr "Speicherort:"
+
+msgid "Please enter a name"
+msgstr "Bitte geben Sie einen Namen ein"
+
+msgid "The name cannot contain certain characters"
+msgstr "Der Name enthält unzulässige Zeichen"
+
+msgid "There is a machine with this name already"
+msgstr "Es gibt bereits eine Maschine mit diesem Namen"
+
+msgid "Please choose a folder for the machine"
+msgstr "Bitte wählen Sie einen Ordner für die Maschine"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Die Maschine erhält einen eigenen Ordner im oben angegebenen Ordner"
+
+msgid "Ready"
+msgstr "Fertig"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Als Nächstes öffnen sich die Einstellungen der neuen Maschine, um ihre Hardware auszuwählen."
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "Hardware"
+msgstr "Hardware"
+
+msgid "Notes"
+msgstr "Notizen"
+
+msgid "Log"
+msgstr "Protokoll"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Notizen zu dieser Maschine: wofür sie da ist, was installiert ist, was zu beachten ist…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Noch nichts: Starts, Stopps und Statusänderungen dieser Maschine erscheinen hier, solange der Manager läuft."
+
+msgid "Reset"
+msgstr "Kaltstart"
+
+msgid "Shut down"
+msgstr "Herunterfahren"
+
+msgid "More actions"
+msgstr "Weitere Aktionen"
+
+msgid "Drives"
+msgstr "Laufwerke"
+
+msgid "Components"
+msgstr "Komponenten"
+
+msgid "Slots"
+msgstr "Steckplätze"
+
+msgid "No machines yet"
+msgstr "Noch keine Maschinen"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Erstellen Sie eine mit „Neue Maschine“ oder legen Sie Maschinenordner in %1 ab"
+
+msgid "%1, since %2"
+msgstr "%1, seit %2"
+
+msgid "Never"
+msgstr "Nie"
+
+msgid "Uptime"
+msgstr "Laufzeit"
+
+msgid "Last run"
+msgstr "Zuletzt ausgeführt"
+
+msgid "Memory"
+msgstr "Hauptspeicher"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD-Laufwerk"
+
+msgid "Floppy drive %1:"
+msgstr "Diskettenlaufwerk %1:"
+
+msgid "Floppy drive"
+msgstr "Diskettenlaufwerk"
+
+msgid "Removable disk"
+msgstr "Wechseldatenträger"
+
+msgid "MO drive"
+msgstr "MO-Laufwerk"
+
+msgid "Tape drive"
+msgstr "Bandlaufwerk"
+
+msgid "MD DATA drive"
+msgstr "MD-DATA-Laufwerk"
+
+msgid "Chipset: %1"
+msgstr "Chipsatz: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Überwachung"
+
+msgid "Video capture"
+msgstr "Videoaufnahme"
+
+msgid "MIDI out"
+msgstr "MIDI-Ausgang"
+
+msgid "%1 in all"
+msgstr "%1 insgesamt"
+
+msgid "Floppy"
+msgstr "Diskette"
+
+msgid "Bridge"
+msgstr "Bridge"
+
+msgid "Card"
+msgstr "Karte"
+
+msgid "I/O"
+msgstr "E/A"
+
+msgid "Empty"
+msgstr "Leer"
+
+msgid "Off: a video card is fitted"
+msgstr "Aus: Grafikkarte eingebaut"
+
+msgid "Off: a sound card is fitted"
+msgstr "Aus: Soundkarte eingebaut"
+
+msgid "Off: a network card is fitted"
+msgstr "Aus: Netzwerkkarte eingebaut"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Die Hauptplatine wurde seit der letzten Ausführung der Maschine geändert: Schalten Sie sie einmal ein, um zu sehen, in welchem Steckplatz jede Karte sitzt."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Schalten Sie die Maschine einmal ein, um zu sehen, in welchem Steckplatz jede Karte sitzt."
+
+msgid "As of the machine's last start, %1."
+msgstr "Stand beim letzten Start der Maschine: %1."
+
+msgid "Starting"
+msgstr "Startet"
+
+msgid "Powered off"
+msgstr "Ausgeschaltet"
+
+msgid "Process ID %1"
+msgstr "Prozess-ID %1"
+
+msgid "Resume"
+msgstr "Fortsetzen"
+
+msgid "Show window"
+msgstr "Fenster anzeigen"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "&Add existing…"
+msgstr "&Vorhandene hinzufügen…"
+
+msgid "Show &window"
+msgstr "&Fenster anzeigen"
+
+msgid "All"
+msgstr "Alle"
+
+msgid "Show every machine"
+msgstr "Alle Maschinen anzeigen"
+
+msgid "Show only machines with this processor family"
+msgstr "Nur Maschinen mit dieser Prozessorfamilie anzeigen"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "In %2 gibt es keine %1: Dieser Ordner ist keine Maschine."
+
+msgid "That machine is already in the list."
+msgstr "Diese Maschine ist bereits in der Liste."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Die Maschine wird in den Maschinenordner kopiert:\n%1\n\nDas Original bleibt, wo es ist."
+
+msgid "The machine could not be copied."
+msgstr "Die Maschine konnte nicht kopiert werden."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Maschinen, Prozessoren, Karten suchen…"
+
+msgid "%1 beside %2"
+msgstr "%1 neben %2"
+
+msgid "&Machine"
+msgstr "&Maschine"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Maschinenordner von einem anderen Ort hinzufügen"
+
+msgid "Search (Ctrl+F)"
+msgstr "Suchen (Strg+F)"
+
+msgid "Host CPU %1%"
+msgstr "Host-CPU %1%"
+
+msgid "Settings opened"
+msgstr "Einstellungen geöffnet"
+
+msgid "Machine started"
+msgstr "Maschine gestartet"
+
+msgid "The process ended with exit code %1"
+msgstr "Der Prozess wurde mit dem Exit-Code %1 beendet"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Unbekannte Maschine"
+
+msgid "Unknown CPU"
+msgstr "Unbekannter Prozessor"
+
+msgid "Screenshot taken"
+msgstr "Screenshot aufgenommen"
+
+msgid "Waiting for the screen…"
+msgstr "Warten auf das Bild…"
+
+msgid "Live · %1"
+msgstr "Live · %1"
+
+msgid "Live"
+msgstr "Live"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "<a href=\"#newmachine\">Erstellen Sie eine neue Maschine</a> oder <a href=\"#addexisting\">fügen Sie eine vorhandene hinzu</a>, um loszulegen."
+
+msgid "Use a custom icon:"
+msgstr "Eigenes Symbol verwenden:"
+
+msgid "Images"
+msgstr "Bilder"
+
+msgid "Could not open the icon file."
+msgstr "Die Symboldatei konnte nicht geöffnet werden."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 h %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 h"
+
+msgid "Never run"
+msgstr "Nie ausgeführt"
+
+msgid "Today, %1"
+msgstr "Heute, %1"
+
+msgid "Yesterday"
+msgstr "Gestern"
+
+msgid "Pausing"
+msgstr "Pausieren"
+
+msgid "Confirmations"
+msgstr "Bestätigungen"
+
+msgid "Files"
+msgstr "Dateien"
+
+msgid "Startup"
+msgstr "Programmstart"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Wenn deaktiviert, startet Beige direkt die emulierte Maschine, statt den VM Manager zu öffnen. Wird beim nächsten Start von Beige wirksam."
+
+msgid "Use the VM Manager"
+msgstr "VM Manager verwenden"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Multimediatasten nicht an den Host weitergeben"
+
+msgid "Change…"
+msgstr "Ändern…"
+
+msgid "Machines folder:"
+msgstr "Maschinenordner:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Klassisches Design des VM Managers verwenden (wird beim nächsten Start wirksam)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Das Aussehen des VM Managers vor dem Workbench-Design. Wird beim nächsten Start des VM Managers wirksam."
+
+msgid "Test again"
+msgstr "Erneut testen"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Geschwindigkeit dieses Computers erneut messen (etwa zwei Sekunden)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Geschätzte Geschwindigkeit: sollte 100% halten"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Geschätzte Geschwindigkeit: kann unter 100% fallen"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Geschätzte Geschwindigkeit: hält 100% wahrscheinlich nicht"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Geschätzte Geschwindigkeit: dieser Computer wird getestet..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Geschätzte Geschwindigkeit: Test fehlgeschlagen"
+
+msgid "Estimated speed: no estimate"
+msgstr "Geschätzte Geschwindigkeit: keine Schätzung"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Connections"
+msgstr "Verbindungen"
+
+msgid "Other cards"
+msgstr "Andere Karten"
+
+msgid "Modems"
+msgstr "Modems"
+
+msgid "Integration"
+msgstr "Integration"
+
+msgid "Onboard"
+msgstr "Onboard"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n Maschine"
+msgstr[1] "%n Maschinen"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n Prozessor"
+msgstr[1] "%n Prozessoren"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n Karte eingebaut"
+msgstr[1] "%n Karten eingebaut"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "vor %n Tag"
+msgstr[1] "vor %n Tagen"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "Platz für %n weitere"
+msgstr[1] "Platz für %n weitere"

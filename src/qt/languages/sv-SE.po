@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 bildskärmsadapter"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2-grafik"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1520,7 +1520,7 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Ta bort virtuella maskiner till Papperskorgen"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
 msgstr "Visa maskiner som körs i min Discord-status"
@@ -3597,13 +3597,13 @@ msgid "Dark"
 msgstr "Mörk"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows Standard"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows Klassisk"
 
 msgid "Force interpretation"
 msgstr "Tvinga tolkning"
@@ -3645,13 +3645,13 @@ msgid "System Default"
 msgstr "Systemstandard"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Omsamplare:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "snabbast, lägst kvalitet"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "långsammast, bäst kvalitet"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Avbildning eller mapp \"%s\" kunde ej öppnas."
@@ -3940,7 +3940,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Namn:"
 
 msgid "Chipset:"
 msgstr ""
@@ -3982,13 +3982,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4012,7 +4012,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Grafik"
 
 msgid "IDE"
 msgstr ""
@@ -4188,7 +4188,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
@@ -4203,7 +4203,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Okänd"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4224,7 +4224,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Fortsätt"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4720,3 +4720,505 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools är avstängda för den här maskinen.\n\nSlå först på dem i Inställningar > Integrering och installera dem sedan."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Ändra kortkommando"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Ingen inställning hittades"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Visa panelen för Roland Sound Canvas när synten startar"
+
+msgid "Same as the VM Manager"
+msgstr "Samma som VM-hanteraren"
+
+msgid "Shortcut"
+msgstr "Kortkommando"
+
+msgid "Find a setting"
+msgstr "Sök inställning"
+
+msgid "Add a video card"
+msgstr "Lägg till ett bildskärmskort"
+
+msgid "Add a 3D or add-on card"
+msgstr "Lägg till ett 3D- eller tilläggskort"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-tangentbordet är inte anslutet till någon USB-port: det förblir urkopplat tills du ansluter det på sidan USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-musen är inte ansluten till någon USB-port: den förblir urkopplad tills du ansluter den på sidan USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-spelkontroll %1 är inte ansluten till någon USB-port: den förblir urkopplad tills du ansluter den på sidan USB."
+
+msgid "USB cards"
+msgstr "USB-kort"
+
+msgid "Add a USB card"
+msgstr "Lägg till ett USB-kort"
+
+msgid "Add a memory card"
+msgstr "Lägg till ett minneskort"
+
+msgid "Add a ROM card"
+msgstr "Lägg till ett ROM-kort"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Det här moderkortet har en egen USB-styrenhet; varje kort ger ytterligare två portar utöver den. Vad som är anslutet till varje port väljs nedan."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Varje kort har två portar; vad som är anslutet till dem väljs nedan."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Vad som är anslutet till varje USB-port när maskinen startar. USB-tangentbord, USB-mus och USB-spelkontroller väljs på sidan Inmatningsenheter; värdens enheter ansluts från USB-menyn medan maskinen körs."
+
+msgid "USB ports"
+msgstr "USB-portar"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Den här maskinen har ingen USB-styrenhet: välj ett moderkort med USB eller sätt i ett USB-kort ovan."
+
+msgid "Add a sound card"
+msgstr "Lägg till ett ljudkort"
+
+msgid "Add a hard disk controller"
+msgstr "Lägg till en styrenhet för hårddisk"
+
+msgid "Add a SCSI controller"
+msgstr "Lägg till en SCSI-styrenhet"
+
+msgid "Add a CD-ROM controller"
+msgstr "Lägg till en styrenhet för CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Alla USB-portar i den virtuella maskinen används eller är tilldelade. Koppla först från en enhet via USB-menyn, eller frigör en port eller lägg till en USB-hubb i Inställningar > USB."
+
+msgid "Add existing"
+msgstr "Lägg till befintlig"
+
+msgid "What do you want to add?"
+msgstr "Vad vill du lägga till?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "En maskins mapp, med dess diskar och inställningar"
+
+msgid "The folder with the machine's %1"
+msgstr "Mappen med maskinens %1"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Endast en konfiguration, för en ny maskin"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Lägg till en befintlig maskin: välj dess mapp"
+
+msgid "Configuration"
+msgstr "Konfiguration"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Klistra in innehållet i konfigurationsfilen här eller läs in filen."
+
+msgid "Name and location"
+msgstr "Namn och plats"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Namnge maskinen och välj var den ska sparas"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Namnge maskinen. Dess mapp får detta namn."
+
+msgid "Location:"
+msgstr "Plats:"
+
+msgid "Please enter a name"
+msgstr "Ange ett namn"
+
+msgid "The name cannot contain certain characters"
+msgstr "Namnet innehåller otillåtna tecken"
+
+msgid "There is a machine with this name already"
+msgstr "Det finns redan en maskin med det här namnet"
+
+msgid "Please choose a folder for the machine"
+msgstr "Välj en mapp för maskinen"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Maskinen får en egen mapp i mappen ovan"
+
+msgid "Ready"
+msgstr "Klart"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Härnäst öppnas den nya maskinens inställningar, där du väljer dess maskinvara."
+
+msgid "Overview"
+msgstr "Översikt"
+
+msgid "Hardware"
+msgstr "Maskinvara"
+
+msgid "Notes"
+msgstr "Anteckningar"
+
+msgid "Log"
+msgstr "Logg"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Anteckningar om den här maskinen: vad den är till för, vad som är installerat, vad du ska komma ihåg…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Inget ännu: här visas när maskinen startar, stoppas och ändrar status medan hanteraren körs."
+
+msgid "Reset"
+msgstr "Starta om"
+
+msgid "Shut down"
+msgstr "Stäng av"
+
+msgid "More actions"
+msgstr "Fler åtgärder"
+
+msgid "Drives"
+msgstr "Diskenheter"
+
+msgid "Components"
+msgstr "Komponenter"
+
+msgid "Slots"
+msgstr "Kortplatser"
+
+msgid "No machines yet"
+msgstr "Inga maskiner ännu"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Skapa en med Ny maskin eller lägg maskinmappar i %1"
+
+msgid "%1, since %2"
+msgstr "%1, sedan %2"
+
+msgid "Never"
+msgstr "Aldrig"
+
+msgid "Uptime"
+msgstr "Drifttid"
+
+msgid "Last run"
+msgstr "Kördes senast"
+
+msgid "Memory"
+msgstr "Minne"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD-enhet"
+
+msgid "Floppy drive %1:"
+msgstr "Diskettenhet %1:"
+
+msgid "Floppy drive"
+msgstr "Diskettenhet"
+
+msgid "Removable disk"
+msgstr "Flyttbar disk"
+
+msgid "MO drive"
+msgstr "MO-enhet"
+
+msgid "Tape drive"
+msgstr "Bandenhet"
+
+msgid "MD DATA drive"
+msgstr "MD DATA-enhet"
+
+msgid "Chipset: %1"
+msgstr "Kretsuppsättning: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Övervakning"
+
+msgid "Video capture"
+msgstr "Videoinspelning"
+
+msgid "MIDI out"
+msgstr "MIDI-utgång"
+
+msgid "%1 in all"
+msgstr "%1 totalt"
+
+msgid "Floppy"
+msgstr "Diskett"
+
+msgid "Bridge"
+msgstr "Brygga"
+
+msgid "Card"
+msgstr "Kort"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Tom"
+
+msgid "Off: a video card is fitted"
+msgstr "Av: ett bildskärmskort är installerat"
+
+msgid "Off: a sound card is fitted"
+msgstr "Av: ett ljudkort är installerat"
+
+msgid "Off: a network card is fitted"
+msgstr "Av: ett nätverkskort är installerat"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Moderkortet har bytts sedan maskinen senast kördes: starta den en gång för att se vilken kortplats varje kort sitter i."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Starta maskinen en gång för att se vilken kortplats varje kort sitter i."
+
+msgid "As of the machine's last start, %1."
+msgstr "Enligt maskinens senaste start: %1."
+
+msgid "Starting"
+msgstr "Startar"
+
+msgid "Powered off"
+msgstr "Avstängd"
+
+msgid "Process ID %1"
+msgstr "Process-ID %1"
+
+msgid "Resume"
+msgstr "Fortsätt"
+
+msgid "Show window"
+msgstr "Visa fönster"
+
+msgid "Active"
+msgstr "Aktiva"
+
+msgid "&Add existing…"
+msgstr "&Lägg till befintlig…"
+
+msgid "Show &window"
+msgstr "Visa &fönster"
+
+msgid "All"
+msgstr "Alla"
+
+msgid "Show every machine"
+msgstr "Visa alla maskiner"
+
+msgid "Show only machines with this processor family"
+msgstr "Visa endast maskiner med den här processorfamiljen"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Det finns ingen %1 i %2: den mappen är inte en maskin."
+
+msgid "That machine is already in the list."
+msgstr "Den maskinen finns redan i listan."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Maskinen kommer att kopieras till maskinmappen:\n%1\n\nOriginalet blir kvar där det är."
+
+msgid "The machine could not be copied."
+msgstr "Maskinen kunde inte kopieras."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Sök maskiner, processorer, kort…"
+
+msgid "%1 beside %2"
+msgstr "%1 bredvid %2"
+
+msgid "&Machine"
+msgstr "&Maskin"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Lägg till en maskinmapp från en annan plats"
+
+msgid "Search (Ctrl+F)"
+msgstr "Sök (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Värdens processor %1%"
+
+msgid "Settings opened"
+msgstr "Inställningarna öppnades"
+
+msgid "Machine started"
+msgstr "Maskinen startades"
+
+msgid "The process ended with exit code %1"
+msgstr "Processen avslutades med kod %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Okänd maskin"
+
+msgid "Unknown CPU"
+msgstr "Okänd processor"
+
+msgid "Screenshot taken"
+msgstr "Skärmbild tagen"
+
+msgid "Waiting for the screen…"
+msgstr "Väntar på skärmen…"
+
+msgid "Live · %1"
+msgstr "Live · %1"
+
+msgid "Live"
+msgstr "Live"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Kom igång genom att <a href=\"#newmachine\">skapa en ny maskin</a> eller <a href=\"#addexisting\">lägga till en befintlig</a>."
+
+msgid "Use a custom icon:"
+msgstr "Använd en egen ikon:"
+
+msgid "Images"
+msgstr "Bilder"
+
+msgid "Could not open the icon file."
+msgstr "Ikonfilen kunde inte öppnas."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 tim %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 tim"
+
+msgid "Never run"
+msgstr "Aldrig körd"
+
+msgid "Today, %1"
+msgstr "I dag, %1"
+
+msgid "Yesterday"
+msgstr "I går"
+
+msgid "Pausing"
+msgstr "Pausning"
+
+msgid "Confirmations"
+msgstr "Bekräftelser"
+
+msgid "Files"
+msgstr "Filer"
+
+msgid "Startup"
+msgstr "Start"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "När detta är avmarkerat startar Beige den emulerade maskinen direkt i stället för att öppna VM-hanteraren. Träder i kraft nästa gång Beige startas."
+
+msgid "Use the VM Manager"
+msgstr "Använd VM-hanteraren"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Skicka inte multimediatangenter till värden"
+
+msgid "Change…"
+msgstr "Ändra…"
+
+msgid "Machines folder:"
+msgstr "Maskinmapp:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Använd VM-hanterarens klassiska utseende (träder i kraft vid nästa start)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "VM-hanterarens utseende före Workbench-designen. Träder i kraft nästa gång VM-hanteraren startas."
+
+msgid "Test again"
+msgstr "Testa igen"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Mät den här datorns hastighet igen (cirka två sekunder)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Beräknad hastighet: bör hålla 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Beräknad hastighet: kan sjunka under 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Beräknad hastighet: håller troligen inte 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Beräknad hastighet: testar den här datorn..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Beräknad hastighet: testet misslyckades"
+
+msgid "Estimated speed: no estimate"
+msgstr "Beräknad hastighet: ingen uppskattning"
+
+msgid "Computer"
+msgstr "Dator"
+
+msgid "Connections"
+msgstr "Anslutningar"
+
+msgid "Other cards"
+msgstr "Andra kort"
+
+msgid "Modems"
+msgstr "Modem"
+
+msgid "Integration"
+msgstr "Integrering"
+
+msgid "Onboard"
+msgstr "Inbyggd"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n maskin"
+msgstr[1] "%n maskiner"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n processor"
+msgstr[1] "%n processorer"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n kort installerat"
+msgstr[1] "%n kort installerade"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "för %n dag sedan"
+msgstr[1] "för %n dagar sedan"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "plats för %n till"
+msgstr[1] "plats för %n till"

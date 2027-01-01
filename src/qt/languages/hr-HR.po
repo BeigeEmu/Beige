@@ -531,7 +531,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "Grafika adaptera za prikaz IBM PS/55"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Grafika PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1524,33 +1524,37 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Izbrisate virtualne sisteme u Koš za smeće"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "Prikaži pokrenute sisteme u mom Discord statusu"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "Prikazani detalji:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "Naziv sistema i hardver"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "Samo hardver"
 
 msgid "No details"
-msgstr ""
+msgstr "Bez detalja"
 
 msgid "Using %1"
-msgstr ""
+msgstr "Koristi %1"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n sistem aktivan"
+msgstr[1] "%n sistema aktivna"
+msgstr[2] "%n sistema aktivno"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+ još %n)"
+msgstr[1] " (+ još %n)"
+msgstr[2] " (+ još %n)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3601,13 +3605,13 @@ msgid "Dark"
 msgstr "Tamno"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Izvorni Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Klasični Windows"
 
 msgid "Force interpretation"
 msgstr "Prisilna interpretacija"
@@ -3649,13 +3653,13 @@ msgid "System Default"
 msgstr "Zadana postavka operativnog sustava"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Preuzorkivač:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "najbrže, najniža kvaliteta"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "najsporije, najbolja kvaliteta"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Nije bilo moguće otvoriti sliku ili mapu \"%s\"."
@@ -3920,7 +3924,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Naziv:"
 
 msgid "Chipset:"
 msgstr ""
@@ -3962,13 +3966,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -3992,7 +3996,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Video"
 
 msgid "IDE"
 msgstr ""
@@ -4166,7 +4170,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
@@ -4181,7 +4185,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Nepoznato"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4202,7 +4206,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Nastavi"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4698,3 +4702,510 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Alati za goste programa Beige isključeni su za ovaj sistem.\n\nNajprije ih uključite u Opcije > Integracija, a zatim ih instalirajte."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Promijeni prečac"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Nije pronađena nijedna opcija"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Prikaži ploču Roland Sound Canvas pri pokretanju sintetizatora"
+
+msgid "Same as the VM Manager"
+msgstr "Kao u upravitelju virtualnih sistema"
+
+msgid "Shortcut"
+msgstr "Prečac"
+
+msgid "Find a setting"
+msgstr "Pronađi opciju"
+
+msgid "Add a video card"
+msgstr "Dodaj video karticu"
+
+msgid "Add a 3D or add-on card"
+msgstr "Dodaj 3D ili dodatnu karticu"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB tipkovnica nije spojena na USB priključak: ostaje isključena dok je ne spojite na stranici USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB miš nije spojen na USB priključak: ostaje isključen dok ga ne spojite na stranici USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB kontroler za igre %1 nije spojen na USB priključak: ostaje isključen dok ga ne spojite na stranici USB."
+
+msgid "USB cards"
+msgstr "USB kartice"
+
+msgid "Add a USB card"
+msgstr "Dodaj USB karticu"
+
+msgid "Add a memory card"
+msgstr "Dodaj memorijsku karticu"
+
+msgid "Add a ROM card"
+msgstr "Dodaj ROM karticu"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Ova matična ploča ima vlastiti USB kontroler; svaka kartica uz njega dodaje još dva priključka. Što je spojeno na svaki priključak odabire se u nastavku."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Svaka kartica ima dva priključka; što je na njih spojeno odabire se u nastavku."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Što je spojeno na svaki USB priključak pri pokretanju sistema. USB tipkovnica, miš i kontroleri za igre odabiru se na stranici Ulazni uređaji; uređaji nositelja spajaju se iz izbornika USB dok sistem radi."
+
+msgid "USB ports"
+msgstr "USB priključci"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Ovaj sistem nema USB kontroler: odaberite matičnu ploču s USB-om ili iznad ugradite USB karticu."
+
+msgid "Add a sound card"
+msgstr "Dodaj zvučnu karticu"
+
+msgid "Add a hard disk controller"
+msgstr "Dodaj kontroler tvrdog diska"
+
+msgid "Add a SCSI controller"
+msgstr "Dodaj kontroler SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Dodaj kontroler CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Svi USB priključci virtualnog sistema zauzeti su ili dodijeljeni. Najprije odspojite neki uređaj iz izbornika USB ili oslobodite priključak ili dodajte USB koncentrator u Opcije > USB."
+
+msgid "Add existing"
+msgstr "Dodaj postojeći"
+
+msgid "What do you want to add?"
+msgstr "Što želite dodati?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Mapu sistema s njegovim diskovima i opcijama"
+
+msgid "The folder with the machine's %1"
+msgstr "Mapa u kojoj je datoteka %1 sistema"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Samo konfiguraciju za novi sistem"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Dodavanje postojećeg sistema: odaberite njegovu mapu"
+
+msgid "Configuration"
+msgstr "Konfiguracija"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Ovdje zalijepite sadržaj konfiguracijske datoteke ili učitajte datoteku."
+
+msgid "Name and location"
+msgstr "Naziv i lokacija"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Imenujte sistem i odaberite gdje će se čuvati"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Imenujte sistem. Njegova mapa dobit će isti naziv."
+
+msgid "Location:"
+msgstr "Lokacija:"
+
+msgid "Please enter a name"
+msgstr "Unesite naziv"
+
+msgid "The name cannot contain certain characters"
+msgstr "Naziv sadrži nedopuštene znakove"
+
+msgid "There is a machine with this name already"
+msgstr "Sistem s tim nazivom već postoji"
+
+msgid "Please choose a folder for the machine"
+msgstr "Odaberite mapu za sistem"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Sistem će dobiti vlastitu mapu unutar gore navedene"
+
+msgid "Ready"
+msgstr "Spremno"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Sljedeće se otvaraju opcije novog sistema, gdje možete odabrati njegov hardver."
+
+msgid "Overview"
+msgstr "Pregled"
+
+msgid "Hardware"
+msgstr "Hardver"
+
+msgid "Notes"
+msgstr "Bilješke"
+
+msgid "Log"
+msgstr "Zapisnik"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Bilješke o ovom sistemu: čemu služi, što je instalirano, što treba zapamtiti…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Još nema ničega: ovdje se prikazuju pokretanja, zaustavljanja i promjene statusa ovog sistema dok upravitelj radi."
+
+msgid "Reset"
+msgstr "Resetiraj"
+
+msgid "Shut down"
+msgstr "Isključi"
+
+msgid "More actions"
+msgstr "Više radnji"
+
+msgid "Drives"
+msgstr "Pogoni"
+
+msgid "Components"
+msgstr "Komponente"
+
+msgid "Slots"
+msgstr "Utori"
+
+msgid "No machines yet"
+msgstr "Još nema sistema"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Stvorite ga gumbom Novi sistem ili stavite mape sistema u %1"
+
+msgid "%1, since %2"
+msgstr "%1, od %2"
+
+msgid "Never"
+msgstr "Nikad"
+
+msgid "Uptime"
+msgstr "Vrijeme rada"
+
+msgid "Last run"
+msgstr "Zadnje pokretanje"
+
+msgid "Memory"
+msgstr "Memorija"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD pogon"
+
+msgid "Floppy drive %1:"
+msgstr "Disketni pogon %1:"
+
+msgid "Floppy drive"
+msgstr "Disketni pogon"
+
+msgid "Removable disk"
+msgstr "Izmjenjivi disk"
+
+msgid "MO drive"
+msgstr "MO pogon"
+
+msgid "Tape drive"
+msgstr "Tračni pogon"
+
+msgid "MD DATA drive"
+msgstr "MD DATA pogon"
+
+msgid "Chipset: %1"
+msgstr "Čipset: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Nadzor"
+
+msgid "Video capture"
+msgstr "Snimanje videa"
+
+msgid "MIDI out"
+msgstr "Izlaz MIDI"
+
+msgid "%1 in all"
+msgstr "ukupno %1"
+
+msgid "Floppy"
+msgstr "Diskete"
+
+msgid "Bridge"
+msgstr "Most"
+
+msgid "Card"
+msgstr "Kartica"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Prazno"
+
+msgid "Off: a video card is fitted"
+msgstr "Isključeno: ugrađena je video kartica"
+
+msgid "Off: a sound card is fitted"
+msgstr "Isključeno: ugrađena je zvučna kartica"
+
+msgid "Off: a network card is fitted"
+msgstr "Isključeno: ugrađena je mrežna kartica"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Matična ploča promijenjena je od zadnjeg pokretanja sistema: pokrenite ga jednom da biste vidjeli u kojem je utoru svaka kartica."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Pokrenite sistem jednom da biste vidjeli u kojem je utoru svaka kartica."
+
+msgid "As of the machine's last start, %1."
+msgstr "Stanje pri zadnjem pokretanju sistema, %1."
+
+msgid "Starting"
+msgstr "Pokretanje"
+
+msgid "Powered off"
+msgstr "Isključen"
+
+msgid "Process ID %1"
+msgstr "ID procesa %1"
+
+msgid "Resume"
+msgstr "Nastavi"
+
+msgid "Show window"
+msgstr "Prikaži prozor"
+
+msgid "Active"
+msgstr "Aktivni"
+
+msgid "&Add existing…"
+msgstr "&Dodaj postojeći…"
+
+msgid "Show &window"
+msgstr "Prikaži &prozor"
+
+msgid "All"
+msgstr "Svi"
+
+msgid "Show every machine"
+msgstr "Prikaži sve sisteme"
+
+msgid "Show only machines with this processor family"
+msgstr "Prikaži samo sisteme s ovom obitelji procesora"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "U mapi %2 nema datoteke %1: to nije mapa sistema."
+
+msgid "That machine is already in the list."
+msgstr "Taj je sistem već na popisu."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Sistem će se kopirati u mapu sistema:\n%1\n\nIzvornik ostaje gdje jest."
+
+msgid "The machine could not be copied."
+msgstr "Sistem nije bilo moguće kopirati."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Pretraži sisteme, procesore, kartice…"
+
+msgid "%1 beside %2"
+msgstr "%1 uz %2"
+
+msgid "&Machine"
+msgstr "&Sistem"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Dodaj mapu sistema s drugog mjesta"
+
+msgid "Search (Ctrl+F)"
+msgstr "Pretraživanje (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "CPU nositelja %1%"
+
+msgid "Settings opened"
+msgstr "Opcije otvorene"
+
+msgid "Machine started"
+msgstr "Sistem pokrenut"
+
+msgid "The process ended with exit code %1"
+msgstr "Proces je završio s izlaznim kodom %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Nepoznat sistem"
+
+msgid "Unknown CPU"
+msgstr "Nepoznat procesor"
+
+msgid "Screenshot taken"
+msgstr "Snimka zaslona napravljena"
+
+msgid "Waiting for the screen…"
+msgstr "Čekanje slike zaslona…"
+
+msgid "Live · %1"
+msgstr "Uživo · %1"
+
+msgid "Live"
+msgstr "Uživo"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Za početak <a href=\"#newmachine\">stvorite novi sistem</a> ili <a href=\"#addexisting\">dodajte postojeći</a>."
+
+msgid "Use a custom icon:"
+msgstr "Koristi vlastitu ikonu:"
+
+msgid "Images"
+msgstr "Slike"
+
+msgid "Could not open the icon file."
+msgstr "Nije bilo moguće otvoriti datoteku ikone."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 h %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 h"
+
+msgid "Never run"
+msgstr "Nikad pokrenut"
+
+msgid "Today, %1"
+msgstr "Danas, %1"
+
+msgid "Yesterday"
+msgstr "Jučer"
+
+msgid "Pausing"
+msgstr "Pauziranje"
+
+msgid "Confirmations"
+msgstr "Potvrde"
+
+msgid "Files"
+msgstr "Datoteke"
+
+msgid "Startup"
+msgstr "Pokretanje"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Kad nije označeno, Beige izravno pokreće emulirani sistem umjesto da otvori upravitelj virtualnih sistema. Primjenjuje se pri sljedećem pokretanju programa Beige."
+
+msgid "Use the VM Manager"
+msgstr "Koristi upravitelj virtualnih sistema"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Ne prosljeđuj multimedijske tipke nositelju"
+
+msgid "Change…"
+msgstr "Promijeni…"
+
+msgid "Machines folder:"
+msgstr "Mapa sistema:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Koristi klasični izgled upravitelja virtualnih sistema (primjenjuje se pri sljedećem pokretanju)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Izgled upravitelja virtualnih sistema prije dizajna Workbench. Primjenjuje se pri sljedećem pokretanju upravitelja."
+
+msgid "Test again"
+msgstr "Testiraj ponovno"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Ponovno izmjeri brzinu ovog računala (oko dvije sekunde)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Procijenjena brzina: trebala bi držati 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Procijenjena brzina: može pasti ispod 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Procijenjena brzina: vjerojatno neće držati 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Procijenjena brzina: testiranje ovog računala..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Procijenjena brzina: test nije uspio"
+
+msgid "Estimated speed: no estimate"
+msgstr "Procijenjena brzina: nema procjene"
+
+msgid "Computer"
+msgstr "Računalo"
+
+msgid "Connections"
+msgstr "Veze"
+
+msgid "Other cards"
+msgstr "Ostale kartice"
+
+msgid "Modems"
+msgstr "Modemi"
+
+msgid "Integration"
+msgstr "Integracija"
+
+msgid "Onboard"
+msgstr "Na ploči"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n sistem"
+msgstr[1] "%n sistema"
+msgstr[2] "%n sistema"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n procesor"
+msgstr[1] "%n procesora"
+msgstr[2] "%n procesora"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n ugrađena kartica"
+msgstr[1] "%n ugrađene kartice"
+msgstr[2] "%n ugrađenih kartica"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "prije %n dan"
+msgstr[1] "prije %n dana"
+msgstr[2] "prije %n dana"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "stane još %n"
+msgstr[1] "stanu još %n"
+msgstr[2] "stane još %n"

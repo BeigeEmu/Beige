@@ -3727,13 +3727,13 @@ msgid "Dark"
 msgstr "暗色"
 
 msgid "Style:"
-msgstr ""
+msgstr "样式:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows 原生"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows 经典"
 
 msgid "Force interpretation"
 msgstr "强制解释执行"
@@ -3775,13 +3775,13 @@ msgid "System Default"
 msgstr "系统默认"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "重采样器:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "最快，质量最低"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "最慢，质量最佳"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "无法打开镜像或文件夹“%s”。"
@@ -4048,7 +4048,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "名称:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4090,13 +4090,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4120,7 +4120,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "显卡"
 
 msgid "IDE"
 msgstr ""
@@ -4294,7 +4294,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "调制解调器"
 
 msgid "Network card"
 msgstr ""
@@ -4309,7 +4309,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "未知"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4330,7 +4330,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "继续(&C)"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4970,3 +4970,500 @@ msgstr ""
 
 msgid "Parallel port"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "此虚拟机未启用 Beige Guest Tools。\n\n请先在“设置 > 集成”中启用，然后再安装。"
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "更改快捷键"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "未找到设置"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "合成器启动时显示 Roland Sound Canvas 面板"
+
+msgid "Same as the VM Manager"
+msgstr "与虚拟机管理器相同"
+
+msgid "Shortcut"
+msgstr "快捷键"
+
+msgid "Find a setting"
+msgstr "查找设置"
+
+msgid "Add a video card"
+msgstr "添加显卡"
+
+msgid "Add a 3D or add-on card"
+msgstr "添加 3D 卡或附加卡"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 键盘未连接到 USB 端口：在“USB”页面中连接之前，它将保持未插入状态。"
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 鼠标未连接到 USB 端口：在“USB”页面中连接之前，它将保持未插入状态。"
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 游戏控制器 %1 未连接到 USB 端口：在“USB”页面中连接之前，它将保持未插入状态。"
+
+msgid "USB cards"
+msgstr "USB 卡"
+
+msgid "Add a USB card"
+msgstr "添加 USB 卡"
+
+msgid "Add a memory card"
+msgstr "添加内存扩展卡"
+
+msgid "Add a ROM card"
+msgstr "添加 ROM 卡"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "此主板自带 USB 控制器；每张卡会再增加两个端口。各端口连接的设备在下方选择。"
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "每张卡有两个端口；连接的设备在下方选择。"
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "虚拟机启动时各 USB 端口连接的设备。USB 键盘、鼠标和游戏控制器在“输入设备”页面中选择；主机设备在虚拟机运行时通过 USB 菜单连接。"
+
+msgid "USB ports"
+msgstr "USB 端口"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "此虚拟机没有 USB 控制器：请选择带 USB 的主板，或在上方安装 USB 卡。"
+
+msgid "Add a sound card"
+msgstr "添加声卡"
+
+msgid "Add a hard disk controller"
+msgstr "添加硬盘控制器"
+
+msgid "Add a SCSI controller"
+msgstr "添加 SCSI 控制器"
+
+msgid "Add a CD-ROM controller"
+msgstr "添加 CD-ROM 控制器"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "虚拟机的所有 USB 端口均已使用或已分配。请先通过 USB 菜单断开一个设备，或在“设置 > USB”中腾出一个端口或添加 USB 集线器。"
+
+msgid "Add existing"
+msgstr "添加现有虚拟机"
+
+msgid "What do you want to add?"
+msgstr "您要添加什么？"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "虚拟机文件夹，包含其磁盘和设置"
+
+msgid "The folder with the machine's %1"
+msgstr "虚拟机的 %1 所在的文件夹"
+
+msgid "Only a configuration, for a new machine"
+msgstr "仅配置，用于新建虚拟机"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "添加现有虚拟机：选择其文件夹"
+
+msgid "Configuration"
+msgstr "配置"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "在此处粘贴配置文件的内容，或加载该文件。"
+
+msgid "Name and location"
+msgstr "名称和位置"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "为虚拟机命名并选择存放位置"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "为虚拟机命名。其文件夹将使用此名称。"
+
+msgid "Location:"
+msgstr "位置:"
+
+msgid "Please enter a name"
+msgstr "请输入名称"
+
+msgid "The name cannot contain certain characters"
+msgstr "名称中含有不允许使用的字符"
+
+msgid "There is a machine with this name already"
+msgstr "已存在同名的虚拟机"
+
+msgid "Please choose a folder for the machine"
+msgstr "请为虚拟机选择文件夹"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "将在上述文件夹中为虚拟机创建单独的文件夹"
+
+msgid "Ready"
+msgstr "准备就绪"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "接下来将打开新虚拟机的设置，以便选择其硬件。"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Hardware"
+msgstr "硬件"
+
+msgid "Notes"
+msgstr "备注"
+
+msgid "Log"
+msgstr "日志"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "关于此虚拟机的备注：用途、已安装的内容、需要记住的事项…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "暂无记录：管理器运行期间，此虚拟机的启动、停止和状态变化会显示在这里。"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid "Shut down"
+msgstr "关机"
+
+msgid "More actions"
+msgstr "更多操作"
+
+msgid "Drives"
+msgstr "驱动器"
+
+msgid "Components"
+msgstr "组件"
+
+msgid "Slots"
+msgstr "插槽"
+
+msgid "No machines yet"
+msgstr "还没有虚拟机"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "通过“新建虚拟机”创建，或将虚拟机文件夹放入 %1"
+
+msgid "%1, since %2"
+msgstr "%1，始于 %2"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "Uptime"
+msgstr "运行时间"
+
+msgid "Last run"
+msgstr "上次运行"
+
+msgid "Memory"
+msgstr "内存"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD 驱动器"
+
+msgid "Floppy drive %1:"
+msgstr "软盘驱动器 %1:"
+
+msgid "Floppy drive"
+msgstr "软盘驱动器"
+
+msgid "Removable disk"
+msgstr "可移动磁盘"
+
+msgid "MO drive"
+msgstr "磁光盘驱动器"
+
+msgid "Tape drive"
+msgstr "磁带驱动器"
+
+msgid "MD DATA drive"
+msgstr "MD DATA 驱动器"
+
+msgid "Chipset: %1"
+msgstr "芯片组: %1"
+
+msgid "Super I/O"
+msgstr "超级 I/O"
+
+msgid "Monitoring"
+msgstr "硬件监控"
+
+msgid "Video capture"
+msgstr "视频采集"
+
+msgid "MIDI out"
+msgstr "MIDI 输出"
+
+msgid "%1 in all"
+msgstr "共 %1"
+
+msgid "Floppy"
+msgstr "软盘"
+
+msgid "Bridge"
+msgstr "桥接器"
+
+msgid "Card"
+msgstr "扩展卡"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "空"
+
+msgid "Off: a video card is fitted"
+msgstr "已禁用：已安装显卡"
+
+msgid "Off: a sound card is fitted"
+msgstr "已禁用：已安装声卡"
+
+msgid "Off: a network card is fitted"
+msgstr "已禁用：已安装网卡"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "自虚拟机上次运行后主板已更改：请启动一次以查看各扩展卡所在的插槽。"
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "请启动一次虚拟机，以查看各扩展卡所在的插槽。"
+
+msgid "As of the machine's last start, %1."
+msgstr "截至虚拟机上次启动时（%1）。"
+
+msgid "Starting"
+msgstr "正在启动"
+
+msgid "Powered off"
+msgstr "已关机"
+
+msgid "Process ID %1"
+msgstr "进程 ID %1"
+
+msgid "Resume"
+msgstr "恢复"
+
+msgid "Show window"
+msgstr "显示窗口"
+
+msgid "Active"
+msgstr "活动中"
+
+msgid "&Add existing…"
+msgstr "添加现有虚拟机(&A)…"
+
+msgid "Show &window"
+msgstr "显示窗口(&W)"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Show every machine"
+msgstr "显示所有虚拟机"
+
+msgid "Show only machines with this processor family"
+msgstr "仅显示使用此处理器系列的虚拟机"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2 中没有 %1：该文件夹不是虚拟机。"
+
+msgid "That machine is already in the list."
+msgstr "该虚拟机已在列表中。"
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "虚拟机将被复制到虚拟机文件夹中：\n%1\n\n原虚拟机保留在原处。"
+
+msgid "The machine could not be copied."
+msgstr "无法复制虚拟机。"
+
+msgid "Search machines, CPUs, cards…"
+msgstr "搜索虚拟机、CPU、扩展卡…"
+
+msgid "%1 beside %2"
+msgstr "%1（与 %2 位于同一位置）"
+
+msgid "&Machine"
+msgstr "虚拟机(&M)"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "添加其他位置的虚拟机文件夹"
+
+msgid "Search (Ctrl+F)"
+msgstr "搜索 (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "主机 CPU %1%"
+
+msgid "Settings opened"
+msgstr "已打开设置"
+
+msgid "Machine started"
+msgstr "虚拟机已启动"
+
+msgid "The process ended with exit code %1"
+msgstr "进程已结束，退出代码为 %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC 卡"
+
+msgid "Unknown machine"
+msgstr "未知机型"
+
+msgid "Unknown CPU"
+msgstr "未知 CPU"
+
+msgid "Screenshot taken"
+msgstr "已截图"
+
+msgid "Waiting for the screen…"
+msgstr "正在等待画面…"
+
+msgid "Live · %1"
+msgstr "实时 · %1"
+
+msgid "Live"
+msgstr "实时"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "要开始使用，请<a href=\"#newmachine\">新建虚拟机</a>或<a href=\"#addexisting\">添加现有虚拟机</a>。"
+
+msgid "Use a custom icon:"
+msgstr "使用自定义图标:"
+
+msgid "Images"
+msgstr "图像"
+
+msgid "Could not open the icon file."
+msgstr "无法打开图标文件。"
+
+msgid "%1s"
+msgstr "%1 秒"
+
+msgid "%1m"
+msgstr "%1 分钟"
+
+msgid "%1h %2m"
+msgstr "%1 小时 %2 分钟"
+
+msgid "%1d %2h"
+msgstr "%1 天 %2 小时"
+
+msgid "Never run"
+msgstr "从未运行"
+
+msgid "Today, %1"
+msgstr "今天 %1"
+
+msgid "Yesterday"
+msgstr "昨天"
+
+msgid "Pausing"
+msgstr "暂停"
+
+msgid "Confirmations"
+msgstr "确认"
+
+msgid "Files"
+msgstr "文件"
+
+msgid "Startup"
+msgstr "启动"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "取消选中后，Beige 将直接启动模拟的计算机，而不打开虚拟机管理器。下次启动 Beige 时生效。"
+
+msgid "Use the VM Manager"
+msgstr "使用虚拟机管理器"
+
+msgid "Keep multimedia keys from the host"
+msgstr "不将多媒体按键传给主机"
+
+msgid "Change…"
+msgstr "更改…"
+
+msgid "Machines folder:"
+msgstr "虚拟机文件夹:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "使用经典的虚拟机管理器界面（下次启动时生效）"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "采用 Workbench 设计之前的虚拟机管理器外观。下次启动虚拟机管理器时生效。"
+
+msgid "Test again"
+msgstr "重新测试"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "重新测量此计算机的速度（约两秒）"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "预计速度：应能保持 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "预计速度：可能低于 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "预计速度：难以保持 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "预计速度：正在测试此计算机..."
+
+msgid "Estimated speed: the test failed"
+msgstr "预计速度：测试失败"
+
+msgid "Estimated speed: no estimate"
+msgstr "预计速度：无法估计"
+
+msgid "Computer"
+msgstr "计算机"
+
+msgid "Connections"
+msgstr "连接"
+
+msgid "Other cards"
+msgstr "其他扩展卡"
+
+msgid "Modems"
+msgstr "调制解调器"
+
+msgid "Integration"
+msgstr "集成"
+
+msgid "Onboard"
+msgstr "板载"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n 台虚拟机"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n 个处理器"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "已安装 %n 张卡"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n 天前"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "还可安装 %n 张"

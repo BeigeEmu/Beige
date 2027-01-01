@@ -531,7 +531,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "Grafică adaptor de afișaj IBM PS/55"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Grafică PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1575,33 +1575,37 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Șterge toate mașinile virtuale în Coșul de Reciclare"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "Afișează mașinile care rulează în statusul meu Discord"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "Detalii afișate:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "Numele mașinii și hardware"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "Doar hardware"
 
 msgid "No details"
-msgstr ""
+msgstr "Fără detalii"
 
 msgid "Using %1"
-msgstr ""
+msgstr "Folosește %1"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n mașină activă"
+msgstr[1] "%n mașini active"
+msgstr[2] "%n de mașini active"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (și încă %n)"
+msgstr[1] " (și încă %n)"
+msgstr[2] " (și încă %n)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3375,16 +3379,16 @@ msgid "Inhibit multimedia keys"
 msgstr ""
 
 msgid "Ask for confirmation before saving settings"
-msgstr ""
+msgstr "Cere confirmare înainte de salvarea setărilor"
 
 msgid "Ask for confirmation before hard resetting"
-msgstr ""
+msgstr "Cere confirmare înainte de resetarea dură"
 
 msgid "Ask for confirmation before quitting"
-msgstr ""
+msgstr "Cere confirmare înainte de ieșire"
 
 msgid "Precache CHD files into memory"
-msgstr ""
+msgstr "Preîncarcă fișierele CHD în memorie"
 
 msgid "Options"
 msgstr ""
@@ -3465,16 +3469,16 @@ msgid "Emulator"
 msgstr ""
 
 msgid "Input"
-msgstr ""
+msgstr "Intrare"
 
 msgid "Key bindings"
-msgstr ""
+msgstr "Combinații de taste"
 
 msgid "VM Manager"
 msgstr ""
 
 msgid "Action"
-msgstr ""
+msgstr "Acțiune"
 
 msgid "Keybind"
 msgstr ""
@@ -3495,7 +3499,7 @@ msgid "Bind conflict"
 msgstr ""
 
 msgid "This key combo is already in use."
-msgstr ""
+msgstr "Această combinație de taste este deja folosită."
 
 msgid "Send Control+Alt+Del"
 msgstr ""
@@ -3534,10 +3538,10 @@ msgid "SoundFont files"
 msgstr ""
 
 msgid "Local Switch"
-msgstr ""
+msgstr "Switch local"
 
 msgid "Remote Switch"
-msgstr ""
+msgstr "Switch la distanță"
 
 msgid "Shared secret:"
 msgstr ""
@@ -3555,35 +3559,37 @@ msgid "ISA ROM:"
 msgstr ""
 
 msgid "&Wipe NVRAM"
-msgstr ""
+msgstr "Ș&terge NVRAM"
 
 msgid "This will delete all NVRAM (and related) files of the virtual machine located in the \"nvr\" subdirectory. You'll have to reconfigure the BIOS (and possibly other devices inside the VM) settings again if applicable.\n\nAre you sure you want to wipe all NVRAM contents of the virtual machine \"%1\"?"
-msgstr ""
+msgstr "Aceasta va șterge toate fișierele NVRAM (și cele asociate) ale mașinii virtuale, aflate în subdirectorul \"nvr\". Va trebui să configurezi din nou setările BIOS (și eventual ale altor dispozitive din VM), dacă este cazul.\n\nEști sigur că vrei să ștergi tot conținutul NVRAM al mașinii virtuale \"%1\"?"
 
 msgid "Success"
-msgstr ""
+msgstr "Succes"
 
 msgid "Successfully wiped the NVRAM contents of the virtual machine \"%1\""
-msgstr ""
+msgstr "Conținutul NVRAM al mașinii virtuale \"%1\" a fost șters cu succes"
 
 msgid "An error occurred trying to wipe the NVRAM contents of the virtual machine \"%1\""
-msgstr ""
+msgstr "A apărut o eroare la ștergerea conținutului NVRAM al mașinii virtuale \"%1\""
 
 msgid "%1 VM Manager"
-msgstr ""
+msgstr "Manager de VM %1"
 
 msgid "%n disk(s)"
 msgid_plural "%n disks"
-msgstr[0] ""
+msgstr[0] "%n disc"
+msgstr[1] "%n discuri"
+msgstr[2] "%n de discuri"
 
 msgid "Unknown Status"
-msgstr ""
+msgstr "Stare necunoscută"
 
 msgid "No Machines Found!"
 msgstr ""
 
 msgid "Check for updates on startup"
-msgstr ""
+msgstr "Caută actualizări la pornire"
 
 msgid "Unable to determine release information"
 msgstr ""
@@ -3604,7 +3610,7 @@ msgid "You are running the latest %1 version of Beige: %2"
 msgstr ""
 
 msgid "version"
-msgstr ""
+msgstr "versiunea"
 
 msgid "build"
 msgstr ""
@@ -3643,13 +3649,13 @@ msgid "%1 Hz"
 msgstr ""
 
 msgid "Virtual machine crash"
-msgstr ""
+msgstr "Mașina virtuală s-a blocat"
 
 msgid "The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2."
-msgstr ""
+msgstr "Procesul mașinii virtuale \"%1\" s-a încheiat neașteptat cu codul de ieșire %2."
 
 msgid "The system will not be added."
-msgstr ""
+msgstr "Sistemul nu va fi adăugat."
 
 msgid "&Update mouse every CPU frame"
 msgstr ""
@@ -3697,22 +3703,22 @@ msgid "OpenGL input stretch mode"
 msgstr ""
 
 msgid "Color scheme"
-msgstr ""
+msgstr "Schemă de culori"
 
 msgid "Light"
-msgstr ""
+msgstr "Luminoasă"
 
 msgid "Dark"
-msgstr ""
+msgstr "Întunecată"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows nativ"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows clasic"
 
 msgid "Force interpretation"
 msgstr ""
@@ -3739,7 +3745,7 @@ msgid "Non-maskable interrupt"
 msgstr ""
 
 msgid "To change the system directory, stop all running machines."
-msgstr ""
+msgstr "Pentru a schimba directorul de sistem, oprește toate mașinile care rulează."
 
 msgid "Raw"
 msgstr ""
@@ -3748,19 +3754,19 @@ msgid "Use EDC/ECC emulation"
 msgstr ""
 
 msgid "Audio output device:"
-msgstr ""
+msgstr "Dispozitiv de ieșire audio:"
 
 msgid "System Default"
-msgstr ""
+msgstr "Implicit de sistem"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Reeșantionare:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "cel mai rapid, calitate minimă"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "cel mai lent, calitate maximă"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr ""
@@ -4012,7 +4018,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Nume:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4054,13 +4060,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4084,7 +4090,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Video"
 
 msgid "IDE"
 msgstr ""
@@ -4258,7 +4264,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
@@ -4273,7 +4279,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Necunoscut"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4294,7 +4300,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Continuă"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4790,3 +4796,510 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools sunt dezactivate pentru această mașină.\n\nActivează-le mai întâi din Setări > Integrare, apoi instalează-le."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Schimbă scurtătura"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Nu s-a găsit nicio setare"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Afișează panoul Roland Sound Canvas la pornirea sintetizatorului"
+
+msgid "Same as the VM Manager"
+msgstr "La fel ca managerul de VM"
+
+msgid "Shortcut"
+msgstr "Scurtătură"
+
+msgid "Find a setting"
+msgstr "Caută o setare"
+
+msgid "Add a video card"
+msgstr "Adaugă o placă video"
+
+msgid "Add a 3D or add-on card"
+msgstr "Adaugă o placă 3D sau suplimentară"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Tastatura USB nu este conectată la un port USB: rămâne deconectată până când o conectezi în pagina USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Mausul USB nu este conectat la un port USB: rămâne deconectat până când îl conectezi în pagina USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Controlerul de joc USB %1 nu este conectat la un port USB: rămâne deconectat până când îl conectezi în pagina USB."
+
+msgid "USB cards"
+msgstr "Plăci USB"
+
+msgid "Add a USB card"
+msgstr "Adaugă o placă USB"
+
+msgid "Add a memory card"
+msgstr "Adaugă o placă de memorie"
+
+msgid "Add a ROM card"
+msgstr "Adaugă o placă ROM"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Această placă de bază are propriul controler USB; fiecare placă adaugă încă două porturi pe lângă acesta. Mai jos se alege ce este conectat la fiecare port."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Fiecare placă are două porturi; mai jos se alege ce este conectat la ele."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Ce este conectat la fiecare port USB la pornirea mașinii. Tastatura, mausul și controlerele de joc USB se aleg în pagina Dispozitive de intrare; dispozitivele gazdei se conectează din meniul USB în timp ce mașina rulează."
+
+msgid "USB ports"
+msgstr "Porturi USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Această mașină nu are controler USB: alege o placă de bază cu USB sau instalează o placă USB mai sus."
+
+msgid "Add a sound card"
+msgstr "Adaugă un card de sunet"
+
+msgid "Add a hard disk controller"
+msgstr "Adaugă un controler de disc dur"
+
+msgid "Add a SCSI controller"
+msgstr "Adaugă un controler SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Adaugă un controler de CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Toate porturile USB ale mașinii virtuale sunt folosite sau atribuite. Deconectează mai întâi un dispozitiv din meniul USB ori eliberează un port sau adaugă un hub USB din Setări > USB."
+
+msgid "Add existing"
+msgstr "Adaugă o mașină existentă"
+
+msgid "What do you want to add?"
+msgstr "Ce vrei să adaugi?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Dosarul unei mașini, cu discurile și setările ei"
+
+msgid "The folder with the machine's %1"
+msgstr "Dosarul în care se află fișierul %1 al mașinii"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Doar o configurație, pentru o mașină nouă"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Adaugă o mașină existentă: alege dosarul ei"
+
+msgid "Configuration"
+msgstr "Configurație"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Lipește aici conținutul fișierului de configurație sau încarcă fișierul."
+
+msgid "Name and location"
+msgstr "Nume și locație"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Denumește mașina și alege unde se păstrează"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Denumește mașina. Dosarul ei va primi acest nume."
+
+msgid "Location:"
+msgstr "Locație:"
+
+msgid "Please enter a name"
+msgstr "Introdu un nume"
+
+msgid "The name cannot contain certain characters"
+msgstr "Numele conține caractere nepermise"
+
+msgid "There is a machine with this name already"
+msgstr "Există deja o mașină cu acest nume"
+
+msgid "Please choose a folder for the machine"
+msgstr "Alege un dosar pentru mașină"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Mașina va primi propriul dosar în cel de mai sus"
+
+msgid "Ready"
+msgstr "Gata"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "În continuare se deschid setările noii mașini, pentru a-i alege componentele hardware."
+
+msgid "Overview"
+msgstr "Prezentare generală"
+
+msgid "Hardware"
+msgstr "Hardware"
+
+msgid "Notes"
+msgstr "Notițe"
+
+msgid "Log"
+msgstr "Jurnal"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Notițe despre această mașină: la ce folosește, ce este instalat, ce trebuie ținut minte…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Nimic deocamdată: pornirile, opririle și schimbările de stare ale acestei mașini apar aici cât timp rulează managerul."
+
+msgid "Reset"
+msgstr "Resetare"
+
+msgid "Shut down"
+msgstr "Oprire"
+
+msgid "More actions"
+msgstr "Mai multe acțiuni"
+
+msgid "Drives"
+msgstr "Unități de disc"
+
+msgid "Components"
+msgstr "Componente"
+
+msgid "Slots"
+msgstr "Sloturi"
+
+msgid "No machines yet"
+msgstr "Nicio mașină deocamdată"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Creează una cu Mașină nouă sau pune dosare de mașini în %1"
+
+msgid "%1, since %2"
+msgstr "%1, de la %2"
+
+msgid "Never"
+msgstr "Niciodată"
+
+msgid "Uptime"
+msgstr "Timp de funcționare"
+
+msgid "Last run"
+msgstr "Ultima rulare"
+
+msgid "Memory"
+msgstr "Memorie"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Unitate CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Unitate de dischetă %1:"
+
+msgid "Floppy drive"
+msgstr "Unitate de dischetă"
+
+msgid "Removable disk"
+msgstr "Disc amovibil"
+
+msgid "MO drive"
+msgstr "Unitate MO"
+
+msgid "Tape drive"
+msgstr "Unitate de bandă"
+
+msgid "MD DATA drive"
+msgstr "Unitate MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Chipset: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Monitorizare"
+
+msgid "Video capture"
+msgstr "Captură video"
+
+msgid "MIDI out"
+msgstr "Ieșire MIDI"
+
+msgid "%1 in all"
+msgstr "%1 în total"
+
+msgid "Floppy"
+msgstr "Dischetă"
+
+msgid "Bridge"
+msgstr "Punte"
+
+msgid "Card"
+msgstr "Placă"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Gol"
+
+msgid "Off: a video card is fitted"
+msgstr "Dezactivat: este instalată o placă video"
+
+msgid "Off: a sound card is fitted"
+msgstr "Dezactivat: este instalat un card de sunet"
+
+msgid "Off: a network card is fitted"
+msgstr "Dezactivat: este instalată o placă de rețea"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Placa de bază s-a schimbat de la ultima rulare a mașinii: pornește mașina o dată pentru a vedea în ce slot se află fiecare placă."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Pornește mașina o dată pentru a vedea în ce slot se află fiecare placă."
+
+msgid "As of the machine's last start, %1."
+msgstr "Situația la ultima pornire a mașinii, %1."
+
+msgid "Starting"
+msgstr "Se pornește"
+
+msgid "Powered off"
+msgstr "Oprită"
+
+msgid "Process ID %1"
+msgstr "ID proces %1"
+
+msgid "Resume"
+msgstr "Reluare"
+
+msgid "Show window"
+msgstr "Afișează fereastra"
+
+msgid "Active"
+msgstr "Active"
+
+msgid "&Add existing…"
+msgstr "&Adaugă o mașină existentă…"
+
+msgid "Show &window"
+msgstr "Afișează &fereastra"
+
+msgid "All"
+msgstr "Toate"
+
+msgid "Show every machine"
+msgstr "Afișează toate mașinile"
+
+msgid "Show only machines with this processor family"
+msgstr "Afișează doar mașinile cu această familie de procesoare"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Nu există niciun fișier %1 în %2: acel dosar nu este o mașină."
+
+msgid "That machine is already in the list."
+msgstr "Mașina este deja în listă."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Mașina va fi copiată în dosarul mașinilor:\n%1\n\nOriginalul rămâne unde este."
+
+msgid "The machine could not be copied."
+msgstr "Mașina nu a putut fi copiată."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Caută mașini, procesoare, plăci…"
+
+msgid "%1 beside %2"
+msgstr "%1 lângă %2"
+
+msgid "&Machine"
+msgstr "&Mașină"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Adaugă un dosar de mașină din altă parte"
+
+msgid "Search (Ctrl+F)"
+msgstr "Caută (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Procesor gazdă %1%"
+
+msgid "Settings opened"
+msgstr "Setări deschise"
+
+msgid "Machine started"
+msgstr "Mașină pornită"
+
+msgid "The process ended with exit code %1"
+msgstr "Procesul s-a încheiat cu codul de ieșire %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Mașină necunoscută"
+
+msgid "Unknown CPU"
+msgstr "Procesor necunoscut"
+
+msgid "Screenshot taken"
+msgstr "Captură de ecran efectuată"
+
+msgid "Waiting for the screen…"
+msgstr "Se așteaptă ecranul…"
+
+msgid "Live · %1"
+msgstr "În direct · %1"
+
+msgid "Live"
+msgstr "În direct"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Pentru a începe, <a href=\"#newmachine\">creează o mașină nouă</a> sau <a href=\"#addexisting\">adaugă una existentă</a>."
+
+msgid "Use a custom icon:"
+msgstr "Folosește o pictogramă personalizată:"
+
+msgid "Images"
+msgstr "Imagini"
+
+msgid "Could not open the icon file."
+msgstr "Nu s-a putut deschide fișierul pictogramei."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 h %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 z %2 h"
+
+msgid "Never run"
+msgstr "Niciodată pornită"
+
+msgid "Today, %1"
+msgstr "Azi, %1"
+
+msgid "Yesterday"
+msgstr "Ieri"
+
+msgid "Pausing"
+msgstr "Pauză"
+
+msgid "Confirmations"
+msgstr "Confirmări"
+
+msgid "Files"
+msgstr "Fișiere"
+
+msgid "Startup"
+msgstr "Pornire"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Când este debifată, Beige pornește direct mașina emulată în loc să deschidă managerul de VM. Are efect la următoarea pornire a Beige."
+
+msgid "Use the VM Manager"
+msgstr "Folosește managerul de VM"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Nu transmite gazdei tastele multimedia"
+
+msgid "Change…"
+msgstr "Schimbă…"
+
+msgid "Machines folder:"
+msgstr "Dosarul mașinilor:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Folosește aspectul clasic al managerului de VM (are efect la următoarea pornire)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Aspectul managerului de VM dinainte de designul Workbench. Are efect la următoarea pornire a managerului de VM."
+
+msgid "Test again"
+msgstr "Testează din nou"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Măsoară din nou viteza acestui computer (circa două secunde)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Viteză estimată: ar trebui să mențină 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Viteză estimată: poate scădea sub 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Viteză estimată: puțin probabil să mențină 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Viteză estimată: se testează acest computer..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Viteză estimată: testul a eșuat"
+
+msgid "Estimated speed: no estimate"
+msgstr "Viteză estimată: nicio estimare"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Connections"
+msgstr "Conexiuni"
+
+msgid "Other cards"
+msgstr "Alte plăci"
+
+msgid "Modems"
+msgstr "Modemuri"
+
+msgid "Integration"
+msgstr "Integrare"
+
+msgid "Onboard"
+msgstr "Integrat"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n mașină"
+msgstr[1] "%n mașini"
+msgstr[2] "%n de mașini"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n procesor"
+msgstr[1] "%n procesoare"
+msgstr[2] "%n de procesoare"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n placă instalată"
+msgstr[1] "%n plăci instalate"
+msgstr[2] "%n de plăci instalate"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "acum %n zi"
+msgstr[1] "acum %n zile"
+msgstr[2] "acum %n de zile"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "mai încape %n"
+msgstr[1] "mai încap %n"
+msgstr[2] "mai încap %n"

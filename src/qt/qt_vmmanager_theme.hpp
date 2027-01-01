@@ -138,7 +138,7 @@ lastRun(const QDateTime &when)
     if (days == 1)
         return QCoreApplication::translate("Workbench", "Yesterday");
     if (days < 30)
-        return QCoreApplication::translate("Workbench", "%1 days ago").arg(days);
+        return QCoreApplication::translate("Workbench", "%n day(s) ago", nullptr, static_cast<int>(days));
     return when.date().toString(Qt::ISODate);
 }
 

@@ -4795,3 +4795,505 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr ""
+
+msgid "CD-ROM"
+msgstr ""
+
+msgid "Change shortcut"
+msgstr ""
+
+msgid "MD DATA"
+msgstr ""
+
+msgid "No setting found"
+msgstr ""
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr ""
+
+msgid "Same as the VM Manager"
+msgstr ""
+
+msgid "Shortcut"
+msgstr ""
+
+msgid "Find a setting"
+msgstr ""
+
+msgid "Add a video card"
+msgstr ""
+
+msgid "Add a 3D or add-on card"
+msgstr ""
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr ""
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr ""
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr ""
+
+msgid "USB cards"
+msgstr ""
+
+msgid "Add a USB card"
+msgstr ""
+
+msgid "Add a memory card"
+msgstr ""
+
+msgid "Add a ROM card"
+msgstr ""
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr ""
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr ""
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr ""
+
+msgid "USB ports"
+msgstr ""
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr ""
+
+msgid "Add a sound card"
+msgstr ""
+
+msgid "Add a hard disk controller"
+msgstr ""
+
+msgid "Add a SCSI controller"
+msgstr ""
+
+msgid "Add a CD-ROM controller"
+msgstr ""
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr ""
+
+msgid "Add existing"
+msgstr ""
+
+msgid "What do you want to add?"
+msgstr ""
+
+msgid "A machine's folder, with its disks and settings"
+msgstr ""
+
+msgid "The folder with the machine's %1"
+msgstr ""
+
+msgid "Only a configuration, for a new machine"
+msgstr ""
+
+msgid "Add an existing machine: choose its folder"
+msgstr ""
+
+msgid "Configuration"
+msgstr ""
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr ""
+
+msgid "Name and location"
+msgstr ""
+
+msgid "Name the machine and choose where it is kept"
+msgstr ""
+
+msgid "Name the machine. Its folder gets this name."
+msgstr ""
+
+msgid "Location:"
+msgstr ""
+
+msgid "Please enter a name"
+msgstr ""
+
+msgid "The name cannot contain certain characters"
+msgstr ""
+
+msgid "There is a machine with this name already"
+msgstr ""
+
+msgid "Please choose a folder for the machine"
+msgstr ""
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Hardware"
+msgstr ""
+
+msgid "Notes"
+msgstr ""
+
+msgid "Log"
+msgstr ""
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr ""
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr ""
+
+msgid "Reset"
+msgstr ""
+
+msgid "Shut down"
+msgstr ""
+
+msgid "More actions"
+msgstr ""
+
+msgid "Drives"
+msgstr ""
+
+msgid "Components"
+msgstr ""
+
+msgid "Slots"
+msgstr ""
+
+msgid "No machines yet"
+msgstr ""
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr ""
+
+msgid "%1, since %2"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "Uptime"
+msgstr ""
+
+msgid "Last run"
+msgstr ""
+
+msgid "Memory"
+msgstr ""
+
+msgid "MIDI: %1"
+msgstr ""
+
+msgid "CD/DVD drive"
+msgstr ""
+
+msgid "Floppy drive %1:"
+msgstr ""
+
+msgid "Floppy drive"
+msgstr ""
+
+msgid "Removable disk"
+msgstr ""
+
+msgid "MO drive"
+msgstr ""
+
+msgid "Tape drive"
+msgstr ""
+
+msgid "MD DATA drive"
+msgstr ""
+
+msgid "Chipset: %1"
+msgstr ""
+
+msgid "Super I/O"
+msgstr ""
+
+msgid "Monitoring"
+msgstr ""
+
+msgid "Video capture"
+msgstr ""
+
+msgid "MIDI out"
+msgstr ""
+
+msgid "%1 in all"
+msgstr ""
+
+msgid "Floppy"
+msgstr ""
+
+msgid "Bridge"
+msgstr ""
+
+msgid "Card"
+msgstr ""
+
+msgid "I/O"
+msgstr ""
+
+msgid "Empty"
+msgstr ""
+
+msgid "Off: a video card is fitted"
+msgstr ""
+
+msgid "Off: a sound card is fitted"
+msgstr ""
+
+msgid "Off: a network card is fitted"
+msgstr ""
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr ""
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr ""
+
+msgid "As of the machine's last start, %1."
+msgstr ""
+
+msgid "Starting"
+msgstr ""
+
+msgid "Powered off"
+msgstr ""
+
+msgid "Process ID %1"
+msgstr ""
+
+msgid "Resume"
+msgstr ""
+
+msgid "Show window"
+msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "&Add existing…"
+msgstr ""
+
+msgid "Show &window"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Show every machine"
+msgstr ""
+
+msgid "Show only machines with this processor family"
+msgstr ""
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr ""
+
+msgid "That machine is already in the list."
+msgstr ""
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr ""
+
+msgid "The machine could not be copied."
+msgstr ""
+
+msgid "Search machines, CPUs, cards…"
+msgstr ""
+
+msgid "%1 beside %2"
+msgstr ""
+
+msgid "&Machine"
+msgstr ""
+
+msgid "Add a machine folder from elsewhere"
+msgstr ""
+
+msgid "Search (Ctrl+F)"
+msgstr ""
+
+msgid "Host CPU %1%"
+msgstr ""
+
+msgid "Settings opened"
+msgstr ""
+
+msgid "Machine started"
+msgstr ""
+
+msgid "The process ended with exit code %1"
+msgstr ""
+
+msgid "3D"
+msgstr ""
+
+msgid "PC Card"
+msgstr ""
+
+msgid "Unknown machine"
+msgstr ""
+
+msgid "Unknown CPU"
+msgstr ""
+
+msgid "Screenshot taken"
+msgstr ""
+
+msgid "Waiting for the screen…"
+msgstr ""
+
+msgid "Live · %1"
+msgstr ""
+
+msgid "Live"
+msgstr ""
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr ""
+
+msgid "Use a custom icon:"
+msgstr ""
+
+msgid "Images"
+msgstr ""
+
+msgid "Could not open the icon file."
+msgstr ""
+
+msgid "%1s"
+msgstr ""
+
+msgid "%1m"
+msgstr ""
+
+msgid "%1h %2m"
+msgstr ""
+
+msgid "%1d %2h"
+msgstr ""
+
+msgid "Never run"
+msgstr ""
+
+msgid "Today, %1"
+msgstr ""
+
+msgid "Yesterday"
+msgstr ""
+
+msgid "Pausing"
+msgstr ""
+
+msgid "Confirmations"
+msgstr ""
+
+msgid "Files"
+msgstr ""
+
+msgid "Startup"
+msgstr ""
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr ""
+
+msgid "Use the VM Manager"
+msgstr ""
+
+msgid "Keep multimedia keys from the host"
+msgstr ""
+
+msgid "Change…"
+msgstr ""
+
+msgid "Machines folder:"
+msgstr ""
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr ""
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr ""
+
+msgid "Test again"
+msgstr ""
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr ""
+
+msgid "Estimated speed: should keep 100%"
+msgstr ""
+
+msgid "Estimated speed: may drop below 100%"
+msgstr ""
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr ""
+
+msgid "Estimated speed: testing this computer..."
+msgstr ""
+
+msgid "Estimated speed: the test failed"
+msgstr ""
+
+msgid "Estimated speed: no estimate"
+msgstr ""
+
+msgid "Computer"
+msgstr ""
+
+msgid "Connections"
+msgstr ""
+
+msgid "Other cards"
+msgstr ""
+
+msgid "Modems"
+msgstr ""
+
+msgid "Integration"
+msgstr ""
+
+msgid "Onboard"
+msgstr ""
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] ""
+msgstr[1] ""

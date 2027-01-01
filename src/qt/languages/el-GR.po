@@ -3656,13 +3656,13 @@ msgid "Dark"
 msgstr "Σκοτεινό"
 
 msgid "Style:"
-msgstr ""
+msgstr "Στυλ:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Εγγενές Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Κλασικό Windows"
 
 msgid "Force interpretation"
 msgstr "Εξαναγκασμός ερμηνείας"
@@ -3704,13 +3704,13 @@ msgid "System Default"
 msgstr "Προεπιλογή Συστήματος"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Επαναδειγματολήπτης:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "ταχύτερο, χαμηλότερη ποιότητα"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "πιο αργό, καλύτερη ποιότητα"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Αδυναμία ανοίγματος εικόνας ή φακέλου \"%s\"."
@@ -4007,7 +4007,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Όνομα:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4049,13 +4049,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4079,7 +4079,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Βίντεο"
 
 msgid "IDE"
 msgstr ""
@@ -4253,7 +4253,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Μόντεμ"
 
 msgid "Network card"
 msgstr ""
@@ -4268,7 +4268,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Άγνωστο"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4289,7 +4289,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Συνέχεια"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4785,3 +4785,505 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Τα Beige Guest Tools είναι απενεργοποιημένα για αυτή τη μηχανή.\n\nΕνεργοποιήστε τα πρώτα από τις Ρυθμίσεις > Ενσωμάτωση και μετά εγκαταστήστε τα."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Αλλαγή συντόμευσης"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Δεν βρέθηκε ρύθμιση"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Εμφάνιση του πίνακα Roland Sound Canvas κατά την εκκίνηση του συνθεσάιζερ"
+
+msgid "Same as the VM Manager"
+msgstr "Ίδιο με τον Διαχειριστή Εικονικών Μηχανών"
+
+msgid "Shortcut"
+msgstr "Συντόμευση"
+
+msgid "Find a setting"
+msgstr "Εύρεση ρύθμισης"
+
+msgid "Add a video card"
+msgstr "Προσθήκη κάρτας γραφικών"
+
+msgid "Add a 3D or add-on card"
+msgstr "Προσθήκη κάρτας 3D ή πρόσθετης κάρτας"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Το πληκτρολόγιο USB δεν είναι συνδεδεμένο σε θύρα USB: παραμένει αποσυνδεδεμένο μέχρι να το συνδέσετε στη σελίδα USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Το ποντίκι USB δεν είναι συνδεδεμένο σε θύρα USB: παραμένει αποσυνδεδεμένο μέχρι να το συνδέσετε στη σελίδα USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Το χειριστήριο παιχνιδιών USB %1 δεν είναι συνδεδεμένο σε θύρα USB: παραμένει αποσυνδεδεμένο μέχρι να το συνδέσετε στη σελίδα USB."
+
+msgid "USB cards"
+msgstr "Κάρτες USB"
+
+msgid "Add a USB card"
+msgstr "Προσθήκη κάρτας USB"
+
+msgid "Add a memory card"
+msgstr "Προσθήκη κάρτας μνήμης"
+
+msgid "Add a ROM card"
+msgstr "Προσθήκη κάρτας ROM"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Αυτή η μητρική πλακέτα έχει δικό της ελεγκτή USB· κάθε κάρτα προσθέτει άλλες δύο θύρες. Παρακάτω επιλέγετε τι είναι συνδεδεμένο σε κάθε θύρα."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Κάθε κάρτα έχει δύο θύρες· παρακάτω επιλέγετε τι είναι συνδεδεμένο σε αυτές."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Τι είναι συνδεδεμένο σε κάθε θύρα USB όταν ξεκινά η μηχανή. Το πληκτρολόγιο, το ποντίκι και τα χειριστήρια παιχνιδιών USB επιλέγονται στη σελίδα Συσκευές εισόδου· οι συσκευές του συστήματος οικοδεσπότη συνδέονται από το μενού USB όσο λειτουργεί η μηχανή."
+
+msgid "USB ports"
+msgstr "Θύρες USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Αυτή η μηχανή δεν έχει ελεγκτή USB: επιλέξτε μητρική πλακέτα με USB ή τοποθετήστε μια κάρτα USB παραπάνω."
+
+msgid "Add a sound card"
+msgstr "Προσθήκη κάρτας ήχου"
+
+msgid "Add a hard disk controller"
+msgstr "Προσθήκη ελεγκτή σκληρού δίσκου"
+
+msgid "Add a SCSI controller"
+msgstr "Προσθήκη ελεγκτή SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Προσθήκη ελεγκτή CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Όλες οι θύρες USB της εικονικής μηχανής χρησιμοποιούνται ή έχουν εκχωρηθεί. Αποσυνδέστε πρώτα μια συσκευή από το μενού USB, ή ελευθερώστε μια θύρα ή προσθέστε έναν διανομέα USB από τις Ρυθμίσεις > USB."
+
+msgid "Add existing"
+msgstr "Προσθήκη υπάρχουσας"
+
+msgid "What do you want to add?"
+msgstr "Τι θέλετε να προσθέσετε;"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Ο φάκελος μιας μηχανής, με τους δίσκους και τις ρυθμίσεις της"
+
+msgid "The folder with the machine's %1"
+msgstr "Ο φάκελος που περιέχει το %1 της μηχανής"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Μόνο μια προσαρμογή, για νέα μηχανή"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Προσθήκη υπάρχουσας μηχανής: επιλέξτε τον φάκελό της"
+
+msgid "Configuration"
+msgstr "Προσαρμογή"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Επικολλήστε εδώ τα περιεχόμενα του αρχείου προσαρμογής ή φορτώστε το αρχείο."
+
+msgid "Name and location"
+msgstr "Όνομα και τοποθεσία"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Δώστε όνομα στη μηχανή και επιλέξτε πού θα φυλάσσεται"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Δώστε όνομα στη μηχανή. Ο φάκελός της θα πάρει αυτό το όνομα."
+
+msgid "Location:"
+msgstr "Τοποθεσία:"
+
+msgid "Please enter a name"
+msgstr "Εισαγάγετε ένα όνομα"
+
+msgid "The name cannot contain certain characters"
+msgstr "Το όνομα περιέχει μη επιτρεπτούς χαρακτήρες"
+
+msgid "There is a machine with this name already"
+msgstr "Υπάρχει ήδη μηχανή με αυτό το όνομα"
+
+msgid "Please choose a folder for the machine"
+msgstr "Επιλέξτε έναν φάκελο για τη μηχανή"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Η μηχανή θα αποκτήσει δικό της φάκελο μέσα στον παραπάνω"
+
+msgid "Ready"
+msgstr "Έτοιμο"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Στη συνέχεια ανοίγουν οι ρυθμίσεις της νέας μηχανής, για να επιλέξετε το υλικό της."
+
+msgid "Overview"
+msgstr "Επισκόπηση"
+
+msgid "Hardware"
+msgstr "Υλικό"
+
+msgid "Notes"
+msgstr "Σημειώσεις"
+
+msgid "Log"
+msgstr "Καταγραφή"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Σημειώσεις για αυτή τη μηχανή: σε τι χρησιμεύει, τι είναι εγκατεστημένο, τι πρέπει να θυμάστε…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Τίποτα ακόμη: οι εκκινήσεις, οι τερματισμοί και οι αλλαγές κατάστασης αυτής της μηχανής εμφανίζονται εδώ όσο εκτελείται ο διαχειριστής."
+
+msgid "Reset"
+msgstr "Επανεκκίνηση"
+
+msgid "Shut down"
+msgstr "Τερματισμός"
+
+msgid "More actions"
+msgstr "Περισσότερες ενέργειες"
+
+msgid "Drives"
+msgstr "Οδηγοί δίσκων"
+
+msgid "Components"
+msgstr "Εξαρτήματα"
+
+msgid "Slots"
+msgstr "Υποδοχές"
+
+msgid "No machines yet"
+msgstr "Δεν υπάρχουν ακόμη μηχανές"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Δημιουργήστε μία με τη Νέα μηχανή ή βάλτε φακέλους μηχανών στο %1"
+
+msgid "%1, since %2"
+msgstr "%1, από τις %2"
+
+msgid "Never"
+msgstr "Ποτέ"
+
+msgid "Uptime"
+msgstr "Χρόνος λειτουργίας"
+
+msgid "Last run"
+msgstr "Τελευταία εκτέλεση"
+
+msgid "Memory"
+msgstr "Μνήμη"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Οδηγός CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Οδηγός δισκέτας %1:"
+
+msgid "Floppy drive"
+msgstr "Οδηγός δισκέτας"
+
+msgid "Removable disk"
+msgstr "Αφαιρούμενος δίσκος"
+
+msgid "MO drive"
+msgstr "Οδηγός MO"
+
+msgid "Tape drive"
+msgstr "Οδηγός ταινίας"
+
+msgid "MD DATA drive"
+msgstr "Οδηγός MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Chipset: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Παρακολούθηση"
+
+msgid "Video capture"
+msgstr "Λήψη βίντεο"
+
+msgid "MIDI out"
+msgstr "Έξοδος MIDI"
+
+msgid "%1 in all"
+msgstr "%1 συνολικά"
+
+msgid "Floppy"
+msgstr "Δισκέτα"
+
+msgid "Bridge"
+msgstr "Γέφυρα"
+
+msgid "Card"
+msgstr "Κάρτα"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Κενή"
+
+msgid "Off: a video card is fitted"
+msgstr "Ανενεργό: υπάρχει κάρτα γραφικών"
+
+msgid "Off: a sound card is fitted"
+msgstr "Ανενεργό: υπάρχει κάρτα ήχου"
+
+msgid "Off: a network card is fitted"
+msgstr "Ανενεργό: υπάρχει κάρτα δικτύου"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Η μητρική πλακέτα άλλαξε από την τελευταία εκτέλεση της μηχανής: εκκινήστε τη μία φορά για να δείτε σε ποια υποδοχή βρίσκεται κάθε κάρτα."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Εκκινήστε τη μηχανή μία φορά για να δείτε σε ποια υποδοχή βρίσκεται κάθε κάρτα."
+
+msgid "As of the machine's last start, %1."
+msgstr "Σύμφωνα με την τελευταία εκκίνηση της μηχανής, %1."
+
+msgid "Starting"
+msgstr "Σε εκκίνηση"
+
+msgid "Powered off"
+msgstr "Κλειστή"
+
+msgid "Process ID %1"
+msgstr "Αναγνωριστικό διεργασίας %1"
+
+msgid "Resume"
+msgstr "Συνέχεια"
+
+msgid "Show window"
+msgstr "Εμφάνιση παραθύρου"
+
+msgid "Active"
+msgstr "Ενεργές"
+
+msgid "&Add existing…"
+msgstr "&Προσθήκη υπάρχουσας…"
+
+msgid "Show &window"
+msgstr "Εμφάνιση παρα&θύρου"
+
+msgid "All"
+msgstr "Όλες"
+
+msgid "Show every machine"
+msgstr "Εμφάνιση όλων των μηχανών"
+
+msgid "Show only machines with this processor family"
+msgstr "Εμφάνιση μόνο των μηχανών με αυτή την οικογένεια επεξεργαστών"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Δεν υπάρχει %1 στο %2: αυτός ο φάκελος δεν είναι μηχανή."
+
+msgid "That machine is already in the list."
+msgstr "Αυτή η μηχανή υπάρχει ήδη στη λίστα."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Η μηχανή θα αντιγραφεί στον φάκελο μηχανών:\n%1\n\nΤο πρωτότυπο παραμένει στη θέση του."
+
+msgid "The machine could not be copied."
+msgstr "Δεν ήταν δυνατή η αντιγραφή της μηχανής."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Αναζήτηση μηχανών, επεξεργαστών, καρτών…"
+
+msgid "%1 beside %2"
+msgstr "%1 δίπλα στο %2"
+
+msgid "&Machine"
+msgstr "&Μηχανή"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Προσθήκη φακέλου μηχανής από άλλη τοποθεσία"
+
+msgid "Search (Ctrl+F)"
+msgstr "Αναζήτηση (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "CPU οικοδεσπότη %1%"
+
+msgid "Settings opened"
+msgstr "Άνοιγμα ρυθμίσεων"
+
+msgid "Machine started"
+msgstr "Εκκίνηση μηχανής"
+
+msgid "The process ended with exit code %1"
+msgstr "Η διεργασία τερματίστηκε με κωδικό εξόδου %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Άγνωστη μηχανή"
+
+msgid "Unknown CPU"
+msgstr "Άγνωστος επεξεργαστής"
+
+msgid "Screenshot taken"
+msgstr "Λήφθηκε στιγμιότυπο"
+
+msgid "Waiting for the screen…"
+msgstr "Αναμονή για την οθόνη…"
+
+msgid "Live · %1"
+msgstr "Ζωντανά · %1"
+
+msgid "Live"
+msgstr "Ζωντανά"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Για να ξεκινήσετε, <a href=\"#newmachine\">δημιουργήστε μια νέα μηχανή</a> ή <a href=\"#addexisting\">προσθέστε μια υπάρχουσα</a>."
+
+msgid "Use a custom icon:"
+msgstr "Χρήση προσαρμοσμένου εικονιδίου:"
+
+msgid "Images"
+msgstr "Εικόνες"
+
+msgid "Could not open the icon file."
+msgstr "Δεν ήταν δυνατό το άνοιγμα του αρχείου εικονιδίου."
+
+msgid "%1s"
+msgstr "%1 δ."
+
+msgid "%1m"
+msgstr "%1 λ."
+
+msgid "%1h %2m"
+msgstr "%1 ώ. %2 λ."
+
+msgid "%1d %2h"
+msgstr "%1 ημ. %2 ώ."
+
+msgid "Never run"
+msgstr "Δεν έχει εκτελεστεί"
+
+msgid "Today, %1"
+msgstr "Σήμερα, %1"
+
+msgid "Yesterday"
+msgstr "Χθες"
+
+msgid "Pausing"
+msgstr "Παύση"
+
+msgid "Confirmations"
+msgstr "Επιβεβαιώσεις"
+
+msgid "Files"
+msgstr "Αρχεία"
+
+msgid "Startup"
+msgstr "Εκκίνηση"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Όταν δεν είναι επιλεγμένο, το Beige εκκινεί απευθείας την εξομοιωμένη μηχανή αντί να ανοίγει τον Διαχειριστή Εικονικών Μηχανών. Ισχύει από την επόμενη εκκίνηση του Beige."
+
+msgid "Use the VM Manager"
+msgstr "Χρήση του Διαχειριστή Εικονικών Μηχανών"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Χωρίς αποστολή πλήκτρων πολυμέσων στο σύστημα οικοδεσπότη"
+
+msgid "Change…"
+msgstr "Αλλαγή…"
+
+msgid "Machines folder:"
+msgstr "Φάκελος μηχανών:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Χρήση της κλασικής εμφάνισης του Διαχειριστή Εικονικών Μηχανών (ισχύει από την επόμενη εκκίνηση)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Η εμφάνιση του Διαχειριστή Εικονικών Μηχανών πριν από τη σχεδίαση Workbench. Ισχύει από την επόμενη εκκίνηση του Διαχειριστή."
+
+msgid "Test again"
+msgstr "Νέα δοκιμή"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Νέα μέτρηση της ταχύτητας αυτού του υπολογιστή (περίπου δύο δευτερόλεπτα)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Εκτιμώμενη ταχύτητα: αναμένεται να διατηρεί το 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Εκτιμώμενη ταχύτητα: μπορεί να πέφτει κάτω από το 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Εκτιμώμενη ταχύτητα: μάλλον δεν θα διατηρεί το 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Εκτιμώμενη ταχύτητα: γίνεται δοκιμή αυτού του υπολογιστή..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Εκτιμώμενη ταχύτητα: η δοκιμή απέτυχε"
+
+msgid "Estimated speed: no estimate"
+msgstr "Εκτιμώμενη ταχύτητα: καμία εκτίμηση"
+
+msgid "Computer"
+msgstr "Υπολογιστής"
+
+msgid "Connections"
+msgstr "Συνδέσεις"
+
+msgid "Other cards"
+msgstr "Άλλες κάρτες"
+
+msgid "Modems"
+msgstr "Μόντεμ"
+
+msgid "Integration"
+msgstr "Ενσωμάτωση"
+
+msgid "Onboard"
+msgstr "Ενσωματωμένο"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n μηχανή"
+msgstr[1] "%n μηχανές"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n επεξεργαστής"
+msgstr[1] "%n επεξεργαστές"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n τοποθετημένη κάρτα"
+msgstr[1] "%n τοποθετημένες κάρτες"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "πριν από %n ημέρα"
+msgstr[1] "πριν από %n ημέρες"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "χωράει %n ακόμη"
+msgstr[1] "χωράνε %n ακόμη"

@@ -863,7 +863,7 @@ VMManagerDetails::updateHardware()
         addComponent(tr("Super I/O"), superIo.join("\n"), {});
     if (!monitors.isEmpty())
         addComponent(tr("Monitoring"), monitors.join("\n"), {});
-    addComponent(tr("Processor"), value(N::CPU), { sysconfig->cpuCount > 1 ? tr("%1 processors").arg(sysconfig->cpuCount) : QString() });
+    addComponent(tr("Processor"), value(N::CPU), { sysconfig->cpuCount > 1 ? tr("%n processor(s)", "", sysconfig->cpuCount) : QString() });
     addComponent(tr("Memory"), value(N::Memory), {});
     auto video = parts(value(N::Video));
     if (!value(N::Voodoo).isEmpty())
@@ -1057,7 +1057,7 @@ VMManagerDetails::updateHardware()
         if (!r.empty && (r.bus != "Onboard"))
             fitted++;
     }
-    slotsSummary->setText((fitted == 1) ? tr("1 card fitted") : tr("%1 cards fitted").arg(fitted));
+    slotsSummary->setText(tr("%n card(s) fitted", "", fitted));
 
     if (stale)
         slotsNote->setText(tr("The board changed since the machine last ran: start it once to see which slot each card is in."));

@@ -530,7 +530,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 顯示介面卡圖形"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2 顯示卡"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -3671,13 +3671,13 @@ msgid "Dark"
 msgstr "暗色"
 
 msgid "Style:"
-msgstr ""
+msgstr "樣式:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows 原生"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows 傳統"
 
 msgid "Force interpretation"
 msgstr "強制解譯執行"
@@ -3719,13 +3719,13 @@ msgid "System Default"
 msgstr "系統預設"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "重新取樣器:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "最快，品質最低"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "最慢，品質最佳"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "無法開啟影映或資料夾 \"%s\"。"
@@ -3991,7 +3991,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "名稱:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4033,13 +4033,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4063,7 +4063,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "顯示卡"
 
 msgid "IDE"
 msgstr ""
@@ -4237,7 +4237,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "數據機"
 
 msgid "Network card"
 msgstr ""
@@ -4252,7 +4252,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "不明"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4273,7 +4273,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "繼續(&C)"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4835,3 +4835,500 @@ msgstr ""
 
 msgid "Parallel port"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "此機器未啟用 Beige Guest Tools。\n\n請先在「設定 > 整合」中啟用，然後再安裝。"
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "變更快速鍵"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "找不到設定"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "合成器啟動時顯示 Roland Sound Canvas 面板"
+
+msgid "Same as the VM Manager"
+msgstr "與虛擬機器管理員相同"
+
+msgid "Shortcut"
+msgstr "快速鍵"
+
+msgid "Find a setting"
+msgstr "尋找設定"
+
+msgid "Add a video card"
+msgstr "新增顯示卡"
+
+msgid "Add a 3D or add-on card"
+msgstr "新增 3D 卡或附加卡"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 鍵盤未連接到 USB 連接埠：在「USB」頁面連接之前，它會維持未插入的狀態。"
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 滑鼠未連接到 USB 連接埠：在「USB」頁面連接之前，它會維持未插入的狀態。"
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 遊戲控制器 %1 未連接到 USB 連接埠：在「USB」頁面連接之前，它會維持未插入的狀態。"
+
+msgid "USB cards"
+msgstr "USB 卡"
+
+msgid "Add a USB card"
+msgstr "新增 USB 卡"
+
+msgid "Add a memory card"
+msgstr "新增記憶體擴充卡"
+
+msgid "Add a ROM card"
+msgstr "新增 ROM 卡"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "此主機板內建 USB 控制器；每張卡會再增加兩個連接埠。各連接埠所接的裝置請在下方選擇。"
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "每張卡有兩個連接埠；所接的裝置請在下方選擇。"
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "機器啟動時各 USB 連接埠所接的裝置。USB 鍵盤、滑鼠和遊戲控制器在「輸入裝置」頁面選擇；主機裝置則在機器執行時從 USB 選單連接。"
+
+msgid "USB ports"
+msgstr "USB 連接埠"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "此機器沒有 USB 控制器：請選擇具備 USB 的主機板，或在上方安裝 USB 卡。"
+
+msgid "Add a sound card"
+msgstr "新增音效卡"
+
+msgid "Add a hard disk controller"
+msgstr "新增硬碟控制器"
+
+msgid "Add a SCSI controller"
+msgstr "新增 SCSI 控制器"
+
+msgid "Add a CD-ROM controller"
+msgstr "新增光碟機控制器"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "虛擬機的所有 USB 連接埠都在使用中或已指派。請先從 USB 選單中斷某個裝置的連線，或在「設定 > USB」中空出一個連接埠或新增 USB 集線器。"
+
+msgid "Add existing"
+msgstr "新增現有機器"
+
+msgid "What do you want to add?"
+msgstr "您要新增什麼？"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "機器的資料夾，包含其磁碟和設定"
+
+msgid "The folder with the machine's %1"
+msgstr "機器的 %1 所在的資料夾"
+
+msgid "Only a configuration, for a new machine"
+msgstr "僅組態，用於新機器"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "新增現有機器：選擇其資料夾"
+
+msgid "Configuration"
+msgstr "組態"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "在此貼上組態檔的內容，或載入該檔案。"
+
+msgid "Name and location"
+msgstr "名稱和位置"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "為機器命名並選擇存放位置"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "為機器命名。其資料夾會使用此名稱。"
+
+msgid "Location:"
+msgstr "位置:"
+
+msgid "Please enter a name"
+msgstr "請輸入名稱"
+
+msgid "The name cannot contain certain characters"
+msgstr "名稱中含有不允許使用的字元"
+
+msgid "There is a machine with this name already"
+msgstr "已有同名的機器"
+
+msgid "Please choose a folder for the machine"
+msgstr "請為機器選擇資料夾"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "系統會在上述資料夾中為機器建立專屬的資料夾"
+
+msgid "Ready"
+msgstr "準備就緒"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "接下來會開啟新機器的設定，讓您選擇硬體。"
+
+msgid "Overview"
+msgstr "概觀"
+
+msgid "Hardware"
+msgstr "硬體"
+
+msgid "Notes"
+msgstr "備註"
+
+msgid "Log"
+msgstr "記錄"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "關於此機器的備註：用途、已安裝的項目、需要記住的事項…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "尚無記錄：管理員執行期間，此機器的啟動、停止和狀態變更會顯示在這裡。"
+
+msgid "Reset"
+msgstr "重設"
+
+msgid "Shut down"
+msgstr "關機"
+
+msgid "More actions"
+msgstr "更多動作"
+
+msgid "Drives"
+msgstr "磁碟機"
+
+msgid "Components"
+msgstr "元件"
+
+msgid "Slots"
+msgstr "插槽"
+
+msgid "No machines yet"
+msgstr "還沒有機器"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "使用「新機器」建立，或將機器資料夾放入 %1"
+
+msgid "%1, since %2"
+msgstr "%1，自 %2 起"
+
+msgid "Never"
+msgstr "從未"
+
+msgid "Uptime"
+msgstr "執行時間"
+
+msgid "Last run"
+msgstr "上次執行"
+
+msgid "Memory"
+msgstr "記憶體"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD 光碟機"
+
+msgid "Floppy drive %1:"
+msgstr "軟碟機 %1:"
+
+msgid "Floppy drive"
+msgstr "軟碟機"
+
+msgid "Removable disk"
+msgstr "抽取式磁碟"
+
+msgid "MO drive"
+msgstr "磁光碟機"
+
+msgid "Tape drive"
+msgstr "磁帶機"
+
+msgid "MD DATA drive"
+msgstr "MD DATA 磁碟機"
+
+msgid "Chipset: %1"
+msgstr "晶片組: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "硬體監控"
+
+msgid "Video capture"
+msgstr "視訊擷取"
+
+msgid "MIDI out"
+msgstr "MIDI 輸出"
+
+msgid "%1 in all"
+msgstr "共 %1"
+
+msgid "Floppy"
+msgstr "軟碟"
+
+msgid "Bridge"
+msgstr "橋接器"
+
+msgid "Card"
+msgstr "擴充卡"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "空"
+
+msgid "Off: a video card is fitted"
+msgstr "已停用：已安裝顯示卡"
+
+msgid "Off: a sound card is fitted"
+msgstr "已停用：已安裝音效卡"
+
+msgid "Off: a network card is fitted"
+msgstr "已停用：已安裝網路卡"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "機器上次執行後主機板已變更：請啟動一次，以查看各張卡所在的插槽。"
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "請啟動機器一次，以查看各張卡所在的插槽。"
+
+msgid "As of the machine's last start, %1."
+msgstr "以機器上次啟動時（%1）為準。"
+
+msgid "Starting"
+msgstr "正在啟動"
+
+msgid "Powered off"
+msgstr "已關機"
+
+msgid "Process ID %1"
+msgstr "處理程序 ID %1"
+
+msgid "Resume"
+msgstr "恢復"
+
+msgid "Show window"
+msgstr "顯示視窗"
+
+msgid "Active"
+msgstr "使用中"
+
+msgid "&Add existing…"
+msgstr "新增現有機器(&A)…"
+
+msgid "Show &window"
+msgstr "顯示視窗(&W)"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Show every machine"
+msgstr "顯示所有機器"
+
+msgid "Show only machines with this processor family"
+msgstr "僅顯示使用此處理器系列的機器"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2 中沒有 %1：該資料夾不是機器。"
+
+msgid "That machine is already in the list."
+msgstr "該機器已在清單中。"
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "機器將複製到機器資料夾中：\n%1\n\n原本的機器會保留在原處。"
+
+msgid "The machine could not be copied."
+msgstr "無法複製機器。"
+
+msgid "Search machines, CPUs, cards…"
+msgstr "搜尋機器、CPU、擴充卡…"
+
+msgid "%1 beside %2"
+msgstr "%1（與 %2 位於同一位置）"
+
+msgid "&Machine"
+msgstr "機器(&M)"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "新增其他位置的機器資料夾"
+
+msgid "Search (Ctrl+F)"
+msgstr "搜尋 (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "主機 CPU %1%"
+
+msgid "Settings opened"
+msgstr "已開啟設定"
+
+msgid "Machine started"
+msgstr "機器已啟動"
+
+msgid "The process ended with exit code %1"
+msgstr "處理程序已結束，結束代碼為 %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC 卡"
+
+msgid "Unknown machine"
+msgstr "不明的機型"
+
+msgid "Unknown CPU"
+msgstr "不明的 CPU"
+
+msgid "Screenshot taken"
+msgstr "已擷取螢幕畫面"
+
+msgid "Waiting for the screen…"
+msgstr "正在等待畫面…"
+
+msgid "Live · %1"
+msgstr "即時 · %1"
+
+msgid "Live"
+msgstr "即時"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "若要開始使用，請<a href=\"#newmachine\">建立新機器</a>或<a href=\"#addexisting\">新增現有機器</a>。"
+
+msgid "Use a custom icon:"
+msgstr "使用自訂圖示:"
+
+msgid "Images"
+msgstr "圖片"
+
+msgid "Could not open the icon file."
+msgstr "無法開啟圖示檔。"
+
+msgid "%1s"
+msgstr "%1 秒"
+
+msgid "%1m"
+msgstr "%1 分鐘"
+
+msgid "%1h %2m"
+msgstr "%1 小時 %2 分鐘"
+
+msgid "%1d %2h"
+msgstr "%1 天 %2 小時"
+
+msgid "Never run"
+msgstr "從未執行"
+
+msgid "Today, %1"
+msgstr "今天 %1"
+
+msgid "Yesterday"
+msgstr "昨天"
+
+msgid "Pausing"
+msgstr "暫停"
+
+msgid "Confirmations"
+msgstr "確認"
+
+msgid "Files"
+msgstr "檔案"
+
+msgid "Startup"
+msgstr "啟動"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "取消勾選時，Beige 會直接啟動模擬的機器，而不開啟虛擬機器管理員。下次啟動 Beige 時生效。"
+
+msgid "Use the VM Manager"
+msgstr "使用虛擬機器管理員"
+
+msgid "Keep multimedia keys from the host"
+msgstr "不將多媒體按鍵傳給主機"
+
+msgid "Change…"
+msgstr "變更…"
+
+msgid "Machines folder:"
+msgstr "機器資料夾:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "使用傳統的虛擬機器管理員介面（下次啟動時生效）"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "採用 Workbench 設計之前的虛擬機器管理員外觀。下次啟動虛擬機器管理員時生效。"
+
+msgid "Test again"
+msgstr "重新測試"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "重新測量這部電腦的速度（約兩秒）"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "預估速度：應可維持 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "預估速度：可能低於 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "預估速度：難以維持 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "預估速度：正在測試這部電腦..."
+
+msgid "Estimated speed: the test failed"
+msgstr "預估速度：測試失敗"
+
+msgid "Estimated speed: no estimate"
+msgstr "預估速度：無法預估"
+
+msgid "Computer"
+msgstr "電腦"
+
+msgid "Connections"
+msgstr "連線"
+
+msgid "Other cards"
+msgstr "其他擴充卡"
+
+msgid "Modems"
+msgstr "數據機"
+
+msgid "Integration"
+msgstr "整合"
+
+msgid "Onboard"
+msgstr "內建"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n 部機器"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n 個處理器"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "已安裝 %n 張卡"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n 天前"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "還可安裝 %n 張"

@@ -534,7 +534,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 Display Adapter Graphics"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Графіка PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1556,7 +1556,7 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Видалити віртуальні машини у кошик"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
 msgstr "Показати працюючі машини в моєму статусі Discord"
@@ -1584,7 +1584,9 @@ msgstr[2] "%n машин активні"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+ ще %n)"
+msgstr[1] " (+ ще %n)"
+msgstr[2] " (+ ще %n)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3633,13 +3635,13 @@ msgid "Dark"
 msgstr "Темний"
 
 msgid "Style:"
-msgstr ""
+msgstr "Стиль:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Системний Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Класичний Windows"
 
 msgid "Force interpretation"
 msgstr "Примусове тлумачення"
@@ -3681,13 +3683,13 @@ msgid "System Default"
 msgstr "Системний за замовчуванням"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Передискретизатор:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "найшвидший, найнижча якість"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "найповільніший, найкраща якість"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Неможливо відкрити файл або папку «%s»."
@@ -3974,7 +3976,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "Назва:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4016,13 +4018,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4046,7 +4048,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "Відео"
 
 msgid "IDE"
 msgstr ""
@@ -4816,3 +4818,510 @@ msgstr "A00 (японське)"
 #, fuzzy
 msgid "A02 (European)"
 msgstr "A02 (європейське)"
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Гостьові доповнення Beige для цієї машини вимкнено.\n\nСпочатку увімкніть їх у розділі «Налаштування > Інтеграція», а потім установіть."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Змінити сполучення клавіш"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Налаштувань не знайдено"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Показувати панель Roland Sound Canvas під час запуску синтезатора"
+
+msgid "Same as the VM Manager"
+msgstr "Як у менеджері віртуальних машин"
+
+msgid "Shortcut"
+msgstr "Сполучення клавіш"
+
+msgid "Find a setting"
+msgstr "Знайти налаштування"
+
+msgid "Add a video card"
+msgstr "Додати відеокарту"
+
+msgid "Add a 3D or add-on card"
+msgstr "Додати 3D-карту або додаткову карту"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-клавіатуру не підключено до порту USB: вона залишатиметься відключеною, доки ви не підключите її на сторінці USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-мишу не підключено до порту USB: вона залишатиметься відключеною, доки ви не підключите її на сторінці USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Ігровий USB-контролер %1 не підключено до порту USB: він залишатиметься відключеним, доки ви не підключите його на сторінці USB."
+
+msgid "USB cards"
+msgstr "Карти USB"
+
+msgid "Add a USB card"
+msgstr "Додати карту USB"
+
+msgid "Add a memory card"
+msgstr "Додати карту пам'яті"
+
+msgid "Add a ROM card"
+msgstr "Додати карту ПЗП"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Ця материнська плата має власний контролер USB; кожна карта додає до нього ще два порти. Що підключено до кожного порту, вибирається нижче."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Кожна карта має два порти; що до них підключено, вибирається нижче."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Що підключено до кожного порту USB під час запуску машини. USB-клавіатура, миша та ігрові контролери вибираються на сторінці пристроїв введення; пристрої хоста підключаються через меню USB, коли машина працює."
+
+msgid "USB ports"
+msgstr "Порти USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Ця машина не має контролера USB: виберіть материнську плату з USB або встановіть карту USB вище."
+
+msgid "Add a sound card"
+msgstr "Додати звукову карту"
+
+msgid "Add a hard disk controller"
+msgstr "Додати контролер жорстких дисків"
+
+msgid "Add a SCSI controller"
+msgstr "Додати контролер SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Додати контролер CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Усі порти USB віртуальної машини зайняті або призначені. Спочатку відключіть пристрій через меню USB або звільніть порт чи додайте USB-концентратор у розділі «Налаштування > USB»."
+
+msgid "Add existing"
+msgstr "Додати наявну"
+
+msgid "What do you want to add?"
+msgstr "Що ви хочете додати?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Теку машини з її дисками та налаштуваннями"
+
+msgid "The folder with the machine's %1"
+msgstr "Тека, у якій міститься файл %1 машини"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Лише конфігурацію для нової машини"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Додавання наявної машини: виберіть її теку"
+
+msgid "Configuration"
+msgstr "Конфігурація"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Вставте сюди вміст файлу конфігурації або завантажте файл."
+
+msgid "Name and location"
+msgstr "Назва та розташування"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Назвіть машину та виберіть, де вона зберігатиметься"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Назвіть машину. Її тека отримає таку саму назву."
+
+msgid "Location:"
+msgstr "Розташування:"
+
+msgid "Please enter a name"
+msgstr "Введіть назву"
+
+msgid "The name cannot contain certain characters"
+msgstr "Назва містить неприпустимі символи"
+
+msgid "There is a machine with this name already"
+msgstr "Машина з такою назвою вже існує"
+
+msgid "Please choose a folder for the machine"
+msgstr "Виберіть теку для машини"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Для машини буде створено окрему теку всередині зазначеної вище"
+
+msgid "Ready"
+msgstr "Готово"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Далі відкриються налаштування нової машини, де можна вибрати її обладнання."
+
+msgid "Overview"
+msgstr "Огляд"
+
+msgid "Hardware"
+msgstr "Обладнання"
+
+msgid "Notes"
+msgstr "Нотатки"
+
+msgid "Log"
+msgstr "Журнал"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Нотатки про цю машину: для чого вона, що встановлено, що слід пам'ятати…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Поки нічого немає: тут показуються запуски, зупинки та зміни стану цієї машини, поки працює менеджер."
+
+msgid "Reset"
+msgstr "Перезавантажити"
+
+msgid "Shut down"
+msgstr "Завершити роботу"
+
+msgid "More actions"
+msgstr "Інші дії"
+
+msgid "Drives"
+msgstr "Накопичувачі"
+
+msgid "Components"
+msgstr "Компоненти"
+
+msgid "Slots"
+msgstr "Слоти"
+
+msgid "No machines yet"
+msgstr "Машин поки немає"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Створіть машину кнопкою «Нова машина» або помістіть теки машин до %1"
+
+msgid "%1, since %2"
+msgstr "%1, з %2"
+
+msgid "Never"
+msgstr "Ніколи"
+
+msgid "Uptime"
+msgstr "Час роботи"
+
+msgid "Last run"
+msgstr "Останній запуск"
+
+msgid "Memory"
+msgstr "Пам'ять"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Привід CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Дисковод %1:"
+
+msgid "Floppy drive"
+msgstr "Дисковод гнучких дисків"
+
+msgid "Removable disk"
+msgstr "Знімний диск"
+
+msgid "MO drive"
+msgstr "Магнітооптичний дисковод"
+
+msgid "Tape drive"
+msgstr "Стрічковий накопичувач"
+
+msgid "MD DATA drive"
+msgstr "Дисковод MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Чипсет: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Моніторинг"
+
+msgid "Video capture"
+msgstr "Відеозахоплення"
+
+msgid "MIDI out"
+msgstr "Вихід MIDI"
+
+msgid "%1 in all"
+msgstr "усього %1"
+
+msgid "Floppy"
+msgstr "Дисководи"
+
+msgid "Bridge"
+msgstr "Міст"
+
+msgid "Card"
+msgstr "Карта"
+
+msgid "I/O"
+msgstr "Ввід-вивід"
+
+msgid "Empty"
+msgstr "Порожньо"
+
+msgid "Off: a video card is fitted"
+msgstr "Вимкнено: встановлено відеокарту"
+
+msgid "Off: a sound card is fitted"
+msgstr "Вимкнено: встановлено звукову карту"
+
+msgid "Off: a network card is fitted"
+msgstr "Вимкнено: встановлено мережеву карту"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Після останнього запуску машини плату було змінено: запустіть машину один раз, щоб побачити, у якому слоті розташована кожна карта."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Запустіть машину один раз, щоб побачити, у якому слоті розташована кожна карта."
+
+msgid "As of the machine's last start, %1."
+msgstr "Станом на останній запуск машини, %1."
+
+msgid "Starting"
+msgstr "Запускається"
+
+msgid "Powered off"
+msgstr "Вимкнено"
+
+msgid "Process ID %1"
+msgstr "ID процесу %1"
+
+msgid "Resume"
+msgstr "Продовжити"
+
+msgid "Show window"
+msgstr "Показати вікно"
+
+msgid "Active"
+msgstr "Активні"
+
+msgid "&Add existing…"
+msgstr "&Додати наявну…"
+
+msgid "Show &window"
+msgstr "Показати &вікно"
+
+msgid "All"
+msgstr "Усі"
+
+msgid "Show every machine"
+msgstr "Показати всі машини"
+
+msgid "Show only machines with this processor family"
+msgstr "Показати лише машини з цим сімейством процесорів"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "У теці %2 немає файлу %1: це не тека машини."
+
+msgid "That machine is already in the list."
+msgstr "Ця машина вже є у списку."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Машину буде скопійовано до теки машин:\n%1\n\nОригінал залишиться на своєму місці."
+
+msgid "The machine could not be copied."
+msgstr "Не вдалося скопіювати машину."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Пошук машин, процесорів, карт…"
+
+msgid "%1 beside %2"
+msgstr "%1 поруч із %2"
+
+msgid "&Machine"
+msgstr "&Машина"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Додати теку машини з іншого місця"
+
+msgid "Search (Ctrl+F)"
+msgstr "Пошук (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "ЦП хоста %1%"
+
+msgid "Settings opened"
+msgstr "Відкрито налаштування"
+
+msgid "Machine started"
+msgstr "Машину запущено"
+
+msgid "The process ended with exit code %1"
+msgstr "Процес завершився з кодом %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Невідома машина"
+
+msgid "Unknown CPU"
+msgstr "Невідомий процесор"
+
+msgid "Screenshot taken"
+msgstr "Зроблено скріншот"
+
+msgid "Waiting for the screen…"
+msgstr "Очікування зображення екрана…"
+
+msgid "Live · %1"
+msgstr "Наживо · %1"
+
+msgid "Live"
+msgstr "Наживо"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Щоб почати, <a href=\"#newmachine\">створіть нову машину</a> або <a href=\"#addexisting\">додайте наявну</a>."
+
+msgid "Use a custom icon:"
+msgstr "Використовувати власний значок:"
+
+msgid "Images"
+msgstr "Зображення"
+
+msgid "Could not open the icon file."
+msgstr "Не вдалося відкрити файл значка."
+
+msgid "%1s"
+msgstr "%1 с"
+
+msgid "%1m"
+msgstr "%1 хв"
+
+msgid "%1h %2m"
+msgstr "%1 год %2 хв"
+
+msgid "%1d %2h"
+msgstr "%1 д %2 год"
+
+msgid "Never run"
+msgstr "Не запускалася"
+
+msgid "Today, %1"
+msgstr "Сьогодні, %1"
+
+msgid "Yesterday"
+msgstr "Учора"
+
+msgid "Pausing"
+msgstr "Призупинення"
+
+msgid "Confirmations"
+msgstr "Підтвердження"
+
+msgid "Files"
+msgstr "Файли"
+
+msgid "Startup"
+msgstr "Запуск"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Якщо прапорець знято, Beige одразу запускає емульовану машину, не відкриваючи менеджер віртуальних машин. Набуває чинності під час наступного запуску Beige."
+
+msgid "Use the VM Manager"
+msgstr "Використовувати менеджер віртуальних машин"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Не передавати мультимедійні клавіші хосту"
+
+msgid "Change…"
+msgstr "Змінити…"
+
+msgid "Machines folder:"
+msgstr "Тека машин:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Використовувати класичний вигляд менеджера віртуальних машин (набуває чинності під час наступного запуску)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Вигляд менеджера віртуальних машин до появи оформлення Workbench. Набуває чинності під час наступного запуску менеджера."
+
+msgid "Test again"
+msgstr "Перевірити знову"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Знову виміряти швидкість цього комп'ютера (близько двох секунд)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Оцінка швидкості: має триматися на 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Оцінка швидкості: може падати нижче 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Оцінка швидкості: навряд чи втримається на 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Оцінка швидкості: перевірка цього комп'ютера..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Оцінка швидкості: перевірка не вдалася"
+
+msgid "Estimated speed: no estimate"
+msgstr "Оцінка швидкості: немає даних"
+
+msgid "Computer"
+msgstr "Система"
+
+msgid "Connections"
+msgstr "Підключення"
+
+msgid "Other cards"
+msgstr "Інші карти"
+
+msgid "Modems"
+msgstr "Модеми"
+
+msgid "Integration"
+msgstr "Інтеграція"
+
+msgid "Onboard"
+msgstr "На платі"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n машина"
+msgstr[1] "%n машини"
+msgstr[2] "%n машин"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n процесор"
+msgstr[1] "%n процесори"
+msgstr[2] "%n процесорів"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "Встановлено %n карту"
+msgstr[1] "Встановлено %n карти"
+msgstr[2] "Встановлено %n карт"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n день тому"
+msgstr[1] "%n дні тому"
+msgstr[2] "%n днів тому"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "поміститься ще %n"
+msgstr[1] "помістяться ще %n"
+msgstr[2] "поміститься ще %n"

@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 디스플레이 어댑터 그래픽스"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2 그래픽"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1556,33 +1556,33 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "가상 머신 삭제 시 휴지통으로 이동"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "내 Discord 상태에 실행 중인 머신 표시"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "표시할 세부 정보:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "머신 이름 및 하드웨어"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "하드웨어만"
 
 msgid "No details"
-msgstr ""
+msgstr "세부 정보 없음"
 
 msgid "Using %1"
-msgstr ""
+msgstr "%1 사용 중"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "머신 %n대 활성"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (외 %n개)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3665,13 +3665,13 @@ msgid "Dark"
 msgstr "어둡게"
 
 msgid "Style:"
-msgstr ""
+msgstr "스타일:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows 네이티브"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows 클래식"
 
 msgid "Force interpretation"
 msgstr "강제로 해석"
@@ -3713,13 +3713,13 @@ msgid "System Default"
 msgstr "시스템 기본값"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "리샘플러:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "가장 빠름, 최저 품질"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "가장 느림, 최고 품질"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "이미지 또는 폴더 “%s”를 열 수 없습니다."
@@ -3975,7 +3975,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "이름:"
 
 msgid "Chipset:"
 msgstr ""
@@ -4017,13 +4017,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -4047,7 +4047,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "비디오"
 
 msgid "IDE"
 msgstr ""
@@ -4221,7 +4221,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "모뎀"
 
 msgid "Network card"
 msgstr ""
@@ -4236,7 +4236,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "알 수 없음"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4257,7 +4257,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "계속(&C)"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4753,3 +4753,500 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "이 머신에서는 Beige Guest Tools가 꺼져 있습니다.\n\n먼저 설정 > 통합에서 켠 다음 설치하세요."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "단축키 변경"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "설정을 찾을 수 없습니다"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "신디사이저가 시작될 때 Roland Sound Canvas 패널 표시"
+
+msgid "Same as the VM Manager"
+msgstr "VM 관리자와 동일"
+
+msgid "Shortcut"
+msgstr "단축키"
+
+msgid "Find a setting"
+msgstr "설정 찾기"
+
+msgid "Add a video card"
+msgstr "비디오 카드 추가"
+
+msgid "Add a 3D or add-on card"
+msgstr "3D 또는 애드온 카드 추가"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 키보드가 USB 포트에 연결되어 있지 않습니다. USB 페이지에서 연결할 때까지 분리된 상태로 유지됩니다."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 마우스가 USB 포트에 연결되어 있지 않습니다. USB 페이지에서 연결할 때까지 분리된 상태로 유지됩니다."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB 게임 컨트롤러 %1이(가) USB 포트에 연결되어 있지 않습니다. USB 페이지에서 연결할 때까지 분리된 상태로 유지됩니다."
+
+msgid "USB cards"
+msgstr "USB 카드"
+
+msgid "Add a USB card"
+msgstr "USB 카드 추가"
+
+msgid "Add a memory card"
+msgstr "메모리 카드 추가"
+
+msgid "Add a ROM card"
+msgstr "ROM 카드 추가"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "이 메인보드에는 자체 USB 컨트롤러가 있으며, 카드를 추가할 때마다 포트가 두 개씩 늘어납니다. 각 포트에 연결할 장치는 아래에서 선택합니다."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "카드마다 포트가 두 개 있습니다. 포트에 연결할 장치는 아래에서 선택합니다."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "머신이 시작될 때 각 USB 포트에 연결되어 있는 장치입니다. USB 키보드, 마우스, 게임 컨트롤러는 입력 장치 페이지에서 선택하고, 호스트 장치는 머신이 실행되는 동안 USB 메뉴에서 연결합니다."
+
+msgid "USB ports"
+msgstr "USB 포트"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "이 머신에는 USB 컨트롤러가 없습니다. USB를 지원하는 메인보드를 선택하거나 위에서 USB 카드를 장착하세요."
+
+msgid "Add a sound card"
+msgstr "사운드 카드 추가"
+
+msgid "Add a hard disk controller"
+msgstr "하드 디스크 컨트롤러 추가"
+
+msgid "Add a SCSI controller"
+msgstr "SCSI 컨트롤러 추가"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROM 컨트롤러 추가"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "가상 머신의 모든 USB 포트가 사용 중이거나 할당되어 있습니다. 먼저 USB 메뉴에서 장치의 연결을 끊거나, 설정 > USB에서 포트를 비우거나 USB 허브를 추가하세요."
+
+msgid "Add existing"
+msgstr "기존 머신 추가"
+
+msgid "What do you want to add?"
+msgstr "무엇을 추가하시겠습니까?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "디스크와 설정이 들어 있는 머신 폴더"
+
+msgid "The folder with the machine's %1"
+msgstr "머신의 %1 파일이 있는 폴더"
+
+msgid "Only a configuration, for a new machine"
+msgstr "새 머신에 사용할 구성만"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "기존 머신 추가: 폴더 선택"
+
+msgid "Configuration"
+msgstr "구성"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "구성 파일의 내용을 여기에 붙여넣거나 파일을 불러오세요."
+
+msgid "Name and location"
+msgstr "이름 및 위치"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "머신의 이름을 입력하고 보관할 위치를 선택하세요"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "머신의 이름을 입력하세요. 폴더에도 이 이름이 사용됩니다."
+
+msgid "Location:"
+msgstr "위치:"
+
+msgid "Please enter a name"
+msgstr "이름을 입력하세요"
+
+msgid "The name cannot contain certain characters"
+msgstr "이름에 사용할 수 없는 문자가 있습니다"
+
+msgid "There is a machine with this name already"
+msgstr "같은 이름의 머신이 이미 있습니다"
+
+msgid "Please choose a folder for the machine"
+msgstr "머신의 폴더를 선택하세요"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "위 폴더 안에 머신 전용 폴더가 만들어집니다"
+
+msgid "Ready"
+msgstr "준비 완료"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "다음으로 새 머신의 설정이 열리며, 여기서 하드웨어를 선택할 수 있습니다."
+
+msgid "Overview"
+msgstr "개요"
+
+msgid "Hardware"
+msgstr "하드웨어"
+
+msgid "Notes"
+msgstr "메모"
+
+msgid "Log"
+msgstr "로그"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "이 머신에 대한 메모: 용도, 설치된 항목, 기억할 내용…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "아직 기록이 없습니다. 관리자가 실행되는 동안 이 머신의 시작, 중지 및 상태 변경이 여기에 표시됩니다."
+
+msgid "Reset"
+msgstr "재시작"
+
+msgid "Shut down"
+msgstr "시스템 종료"
+
+msgid "More actions"
+msgstr "추가 작업"
+
+msgid "Drives"
+msgstr "드라이브"
+
+msgid "Components"
+msgstr "구성 요소"
+
+msgid "Slots"
+msgstr "슬롯"
+
+msgid "No machines yet"
+msgstr "아직 머신이 없습니다"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "‘새로운 머신’으로 만들거나 다음 위치에 머신 폴더를 넣으세요: %1"
+
+msgid "%1, since %2"
+msgstr "%1 (%2부터)"
+
+msgid "Never"
+msgstr "없음"
+
+msgid "Uptime"
+msgstr "가동 시간"
+
+msgid "Last run"
+msgstr "마지막 실행"
+
+msgid "Memory"
+msgstr "메모리"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD 드라이브"
+
+msgid "Floppy drive %1:"
+msgstr "플로피 드라이브 %1:"
+
+msgid "Floppy drive"
+msgstr "플로피 드라이브"
+
+msgid "Removable disk"
+msgstr "이동식 디스크"
+
+msgid "MO drive"
+msgstr "광자기 드라이브"
+
+msgid "Tape drive"
+msgstr "테이프 드라이브"
+
+msgid "MD DATA drive"
+msgstr "MD DATA 드라이브"
+
+msgid "Chipset: %1"
+msgstr "칩셋: %1"
+
+msgid "Super I/O"
+msgstr "슈퍼 I/O"
+
+msgid "Monitoring"
+msgstr "하드웨어 모니터링"
+
+msgid "Video capture"
+msgstr "비디오 캡처"
+
+msgid "MIDI out"
+msgstr "MIDI 출력"
+
+msgid "%1 in all"
+msgstr "총 %1"
+
+msgid "Floppy"
+msgstr "플로피"
+
+msgid "Bridge"
+msgstr "브리지"
+
+msgid "Card"
+msgstr "카드"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "비어 있음"
+
+msgid "Off: a video card is fitted"
+msgstr "꺼짐: 비디오 카드 장착됨"
+
+msgid "Off: a sound card is fitted"
+msgstr "꺼짐: 사운드 카드 장착됨"
+
+msgid "Off: a network card is fitted"
+msgstr "꺼짐: 네트워크 카드 장착됨"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "머신을 마지막으로 실행한 이후 메인보드가 변경되었습니다. 각 카드가 어느 슬롯에 있는지 보려면 머신을 한 번 시작하세요."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "각 카드가 어느 슬롯에 있는지 보려면 머신을 한 번 시작하세요."
+
+msgid "As of the machine's last start, %1."
+msgstr "머신을 마지막으로 시작한 시점(%1) 기준입니다."
+
+msgid "Starting"
+msgstr "시작 중"
+
+msgid "Powered off"
+msgstr "전원 꺼짐"
+
+msgid "Process ID %1"
+msgstr "프로세스 ID %1"
+
+msgid "Resume"
+msgstr "재개"
+
+msgid "Show window"
+msgstr "창 표시"
+
+msgid "Active"
+msgstr "활성"
+
+msgid "&Add existing…"
+msgstr "기존 머신 추가(&A)…"
+
+msgid "Show &window"
+msgstr "창 표시(&W)"
+
+msgid "All"
+msgstr "모두"
+
+msgid "Show every machine"
+msgstr "모든 머신 표시"
+
+msgid "Show only machines with this processor family"
+msgstr "이 프로세서 제품군의 머신만 표시"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2에 %1 파일이 없습니다. 이 폴더는 머신이 아닙니다."
+
+msgid "That machine is already in the list."
+msgstr "이 머신은 이미 목록에 있습니다."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "머신이 다음 머신 폴더로 복사됩니다:\n%1\n\n원본은 현재 위치에 그대로 남습니다."
+
+msgid "The machine could not be copied."
+msgstr "머신을 복사할 수 없습니다."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "머신, CPU, 카드 검색…"
+
+msgid "%1 beside %2"
+msgstr "%1 (%2와 같은 위치)"
+
+msgid "&Machine"
+msgstr "머신(&M)"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "다른 위치에 있는 머신 폴더 추가"
+
+msgid "Search (Ctrl+F)"
+msgstr "검색 (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "호스트 CPU %1%"
+
+msgid "Settings opened"
+msgstr "설정을 열었습니다"
+
+msgid "Machine started"
+msgstr "머신이 시작되었습니다"
+
+msgid "The process ended with exit code %1"
+msgstr "프로세스가 종료 코드 %1(으)로 종료되었습니다"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC 카드"
+
+msgid "Unknown machine"
+msgstr "알 수 없는 머신"
+
+msgid "Unknown CPU"
+msgstr "알 수 없는 CPU"
+
+msgid "Screenshot taken"
+msgstr "스크린샷을 찍었습니다"
+
+msgid "Waiting for the screen…"
+msgstr "화면을 기다리는 중…"
+
+msgid "Live · %1"
+msgstr "실시간 · %1"
+
+msgid "Live"
+msgstr "실시간"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "시작하려면 <a href=\"#newmachine\">새 머신을 만들거나</a> <a href=\"#addexisting\">기존 머신을 추가</a>하세요."
+
+msgid "Use a custom icon:"
+msgstr "사용자 지정 아이콘 사용:"
+
+msgid "Images"
+msgstr "이미지"
+
+msgid "Could not open the icon file."
+msgstr "아이콘 파일을 열 수 없습니다."
+
+msgid "%1s"
+msgstr "%1초"
+
+msgid "%1m"
+msgstr "%1분"
+
+msgid "%1h %2m"
+msgstr "%1시간 %2분"
+
+msgid "%1d %2h"
+msgstr "%1일 %2시간"
+
+msgid "Never run"
+msgstr "실행한 적 없음"
+
+msgid "Today, %1"
+msgstr "오늘 %1"
+
+msgid "Yesterday"
+msgstr "어제"
+
+msgid "Pausing"
+msgstr "일시 중지"
+
+msgid "Confirmations"
+msgstr "확인"
+
+msgid "Files"
+msgstr "파일"
+
+msgid "Startup"
+msgstr "시작"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "선택을 해제하면 Beige가 VM 관리자를 열지 않고 에뮬레이션된 머신을 바로 시작합니다. 다음에 Beige를 시작할 때 적용됩니다."
+
+msgid "Use the VM Manager"
+msgstr "VM 관리자 사용"
+
+msgid "Keep multimedia keys from the host"
+msgstr "멀티미디어 키를 호스트에 전달하지 않음"
+
+msgid "Change…"
+msgstr "변경…"
+
+msgid "Machines folder:"
+msgstr "머신 폴더:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "기존 VM 관리자 디자인 사용 (다음 시작 시 적용)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Workbench 디자인이 도입되기 전의 VM 관리자 모양입니다. 다음에 VM 관리자를 시작할 때 적용됩니다."
+
+msgid "Test again"
+msgstr "다시 테스트"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "이 컴퓨터의 속도를 다시 측정합니다 (약 2초)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "예상 속도: 100% 유지 가능"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "예상 속도: 100% 아래로 떨어질 수 있음"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "예상 속도: 100% 유지 어려움"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "예상 속도: 이 컴퓨터를 테스트하는 중..."
+
+msgid "Estimated speed: the test failed"
+msgstr "예상 속도: 테스트 실패"
+
+msgid "Estimated speed: no estimate"
+msgstr "예상 속도: 예상치 없음"
+
+msgid "Computer"
+msgstr "컴퓨터"
+
+msgid "Connections"
+msgstr "연결"
+
+msgid "Other cards"
+msgstr "기타 카드"
+
+msgid "Modems"
+msgstr "모뎀"
+
+msgid "Integration"
+msgstr "통합"
+
+msgid "Onboard"
+msgstr "온보드"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "머신 %n대"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "프로세서 %n개"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "카드 %n개 장착됨"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n일 전"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "%n개 더 장착 가능"

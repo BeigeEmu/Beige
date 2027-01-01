@@ -530,7 +530,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55ディスプレイアダプターグラフィックス"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2グラフィックス"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -1515,33 +1515,33 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "仮想マシンをごみ箱へ移動"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "実行中のマシンをDiscordのステータスに表示する"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "表示する詳細:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "マシン名とハードウェア"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "ハードウェアのみ"
 
 msgid "No details"
-msgstr ""
+msgstr "詳細なし"
 
 msgid "Using %1"
-msgstr ""
+msgstr "%1を使用中"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n台のマシンがアクティブ"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (他%n件)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3587,13 +3587,13 @@ msgid "Dark"
 msgstr "暗闇"
 
 msgid "Style:"
-msgstr ""
+msgstr "スタイル:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windowsネイティブ"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windowsクラシック"
 
 msgid "Force interpretation"
 msgstr "解釈を強制する"
@@ -3635,13 +3635,13 @@ msgid "System Default"
 msgstr "システム既定値"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "リサンプラー:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "最速、最低品質"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "最も低速、最高品質"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "画像またはフォルダ「%s」を開けません。"
@@ -3896,7 +3896,7 @@ msgid "Name or alias"
 msgstr ""
 
 msgid "Name:"
-msgstr ""
+msgstr "名前:"
 
 msgid "Chipset:"
 msgstr ""
@@ -3938,13 +3938,13 @@ msgid "AC'97 (AMR/CNR)"
 msgstr ""
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
 msgstr ""
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
 msgstr ""
@@ -3968,7 +3968,7 @@ msgid "On-board devices"
 msgstr ""
 
 msgid "Video"
-msgstr ""
+msgstr "ビデオ"
 
 msgid "IDE"
 msgstr ""
@@ -4142,7 +4142,7 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "モデム"
 
 msgid "Network card"
 msgstr ""
@@ -4157,7 +4157,7 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "不明"
 
 msgid "Port Forwarding…"
 msgstr ""
@@ -4178,7 +4178,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "続行(&C)"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4737,3 +4737,500 @@ msgstr ""
 
 msgid "Parallel port"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "このマシンではBeige Guest Toolsが無効になっています。\n\n先に［設定］>［統合］で有効にしてから、インストールしてください。"
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "ショートカットの変更"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "該当する設定がありません"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "シンセの起動時にRoland Sound Canvasパネルを表示する"
+
+msgid "Same as the VM Manager"
+msgstr "VMマネージャーと同じ"
+
+msgid "Shortcut"
+msgstr "ショートカット"
+
+msgid "Find a setting"
+msgstr "設定を検索"
+
+msgid "Add a video card"
+msgstr "ビデオカードを追加"
+
+msgid "Add a 3D or add-on card"
+msgstr "3Dカードまたはアドオンカードを追加"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBキーボードがUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBマウスがUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBゲームコントローラー%1がUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "USB cards"
+msgstr "USBカード"
+
+msgid "Add a USB card"
+msgstr "USBカードを追加"
+
+msgid "Add a memory card"
+msgstr "メモリカードを追加"
+
+msgid "Add a ROM card"
+msgstr "ROMカードを追加"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "このマザーボードにはUSBコントローラーが内蔵されています。カードを1枚追加するごとに、ポートが2つ増えます。各ポートに接続するデバイスは以下で選択します。"
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "各カードにはポートが2つあります。接続するデバイスは以下で選択します。"
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "マシンの起動時に各USBポートに接続されているデバイスです。USBキーボード、マウス、ゲームコントローラーは［入力デバイス］ページで選択します。ホストのデバイスは、マシンの実行中にUSBメニューから接続します。"
+
+msgid "USB ports"
+msgstr "USBポート"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "このマシンにはUSBコントローラーがありません。USB対応のマザーボードを選択するか、上でUSBカードを装着してください。"
+
+msgid "Add a sound card"
+msgstr "サウンドカードを追加"
+
+msgid "Add a hard disk controller"
+msgstr "ハードディスクコントローラーを追加"
+
+msgid "Add a SCSI controller"
+msgstr "SCSIコントローラーを追加"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROMコントローラーを追加"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "仮想マシンのUSBポートはすべて使用中または割り当て済みです。先にUSBメニューからデバイスを切断するか、［設定］>［USB］でポートを空けるか、USBハブを追加してください。"
+
+msgid "Add existing"
+msgstr "既存のマシンを追加"
+
+msgid "What do you want to add?"
+msgstr "何を追加しますか？"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "マシンのフォルダー（ディスクと設定を含む）"
+
+msgid "The folder with the machine's %1"
+msgstr "マシンの%1があるフォルダー"
+
+msgid "Only a configuration, for a new machine"
+msgstr "設定のみ（新しいマシン用）"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "既存のマシンを追加: フォルダーを選択"
+
+msgid "Configuration"
+msgstr "設定"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "設定ファイルの内容をここに貼り付けるか、ファイルを読み込んでください。"
+
+msgid "Name and location"
+msgstr "名前と場所"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "マシンの名前を入力し、保存場所を選択してください"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "マシンの名前を入力してください。フォルダーも同じ名前になります。"
+
+msgid "Location:"
+msgstr "場所:"
+
+msgid "Please enter a name"
+msgstr "名前を入力してください"
+
+msgid "The name cannot contain certain characters"
+msgstr "名前に使用できない文字が含まれています"
+
+msgid "There is a machine with this name already"
+msgstr "同じ名前のマシンがすでにあります"
+
+msgid "Please choose a folder for the machine"
+msgstr "マシンのフォルダーを選択してください"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "上記のフォルダー内に、マシン専用のフォルダーが作成されます"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "次に新しいマシンの設定が開き、ハードウェアを選択できます。"
+
+msgid "Overview"
+msgstr "概要"
+
+msgid "Hardware"
+msgstr "ハードウェア"
+
+msgid "Notes"
+msgstr "メモ"
+
+msgid "Log"
+msgstr "ログ"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "このマシンに関するメモ: 用途、インストール済みのソフト、覚えておきたいことなど…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "まだ何もありません。マネージャーの実行中、このマシンの起動、停止、状態の変化がここに表示されます。"
+
+msgid "Reset"
+msgstr "リセット"
+
+msgid "Shut down"
+msgstr "シャットダウン"
+
+msgid "More actions"
+msgstr "その他の操作"
+
+msgid "Drives"
+msgstr "ドライブ"
+
+msgid "Components"
+msgstr "構成部品"
+
+msgid "Slots"
+msgstr "スロット"
+
+msgid "No machines yet"
+msgstr "マシンはまだありません"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "［新しいマシン］で作成するか、マシンのフォルダーを%1に置いてください"
+
+msgid "%1, since %2"
+msgstr "%1（%2から）"
+
+msgid "Never"
+msgstr "なし"
+
+msgid "Uptime"
+msgstr "稼働時間"
+
+msgid "Last run"
+msgstr "前回の実行"
+
+msgid "Memory"
+msgstr "メモリ"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVDドライブ"
+
+msgid "Floppy drive %1:"
+msgstr "フロッピードライブ%1:"
+
+msgid "Floppy drive"
+msgstr "フロッピードライブ"
+
+msgid "Removable disk"
+msgstr "取り外し可能なディスク"
+
+msgid "MO drive"
+msgstr "光磁気ドライブ"
+
+msgid "Tape drive"
+msgstr "テープドライブ"
+
+msgid "MD DATA drive"
+msgstr "MD DATAドライブ"
+
+msgid "Chipset: %1"
+msgstr "チップセット: %1"
+
+msgid "Super I/O"
+msgstr "スーパーI/O"
+
+msgid "Monitoring"
+msgstr "ハードウェア監視"
+
+msgid "Video capture"
+msgstr "ビデオキャプチャ"
+
+msgid "MIDI out"
+msgstr "MIDI出力"
+
+msgid "%1 in all"
+msgstr "合計%1"
+
+msgid "Floppy"
+msgstr "フロッピー"
+
+msgid "Bridge"
+msgstr "ブリッジ"
+
+msgid "Card"
+msgstr "カード"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "空き"
+
+msgid "Off: a video card is fitted"
+msgstr "無効: ビデオカード装着済み"
+
+msgid "Off: a sound card is fitted"
+msgstr "無効: サウンドカード装着済み"
+
+msgid "Off: a network card is fitted"
+msgstr "無効: ネットワークカード装着済み"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "前回の実行後にマザーボードが変更されました。各カードのスロットを確認するには、マシンを一度起動してください。"
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "各カードのスロットを確認するには、マシンを一度起動してください。"
+
+msgid "As of the machine's last start, %1."
+msgstr "マシンの前回起動時（%1）の情報です。"
+
+msgid "Starting"
+msgstr "起動中"
+
+msgid "Powered off"
+msgstr "電源オフ"
+
+msgid "Process ID %1"
+msgstr "プロセスID %1"
+
+msgid "Resume"
+msgstr "再開"
+
+msgid "Show window"
+msgstr "ウィンドウを表示"
+
+msgid "Active"
+msgstr "アクティブ"
+
+msgid "&Add existing…"
+msgstr "既存のマシンを追加(&A)…"
+
+msgid "Show &window"
+msgstr "ウィンドウを表示(&W)"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "Show every machine"
+msgstr "すべてのマシンを表示"
+
+msgid "Show only machines with this processor family"
+msgstr "このプロセッサファミリーのマシンのみを表示"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2に%1がありません。このフォルダーはマシンではありません。"
+
+msgid "That machine is already in the list."
+msgstr "そのマシンはすでに一覧にあります。"
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "マシンは次のマシンフォルダーにコピーされます:\n%1\n\n元のマシンは現在の場所に残ります。"
+
+msgid "The machine could not be copied."
+msgstr "マシンをコピーできませんでした。"
+
+msgid "Search machines, CPUs, cards…"
+msgstr "マシン、CPU、カードを検索…"
+
+msgid "%1 beside %2"
+msgstr "%1（%2と同じ場所）"
+
+msgid "&Machine"
+msgstr "マシン(&M)"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "別の場所にあるマシンフォルダーを追加"
+
+msgid "Search (Ctrl+F)"
+msgstr "検索 (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "ホストCPU %1%"
+
+msgid "Settings opened"
+msgstr "設定を開きました"
+
+msgid "Machine started"
+msgstr "マシンを起動しました"
+
+msgid "The process ended with exit code %1"
+msgstr "プロセスが終了コード%1で終了しました"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PCカード"
+
+msgid "Unknown machine"
+msgstr "不明なマシン"
+
+msgid "Unknown CPU"
+msgstr "不明なCPU"
+
+msgid "Screenshot taken"
+msgstr "スクリーンショットを撮りました"
+
+msgid "Waiting for the screen…"
+msgstr "画面を待っています…"
+
+msgid "Live · %1"
+msgstr "ライブ · %1"
+
+msgid "Live"
+msgstr "ライブ"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "まず、<a href=\"#newmachine\">新しいマシンを作成</a>するか、<a href=\"#addexisting\">既存のマシンを追加</a>してください。"
+
+msgid "Use a custom icon:"
+msgstr "カスタムアイコンを使用する:"
+
+msgid "Images"
+msgstr "画像"
+
+msgid "Could not open the icon file."
+msgstr "アイコンファイルを開けませんでした。"
+
+msgid "%1s"
+msgstr "%1秒"
+
+msgid "%1m"
+msgstr "%1分"
+
+msgid "%1h %2m"
+msgstr "%1時間%2分"
+
+msgid "%1d %2h"
+msgstr "%1日%2時間"
+
+msgid "Never run"
+msgstr "未実行"
+
+msgid "Today, %1"
+msgstr "今日 %1"
+
+msgid "Yesterday"
+msgstr "昨日"
+
+msgid "Pausing"
+msgstr "一時停止"
+
+msgid "Confirmations"
+msgstr "確認"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Startup"
+msgstr "起動"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "オフにすると、BeigeはVMマネージャーを開かずに、エミュレートするマシンを直接起動します。次回のBeige起動時に有効になります。"
+
+msgid "Use the VM Manager"
+msgstr "VMマネージャーを使用する"
+
+msgid "Keep multimedia keys from the host"
+msgstr "マルチメディアキーをホストに渡さない"
+
+msgid "Change…"
+msgstr "変更…"
+
+msgid "Machines folder:"
+msgstr "マシンフォルダー:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "従来のVMマネージャーのデザインを使用する（次回起動時に有効）"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Workbenchデザイン導入前のVMマネージャーの外観です。次回のVMマネージャー起動時に有効になります。"
+
+msgid "Test again"
+msgstr "再テスト"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "このコンピューターの速度を再測定します（約2秒）"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "推定速度: 100%を維持できる見込み"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "推定速度: 100%を下回る可能性あり"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "推定速度: 100%の維持は困難"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "推定速度: このコンピューターをテスト中..."
+
+msgid "Estimated speed: the test failed"
+msgstr "推定速度: テストに失敗しました"
+
+msgid "Estimated speed: no estimate"
+msgstr "推定速度: 推定値なし"
+
+msgid "Computer"
+msgstr "コンピューター"
+
+msgid "Connections"
+msgstr "接続"
+
+msgid "Other cards"
+msgstr "その他のカード"
+
+msgid "Modems"
+msgstr "モデム"
+
+msgid "Integration"
+msgstr "統合"
+
+msgid "Onboard"
+msgstr "オンボード"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n台のマシン"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n個のプロセッサ"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n枚のカードを装着済み"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n日前"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "あと%n枚装着可能"
