@@ -636,6 +636,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   drives. Protocol message `ShowWindow` raises a running machine's window on every platform. The manager gives its light/dark choice to its machines
   (environment `BEIGE_MANAGER_COLOR_SCHEME` at the start, a message when it changes); a machine with a `color_scheme` of its own keeps it. Add existing is the
   wizard (`VMManagerAddMachine::Kind::Existing`).
+- Translations: a text in `tr()` or a `.ui` shows in English until it is in `src/qt/languages/beige.pot` and the `.po` files (nothing extracts it automatically), so a
+  change that adds one adds it there too, in every language. Counts use `tr("%n machine(s)", "", count)`, with one form per `Plural-Forms` in each file; en-US and
+  en-GB need those as well. A fixed width for a label must fit the longest translation. Older texts outside the VM Manager, Settings and Preferences (menus,
+  other dialogs) are still missing from the template (2027-01-01).
   Settings: `PagedDialog::Page` is a name and a group, in the order of the `PAGE_*` enum (Computer, Drives, Connections); its API takes page indices, the list has
   rows for the headings too. The search (`setSearchable()`, Ctrl+F) indexes labels, check boxes, group boxes and tabs as they are shown, so a new setting needs
   nothing; `FittedRows` (`qt_fittedrows.cpp`) hides the rows of cards that aren't fitted and its link shows the next one (`PagedDialog` turns it on once it has
