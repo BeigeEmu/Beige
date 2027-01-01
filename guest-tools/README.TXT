@@ -46,7 +46,7 @@ folder. It runs minimized; open its window to turn mouse integration and the
 shared clipboard on and off. Text only: files are not shared.
 Where there is Win-OS/2, it also copies GTWIN.EXE there and adds it to the
 load= line of its WIN.INI: that one moves the pointer in full-screen Win-OS/2
-sessions. Close Win-OS/2 sessions before installing. They need Beige 0.4.1 or
+sessions. Close Win-OS/2 sessions before installing or uninstalling. They need Beige 0.4.1 or
 later; with an older one a full-screen session has the mouse to itself.
 
     GTOS2 /install, /uninstall, /quiet   as above

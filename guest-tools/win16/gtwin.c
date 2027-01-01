@@ -161,7 +161,7 @@ our_turn(void)
     if (!on_os2)
         return 1;
     turn = inpw(GT_PORT_TURN);
-    if (turn == GT_TURN_NONE)
+    if ((turn == GT_TURN_NONE) && (own == 0)) /* had it a number, OS/2's agent ended */
         return 1;
     if ((turn & 0xff00) == GT_TURN_SESSION) {
         if (own == 0)
