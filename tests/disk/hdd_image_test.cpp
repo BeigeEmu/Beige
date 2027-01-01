@@ -221,6 +221,42 @@ TEST_F(HddImage, ExistingRawImageMatchingGeometryKeepsAllContents)
     EXPECT_EQ(read_image(), original);
 }
 
+/* A raw image's geometry is a guess and the probe says so; an HDI's is stored. */
+TEST_F(HddImage, ProbeTellsGuessedGeometry)
+{
+    for (const int format : { IMG_FMT_RAW, IMG_FMT_QCOW2, IMG_FMT_HDI, IMG_FMT_HDX, IMG_FMT_VHD_DYNAMIC }) {
+        const char *ext = (format == IMG_FMT_RAW) ? "img" : (format == IMG_FMT_QCOW2) ? "qcow2"
+            : (format == IMG_FMT_HDI)                                                 ? "hdi"
+            : (format == IMG_FMT_HDX)                                                 ? "hdx"
+                                                                                      : "vhd";
+        const auto                path   = (std::filesystem::temp_directory_path() / (std::string("beige-chs-guess.") + ext)).string();
+        hdd_image_create_params_t params = {};
+        hdd_image_info_t          info   = {};
+
+        std::filesystem::remove(path);
+        params.path          = path.c_str();
+        params.format        = format;
+        params.cylinders     = 783;
+        params.heads         = 4;
+        params.spt           = 17;
+        params.sector_size   = 512;
+        params.vhd_blocksize = HDD_VHD_BLOCK_LARGE;
+        params.raw_alloc     = HDD_IMAGE_ALLOC_SPARSE;
+        ASSERT_EQ(hdd_image_create(&params), HDD_IMAGE_OK) << ext;
+        ASSERT_EQ(hdd_image_probe(path.c_str(), &info), HDD_IMAGE_OK) << ext;
+
+        const bool guessed = (format == IMG_FMT_RAW) || (format == IMG_FMT_QCOW2);
+        EXPECT_EQ(info.chs_guessed != 0, guessed) << ext;
+        if (guessed) /* This one is guessed wrong: 522/6/17. */
+            EXPECT_EQ(info.heads, 6u) << ext;
+        else {
+            EXPECT_EQ(info.cylinders, 783u) << ext;
+            EXPECT_EQ(info.heads, 4u) << ext;
+        }
+        std::filesystem::remove(path);
+    }
+}
+
 TEST_F(HddImage, IncreasingRawImageGeometryPreservesDataAndZeroFillsAddedCapacity)
 {
     // A user adds an existing raw image and increases Cylinders from 3 to 4

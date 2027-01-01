@@ -119,6 +119,7 @@ private:
     Choice       *speed;
     Choice       *format;
     Choice       *block_size;
+    BStringView  *geometry_note;    /* existing images: the geometry is a guess */
     BStatusBar   *progress;
     BButton      *ok;
     BButton      *cancel;

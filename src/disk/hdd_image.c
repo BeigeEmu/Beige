@@ -867,6 +867,7 @@ hdd_image_probe(const char *path, hdd_image_info_t *info)
         info->sector_size = 512u;
         info->size_bytes  = qcow2_get_size(q) & ~511ULL;
         calc_raw_chs(info->size_bytes, &info->cylinders, &info->heads, &info->spt);
+        info->chs_guessed = 1;
         qcow2_close(q);
         return HDD_IMAGE_OK;
     }
@@ -893,6 +894,7 @@ hdd_image_probe(const char *path, hdd_image_info_t *info)
     info->sector_size = 512u;
     info->size_bytes  = file_size;
     calc_raw_chs(file_size, &info->cylinders, &info->heads, &info->spt);
+    info->chs_guessed = 1;
     return HDD_IMAGE_OK;
 }
 

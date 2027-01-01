@@ -851,12 +851,12 @@ VMManagerSystem::setupVars()
         if (!new_disk_display.isEmpty()) {
             new_disk_display.append(QString("%1").arg(VMManagerDetailSection::sectionSeparator));
         }
-        int     diskSizeRaw = (cylinders.toInt() * heads.toInt() * sectors.toInt()) >> 11;
+        const qint64 diskSizeRaw = (cylinders.toLongLong() * heads.toLongLong() * sectors.toLongLong()) >> 11;
         QString diskSizeFinal;
         QString unit = tr("MiB");
-        if (diskSizeRaw > 1000) {
+        if (diskSizeRaw >= 1024) {
             unit          = tr("GiB");
-            diskSizeFinal = QString::number(diskSizeRaw * 1.0 / 1000, 'f', 1);
+            diskSizeFinal = QString::number(diskSizeRaw / 1024.0, 'f', 1);
         } else {
             diskSizeFinal = QString::number(diskSizeRaw);
         }
