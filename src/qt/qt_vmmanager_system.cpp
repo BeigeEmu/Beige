@@ -221,6 +221,26 @@ hardDiskBytes(const QHash<QString, QString> &config, const QString &key, const Q
         * pieces.value(2).trimmed().toLongLong() * *sector_size;
 }
 
+/* The model of hard disk <key>: the one typed for a generic drive, or the name
+   of its speed preset without the interface in front ("[ATA-7] "). */
+static QString
+hardDiskModel(const QHash<QString, QString> &config, const QString &key, const QString &bus)
+{
+    static const QRegularExpression tag("^\\[[^\\]]*\\]\\s*");
+
+    /* As load_hard_disks() has it. */
+    const bool    slow  = (bus == "ide") || (bus == "esdi") || (bus == "atapi") || (bus == "scsi") || (bus == "lpt");
+    QString       speed = config.value(key + "_speed", slow ? "1997_5400rpm" : "ramdisk");
+    if (speed == "HDD2616")
+        speed = "MK2101MAN";
+    const int     preset = hdd_preset_get_from_internal_name(speed.toUtf8().data());
+    const QString name   = QString::fromUtf8(hdd_preset_getname(preset));
+    if (!hdd_preset_is_generic(preset))
+        return QString(name).remove(tag);
+    const QString typed = (config.value(key + "_vendor") + " " + config.value(key + "_model")).simplified();
+    return typed.isEmpty() ? QString(name).replace("[Generic]", "Generic") : typed;
+}
+
 // Case-folded canonical path for deduplication (Windows paths are case-insensitive)
 static QString normalizedConfigKey(const QString &path)
 {
@@ -865,6 +885,7 @@ VMManagerSystem::setupVars()
 
     // Drives
     QString new_disk_display;
+    diskModels.clear();
     for (const auto &key : disks.keys()) {
         auto disk_parameter_key = QString("%1_parameters").arg(key);
         // Converting a string to an int back to a string to remove the zero (e.g. 01 to 1)
@@ -890,6 +911,7 @@ VMManagerSystem::setupVars()
         // Only prefix each disk when there are multiple disks
         QString diskNumberDisplay = disks.count() > 1 ? tr("Disk %1:").arg(disk_number).append(" ") : "";
         new_disk_display.append(QString("%1%2 %3 (%4)").arg(diskNumberDisplay, diskSizeFinal, unit, bus_type.toUpper()));
+        diskModels.append(hardDiskModel(disk_config, key, bus_type));
     }
     if (new_disk_display.isEmpty()) {
         new_disk_display = tr("No disks");
@@ -1713,7 +1735,10 @@ VMManagerSystem::setupWorkbenchVars(int ci)
         if (p.size() < 3)
             continue;
         uint32_t sector_size;
-        diskBytes += hardDiskBytes(disk_config, it.key().chopped(11), config_dir, &sector_size); /* less "_parameters" */
+        qint64   bytes = hardDiskBytes(disk_config, it.key().chopped(11), config_dir, &sector_size); /* less "_parameters" */
+        if (sector_size == 256) /* rounded up, as in the list of disks */
+            bytes = (bytes + 0xfffff) & ~(qint64) 0xfffff;
+        diskBytes += bytes;
         diskCount++;
     }
 

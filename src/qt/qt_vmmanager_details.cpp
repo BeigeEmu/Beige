@@ -593,8 +593,17 @@ VMManagerDetails::updateTiles()
         tiles << Tile { tr("Last run"), Workbench::lastRun(sysconfig->timestamp()), QString() };
     tiles << Tile { tr("Processor"), sysconfig->cpuShort, sysconfig->cpuFamilyGroup };
     tiles << Tile { tr("Memory"), sysconfig->memShort, QString() };
-    tiles << Tile { tr("Disks"), sysconfig->diskCount ? Workbench::size(sysconfig->diskBytes) : tr("None"),
-                    parts(value(VMManager::Display::Name::Disks)).join(", ") };
+    /* The size is the tile's value already when there is one disk. */
+    QStringList disks = parts(value(VMManager::Display::Name::Disks));
+    if (!sysconfig->diskCount)
+        disks.clear();
+    for (int i = 0; i < qMin(disks.size(), sysconfig->diskModels.size()); i++) {
+        if (disks.size() == 1)
+            disks[i] = sysconfig->diskModels[i] + "\n" + disks[i].section('(', -1).chopped(1);
+        else
+            disks[i] += "\n" + sysconfig->diskModels[i];
+    }
+    tiles << Tile { tr("Disks"), sysconfig->diskCount ? Workbench::size(sysconfig->diskBytes) : tr("None"), disks.join("\n") };
 
     for (int i = 0; i < tiles.size(); i++) {
         auto *card = new WbCard;
