@@ -455,34 +455,34 @@ msgid "Memory:"
 msgstr "Память:"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "Синхронизировать с часами хоста"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "Часовой пояс:"
 
 msgid "Local"
-msgstr ""
+msgstr "Местный"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "Дата:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "Как на хосте"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "Сместить год на:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(сейчас %1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "Всегда использовать год:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "Не синхронизировать дату"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "Использовать интерпретатор 486 для процессоров 286 и 386"
@@ -497,7 +497,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "Связывание блоков в динамическом рекомпиляторе"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "Отладочные регистры на процессорах 486 и новее"
 
 msgid "CPU frame size"
 msgstr "Размер кадра ЦП"
@@ -542,13 +542,13 @@ msgid "Keyboard:"
 msgstr "Клавиатура:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Повтор клавиш:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Повторяются ли удерживаемые клавиши так, как это делает эмулируемая клавиатура, по эмулируемому времени, или так, как их присылает повтор клавиш хоста."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Эмулируемая клавиатура"
 
 msgid "Keyboard"
 msgstr "Клавиатура"
@@ -704,10 +704,10 @@ msgid "Cassette"
 msgstr "Кассетный магнитофон"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "Turbo IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "Снимает ограничение скорости режима передачи IDE. Тайминги жёстких дисков и дисководов CD-ROM по-прежнему действуют."
 
 msgid "Hard disks:"
 msgstr "Жёсткие диски:"
@@ -1199,7 +1199,7 @@ msgid "Internal device"
 msgstr "Встроенное устройство"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Мышь NEC PC-9872"
 
 msgid "&File"
 msgstr "&Файл"
@@ -1267,7 +1267,7 @@ msgid "%1 Device Configuration"
 msgstr "Конфигурация устройства %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Дополнительно"
 
 msgid "Compatibility"
 msgstr ""
@@ -3915,217 +3915,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Встроенный"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Расширенный поиск"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Название или псевдоним"
 
 msgid "Name:"
 msgstr "Имя:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Чипсет:"
 
 msgid " MB"
-msgstr ""
+msgstr " МБ"
 
 msgid "Any"
-msgstr ""
+msgstr "Любой"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Поддерживает не менее:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Галочка: должно быть. Заливка: может быть. Пусто: не должно быть."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-битная)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-битная)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Порты PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Локальная шина OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Устройства на плате"
 
 msgid "Video"
 msgstr "Видео"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Управление питанием и APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Внутренние устройства"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Звук:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Сеть:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Тип машины"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Чипсет"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Видео на плате"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Звук на плате"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Сеть на плате"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI на плате"
 
 msgid "Select"
-msgstr ""
+msgstr "Выбрать"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Найдено машин: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Загрузка списка машин..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Расширенный поиск..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Отключено"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Неограниченная ёмкость"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Скорость CD:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Скорость DVD:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Скорость HD/BD:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Устройство программного отключения питания (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Точный"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Точность"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Эти настройки нужны только программам, зависящим от очень специфического поведения оборудования. Они могут сильно снизить производительность."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Отслеживать указатели инструкций и данных FPU"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Запускает 8088, 8086, V20 и V30 на старых ядрах 86Box вместо ядер XTCE с точностью до такта. Быстрее, но менее точно."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Использовать старые ядра 8088/8086/V20/V30"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Как работает эмулируемый программируемый интервальный таймер (PIT).\nНекоторые программы читают его счётчики для точного отсчёта времени.\n\nАвто: выбирает рекомендуемый режим для выбранной машины.\nТочный: изменяет счётчики на каждом такте, как настоящая микросхема, но работает медленнее.\nБыстрый: обновляет счётчики только по запросу, что может нарушить работу программ, чувствительных к времени."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Преобразует гостевой код в код хоста целыми блоками, а не интерпретирует его по одной инструкции. Намного быстрее и обязательно для самых быстрых процессоров."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Запускает эти процессоры на более быстром интерпретаторе, используемом для 486, вместо их собственного, более точного. Не действует, когда включён динамический рекомпилятор."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Точно эмулирует 80-битную арифметику, округление и исключения FPU вместо более быстрого, но менее точного 64-битного приближения."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Поддерживает в рекомпилированном коде актуальные указатели последней инструкции и операнда FPU, которые сохраняют FNSTENV и FNSAVE. Они нужны некоторым обработчикам исключений FPU и диагностическим программам."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Точки останова, заданные в отладочных регистрах (DR0–DR7), срабатывают на процессорах 486 и новее. Нужно только отладчикам и программам, которые на них полагаются."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Недопустимый заголовок образа диска или неподдерживаемый размер сектора."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Тип стримера:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4176,7 +4176,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Последовательная карта"
 
 msgid "USB card"
 msgstr ""
@@ -4188,7 +4188,7 @@ msgid "Unknown"
 msgstr "Неизвестно"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Проброс портов…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5209,3 +5209,891 @@ msgid_plural "%n more fit"
 msgstr[0] "поместится ещё %n"
 msgstr[1] "поместятся ещё %n"
 msgstr[2] "поместится ещё %n"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Этот файл предназначен для «%1»."
+
+msgid "This file is not for \"%1\"."
+msgstr "Этот файл не предназначен для «%1»."
+
+msgid "PnP assigned"
+msgstr "Назначается PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Неприменимо (PnP отключён)"
+
+msgid "Not applicable (machine group)"
+msgstr "Неприменимо (группа машин)"
+
+msgid "&Key Generator..."
+msgstr "&Генератор ключей..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Запрограммировать микросхему U9 платы и ключ Abyss для серийного номера и страны"
+
+msgid "TouchMaster keys:"
+msgstr "Ключи TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Свойства жёсткого диска"
+
+msgid "Floppy drive properties"
+msgstr "Свойства дисковода гибких дисков"
+
+msgid "CD-ROM drive properties"
+msgstr "Свойства дисковода CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Свойства дисковода съёмных дисков"
+
+msgid "Tape drive properties"
+msgstr "Свойства стримера"
+
+msgid "Magneto-optical drive properties"
+msgstr "Свойства магнитооптического дисковода"
+
+msgid "MD DATA drive properties"
+msgstr "Свойства дисковода MD DATA"
+
+msgid "&Properties"
+msgstr "&Свойства"
+
+msgid "&Add…"
+msgstr "&Добавить…"
+
+msgid "&Add"
+msgstr "&Добавить"
+
+msgid "No free channels"
+msgstr "Нет свободных каналов"
+
+msgid "No drives"
+msgstr "Нет дисководов"
+
+msgid "Sparse"
+msgstr "Разрежённый"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Создать образ мгновенно; место на диске занимается только по мере записи данных. Требуется файловая система с поддержкой разрежённых файлов."
+
+msgid "Preallocated"
+msgstr "С выделением места"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Сразу зарезервировать всё место на диске, не записывая его. Если файловая система этого не умеет, образ заполняется нулями."
+
+msgid "Write the whole image with zeros."
+msgstr "Записать весь образ нулями."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Образ QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Дифференцированный образ QCOW2 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Образ QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Дифференцированный образ QCOW2"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "В этом образе не хранится его геометрия, поэтому указанные выше цилиндры, головки и секторы — предположение, сделанное по размеру. Если диск не загружается, введите значения, с которыми он был создан."
+
+msgid "Allocation:"
+msgstr "Выделение места:"
+
+msgid "Cluster size:"
+msgstr "Размер кластера:"
+
+msgid "%1 MiB"
+msgstr "%1 МиБ"
+
+msgid "%1 KiB"
+msgstr "%1 КиБ"
+
+msgid "Parent image not found"
+msgstr "Родительский образ не найден"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Родительский образ этого образа QCOW2 не найден:\n%1\n\nУказать его расположение?"
+
+msgid "Select the parent image"
+msgstr "Выберите родительский образ"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Для дифференцированного образа QCOW2 нужен родительский образ QCOW2, VHD или RAW."
+
+msgid "Could not change the parent image."
+msgstr "Не удалось сменить родительский образ."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Обнаружено блочное устройство: %1\nРазмер: %2 МБ\nГеометрия (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Образы QCOW2, VHD и RAW"
+
+msgid "Unsupported parent image"
+msgstr "Неподдерживаемый родительский образ"
+
+msgid "Failed to read the parent image."
+msgstr "Не удалось прочитать родительский образ."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Невозможно прочитать родительский образ этого образа диска."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Образы с секторами по 256 байт доступны только на машинах PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 использует секторы по 256 байт для жёстких дисков SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Для этого интерфейса образы создаются с секторами по 512 байт"
+
+msgid "Sector size:"
+msgstr "Размер сектора:"
+
+msgid "Sector size in bytes"
+msgstr "Размер сектора в байтах"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 МБ, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (на плате)"
+
+msgid "Onboard %1"
+msgstr "%1 на плате"
+
+msgid "%1: no free channels"
+msgstr "%1: нет свободных каналов"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: заняты каналы %2"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Контроллер на плате"
+
+msgid "Parallel port"
+msgstr "Параллельный порт"
+
+msgid "No controller"
+msgstr "Нет контроллера"
+
+msgid "Triggers (combined)"
+msgstr "Триггеры (совмещённые)"
+
+msgid "GamePad model"
+msgstr "Модель GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Слоты 3 и 4 подключаются цепочкой через слоты 1 и 2. К GamePad-I нельзя подключить контроллер по цепочке."
+
+msgid "Processors:"
+msgstr "Процессоры:"
+
+msgid "Removable disk type:"
+msgstr "Тип съёмного диска:"
+
+msgid "MO type:"
+msgstr "Тип MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Карты EGA и VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Новое ядро (рекомендуется)"
+
+msgid "&Old core"
+msgstr "&Старое ядро"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Изменение вступает в силу при следующей холодной перезагрузке. Карты, ещё не перенесённые на новое ядро, всегда используют старое."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Задана переменная среды %1: независимо от выбора здесь используется старое ядро."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Задана переменная среды %1: независимо от выбора здесь используется новое ядро."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Значок пианино в строке состояния показывает панель в любой момент."
+
+msgid "Clear"
+msgstr "Очистить"
+
+msgid "Icon order"
+msgstr "Порядок значков"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Порядок значков в левом нижнем углу окна: сверху вниз здесь соответствует слева направо там. Перетащите группу или переместите её кнопками."
+
+msgid "Move &up"
+msgstr "В&верх"
+
+msgid "Move &down"
+msgstr "В&низ"
+
+msgid "De&fault order"
+msgstr "Порядок по &умолчанию"
+
+msgid "IDE Conflict"
+msgstr "Конфликт IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Этим контроллерам IDE нужны каналы, которые уже заняты другим устройством, поэтому они не будут работать:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Всё равно сохранить конфигурацию?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Видео № 3:"
+
+msgid "Video #4:"
+msgstr "Видео № 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Плата оконного ускорителя PC-98"
+
+msgid "unlimited read"
+msgstr "неограниченное чтение"
+
+msgid "read"
+msgstr "чтение"
+
+msgid "%1x read"
+msgstr "чтение %1x"
+
+msgid "Model: %1"
+msgstr "Модель: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Добавить новый дисковод гибких дисков"
+
+msgid "Media"
+msgstr "Носитель"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Добавить новый дисковод CD-ROM"
+
+msgid "Data file: %1"
+msgstr "Файл данных: %1"
+
+msgid "Parent: %1"
+msgstr "Родительский образ: %1"
+
+msgid "Host disk"
+msgstr "Диск хоста"
+
+msgid "%1 RPM"
+msgstr "%1 об/мин"
+
+msgid "File path: %1"
+msgstr "Путь к файлу: %1"
+
+msgid "Speed: %1"
+msgstr "Скорость: %1"
+
+msgid "Image format: %1"
+msgstr "Формат образа: %1"
+
+msgid "Size"
+msgstr "Размер"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Безопасная запись (QCOW2): упорядочивать каждую запись на диск хоста; медленнее"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Сохраняет целостность образа при сбое или отключении питания хоста; сброс кэша в гостевой системе ждёт, пока её данные окажутся на диске хоста."
+
+msgid "&Add new…"
+msgstr "&Добавить новый…"
+
+msgid "Add &existing…"
+msgstr "Добавить &существующий…"
+
+msgid "GamePad configuration"
+msgstr "Конфигурация GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "К GamePad-I в слоте %1 нельзя подключить контроллер по цепочке. Контроллер в слоте %2 будет недоступен."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "ЦП на одном ядре ЦП хоста (медленно)"
+
+msgid "Separate threads, in turns"
+msgstr "Отдельные потоки, по очереди"
+
+msgid "At the same time, barrier every period"
+msgstr "Одновременно, с барьером в каждом периоде"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "ЦП на нескольких ядрах хоста (80 мкс — быстро)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "ЦП на нескольких ядрах хоста (160 мкс — ещё быстрее)"
+
+msgid " per hour"
+msgstr " в час"
+
+msgid "Underclocked"
+msgstr "Пониженная частота"
+
+msgid "Overclocked"
+msgstr "Разгон"
+
+msgid "Engineering Sample"
+msgstr "Инженерный образец"
+
+msgid "Custom BIOS:"
+msgstr "Свой BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Нет (собственный BIOS платы)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Файл образа BIOS, который будет использоваться вместо собственного BIOS платы со следующей холодной перезагрузки. Набор ПЗУ не изменяется."
+
+msgid "Browse..."
+msgstr "Обзор..."
+
+msgid "Choose a BIOS image"
+msgstr "Выберите образ BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Образы BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Все файлы (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (по умолчанию); доступно через «Настройка»: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Свой файл %1 (собственный BIOS платы: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Файл не читается: будет использоваться собственный BIOS платы."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Размер файла должен быть от 1 байта до 1 МБ: будет использоваться собственный BIOS платы."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Размер BIOS платы неизвестен."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, как и BIOS платы."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, меньше BIOS платы (%2): содержимое повторяется, чтобы заполнить область BIOS. Возможно, этот BIOS не для этой платы."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, больше BIOS платы (%2): область BIOS увеличивается до %3. Возможно, этот BIOS не для этой платы."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Сообщается чипсетом; содержимое памяти не изменяется."
+
+msgid "Correctable error rate:"
+msgstr "Частота исправимых ошибок:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Платы с несколькими процессорными гнёздами могут работать с двумя и более процессорами Intel Pentium, Pentium MMX или семейства P6, в пределах числа гнёзд платы. Для нескольких процессоров нужен динамический рекомпилятор; на одном ядре хоста каждый работает примерно на 1/N скорости одного."
+
+msgid "Processor threads:"
+msgstr "Потоки процессоров:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Как процессоры работают на хосте. На одном ядре хоста: по очереди на одном ядре (самый проверенный вариант, запуски точно повторяются). На нескольких ядрах хоста: все работают одновременно, каждый на своём ядре, намного быстрее; один может опередить остальные на 80 или 160 мкс, после чего ждёт. 160 мкс — самый быстрый вариант, при 80 мкс часы процессоров расходятся меньше."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Ошибка 81 процессора Pentium: LOCK CMPXCHG8B с регистровым операндом подвешивает машину до перезагрузки, если операционная система не обходит эту ошибку"
+
+msgid "Pentium F00F erratum"
+msgstr "Ошибка F00F процессора Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Математический сопроцессор Weitek в гнезде рядом с 386DX, отображаемый в память по адресу C0000000h; программы используют его вместе с 387 или вместо него"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Сопроцессор Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Время && дата"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Линия: соединение с %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Линия: соединение с узлом TCP/IP, который гостевая система набирает как номер"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Линия: телефонная сеть (Beige ISP) по адресу %1"
+
+msgid "number %1"
+msgstr "номер %1"
+
+msgid "the exchange gives the number"
+msgstr "номер назначает станция"
+
+msgid "Line: not connected"
+msgstr "Линия: не подключена"
+
+msgid "reports %1 bps"
+msgstr "сообщает %1 бит/с"
+
+msgid "speaker on"
+msgstr "динамик включён"
+
+msgid "speaker off"
+msgstr "динамик выключен"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Модемы на портах COM (внешние модемы)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Внутренний модем (карта ISA)"
+
+msgid "Now"
+msgstr "Сейчас"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Нет (COM%1 отключён на странице «Порты»)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (другое устройство, выбрано на странице «Порты»)"
+
+msgid "on hook"
+msgstr "трубка положена"
+
+msgid "dialling, ringing or training"
+msgstr "набор номера, звонок или согласование"
+
+msgid "online (carrier up)"
+msgstr "на связи (есть несущая)"
+
+msgid "in a voice call"
+msgstr "голосовой вызов"
+
+msgid "the handset's call"
+msgstr "вызов с телефонной трубки"
+
+msgid "unknown"
+msgstr "неизвестно"
+
+msgid "line to %1:%2"
+msgstr "линия к %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "линия к любому набранному узлу TCP/IP"
+
+msgid "telephone network, number %1"
+msgstr "телефонная сеть, номер %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "телефонная сеть, не зарегистрирован (запущен ли Beige ISP по адресу %1?)"
+
+msgid "no line"
+msgstr "нет линии"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Нет работающих модемов (машина выключена или в ней нет модема)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Своя подсеть /24 для этого адаптера SLiRP; здесь указываются только первые три октета. Оставьте поле пустым, чтобы использовать значение по умолчанию."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Если выбрано «Нет», сетевая карта не используется."
+
+msgid "Select TFTP folder"
+msgstr "Выберите папку TFTP"
+
+msgid "Select boot file"
+msgstr "Выберите загрузочный файл"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Префиксы loopback (127.0.0.0/8), классов D/E (224.0.0.0/3) и «этой сети» (0.0.0.0/24) не допускаются."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Этот префикс находится вне частных диапазонов (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Доступ в Интернет может быть нарушен."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Принимать IPv4 и ARP как 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Подсеть:"
+
+msgid "TFTP folder:"
+msgstr "Папка TFTP:"
+
+msgid "Boot file:"
+msgstr "Загрузочный файл:"
+
+msgid "Card %1:"
+msgstr "Карта %1:"
+
+msgid "Devices"
+msgstr "Устройства"
+
+msgid "Memory expansion cards"
+msgstr "Карты расширения памяти"
+
+msgid "ROM cards"
+msgstr "Карты ПЗУ"
+
+msgid "Video capture card:"
+msgstr "Карта видеозахвата:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Гостевые дополнения Beige: указатель гостевой системы следует за указателем хоста без захвата, буфер обмена и файлы общие, файлы можно перетаскивать в окно и из него. Установите агент в гостевой системе через «Инструменты > Install Beige Guest Tools»."
+
+msgid "Arcade IO"
+msgstr "Аркадный ввод-вывод"
+
+msgid "Capture"
+msgstr "Захват"
+
+msgid "Group"
+msgstr "Группа"
+
+msgid "Location"
+msgstr "Расположение"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "ROM images"
+msgstr "Образы ПЗУ"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "До четырёх карт; сколько слотов PCI свободно на этой плате, станет известно после её запуска."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Карта контроллера USB — это карта PCI, а в этой машине нет слотов PCI. Чтобы установить её, выберите машину со слотами PCI на странице «Компьютер»."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "В этой сборке нет проброса USB, поэтому подключить устройства хоста нельзя."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Карта USB 1.1 (UHCI) принимает полно- и низкоскоростные устройства; карта USB 2.0 (EHCI с сопутствующим UHCI) — любые. У обеих по два порта. USB-устройства хоста подключаются через меню USB; устройство, подключённое к виртуальной машине, отключается от хоста."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Карта видеозахвата — это карта PCI или 16-битная карта ISA, а в этой машине нет ни тех, ни других слотов."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Микросхема ТВ-захвата Brooktree Bt848/849 или Conexant Fusion 878A, как на платах Hauppauge WinTV и ATI TV Wonder, без тюнера. В «Настройка» выбирается, что поступает на её видеовход: цветные полосы или необработанный файл YUYV."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Плата ввода-вывода funworld Photo Play / I.G.O. (8255): шесть каналов монет, четыре канала купюр и две кнопки дверцы. В «Настройка» задаётся её адрес ввода-вывода."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Плата ввода-вывода Merit Megatouch XL (CRT-500 Zeus): четыре канала монет, Operator Setup, Calibrate, ключ защиты, кодек CS4231A и окно ПЗУ U12. В «Настройка» выбираются дамп ключа, ПЗУ платы, ОЗУ с батареей и DIP-переключатели."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Плата ввода-вывода Merit Megatouch MAXX (Millennium): четыре канала монет, Operator Setup, Calibrate, ключ защиты и слоты PC Card. В «Настройка» выбираются дамп ключа и DIP-переключатели."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Плата ввода-вывода Midway Dolphin (TouchMaster II), ISA по адресу D0000h, IRQ 5: три канала монет, TEST, Calibrate и защитные микросхемы U9 и Abyss (хранятся как dolphin_u9.nvr / dolphin_abyss.nvr; если файлов нет, они пустые). В «Настройка» задаются DIP-переключатели и наличие ключа Abyss."
+
+msgid "No arcade I/O board."
+msgstr "Нет аркадной платы ввода-вывода."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Аркадные платы ввода-вывода — это карты ISA, а в этой машине нет слотов ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Чтобы установить её, выберите машину со слотами ISA на странице «Компьютер»."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "«Настройка» недоступна, так как плата не установлена."
+
+msgid "Select a board above, then configure it."
+msgstr "Выберите плату выше, затем настройте её."
+
+msgid "This board has no settings to configure."
+msgstr "У этой платы нет настроек."
+
+msgid "Configure the %1."
+msgstr "Настроить %1."
+
+msgid "Unknown device"
+msgstr "Неизвестное устройство"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Карта ISA, к которой в игровом автомате подключены монетоприёмники и кнопки оператора. В машине может быть не более одной. Когда она установлена, её элементы управления появляются на панели инструментов и в меню «I/O Board»."
+
+msgid "Arcade I/O board:"
+msgstr "Аркадная плата ввода-вывода:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Внутренний модем на карте ISA: собственный порт COM, Plug and Play или с адресом порта COM, заданным перемычками."
+
+msgid "Internal modem:"
+msgstr "Внутренний модем:"
+
+msgid "USB controller:"
+msgstr "Контроллер USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Интеграция мыши без захвата и общий буфер обмена при работающем в гостевой системе агенте гостевых дополнений Beige"
+
+msgid "Beige Guest Tools"
+msgstr "Гостевые дополнения Beige"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Устройства не найдены. Убедитесь, что в вашей системе включены VT-d или IOMMU."
+
+msgid "Custom ROM:"
+msgstr "Своё ПЗУ:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Добавить новый магнитооптический дисковод"
+
+msgid "Add a new removable disk drive"
+msgstr "Добавить новый дисковод съёмных дисков"
+
+msgid "Add a new tape drive"
+msgstr "Добавить новый стример"
+
+msgid "Add a new MD DATA drive"
+msgstr "Добавить новый дисковод MD DATA"
+
+msgid "MD DATA drives"
+msgstr "Дисководы MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Контроллер PC Card (PCMCIA), совместимый с Intel 82365SL, как в ноутбуках и на картах-адаптерах PC Card:\nCirrus Logic CL-PD6722, карта ISA на портах 3E0h-3E1h с двумя слотами, или\nIntel 82092AA, карта PCI с двумя или четырьмя слотами, или\nCirrus Logic CL-PD6729, карта PCI с двумя слотами, или\nVadem VG-469, карта ISA на портах 3E0h-3E1h или 3E2h-3E3h с двумя слотами.\nИх находят службы карт и сокетов DOS, Windows 95/98 и Linux (i82365, i82092)."
+
+msgid "PC Card controller:"
+msgstr "Контроллер PC Card:"
+
+msgid "Card:"
+msgstr "Карта:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Контроллеры PC Card — это карты ISA и PCI, а в этой машине нет ни тех, ни других слотов."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Чтобы установить контроллер, выберите машину со слотами ISA или PCI на странице «Компьютер»."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Этот контроллер PC Card — карта PCI, а в этой машине нет слотов PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Этот контроллер PC Card — карта ISA, а в этой машине нет слотов ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Выберите другой контроллер выше или другую машину на странице «Компьютер»."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Слоты недоступны, пока не установлен контроллер."
+
+msgid "Choose one above to fit it."
+msgstr "Чтобы установить его, выберите контроллер выше."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "«Настройка» недоступна, так как слот пуст.\nСначала выберите карту."
+
+msgid "This card has no settings to configure."
+msgstr "У этой карты нет настроек."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Настраивается в категории «Модемы» (кнопка «Настройка»)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Игровые контроллеры можно подключать, перемещать и отключать здесь и во время работы машины, без перезагрузки."
+
+msgid "Port %1:"
+msgstr "Порт %1:"
+
+msgid "Hub port %1:"
+msgstr "Порт концентратора %1:"
+
+msgid "USB keyboard"
+msgstr "USB-клавиатура"
+
+msgid "USB mouse"
+msgstr "USB-мышь"
+
+msgid "USB game controller %1"
+msgstr "Игровой USB-контроллер %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Концентратор USB 1.1 (4 порта)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Концентратор USB 2.0 (4 порта)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Устройство хоста %1 (из меню USB)"
+
+msgid "Motherboard"
+msgstr "Системная плата"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Системная плата (второй контроллер USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (карта %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (точнее)"
+
+msgid "Legacy"
+msgstr "Устаревший"
+
+msgid "%1 (not detected)"
+msgstr "%1 (не обнаружено)"
+
+msgid "C/MS synth driver:"
+msgstr "Драйвер синтезатора C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Самое медленное место: 3D на %1, около %2% полной скорости при полной нагрузке."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Должна помочь отрисовка 3D на графическом процессоре хоста (Vulkan) — это параметр карты."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D-программы и программы DOS всё же могут работать на полной скорости."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Программы, использующие SSE, могут работать примерно на %1%. Остальные должны держаться на 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Самое медленное место: процессор, около %1% полной скорости при полной нагрузке."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Программы, не нагружающие машину полностью, всё же могут работать на 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Скорость одной из установленных 3D-карт не измерялась; её 3D не входит в оценку."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan на этом компьютере не заработал; считается, что 3D отрисовывается на ЦП."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "С SoftFloat FPU скорость ниже этой оценки."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Это оценка по короткой проверке этого компьютера на %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Скорость процессоров до 386 не оценивается."
+
+msgid "This computer's speed could not be measured."
+msgstr "Не удалось измерить скорость этого компьютера."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Состояние: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Следующий образ дискеты в списке"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Предыдущий образ дискеты в списке"
+
+msgid "Next CD image of the playlist"
+msgstr "Следующий образ CD в списке"
+
+msgid "Previous CD image of the playlist"
+msgstr "Предыдущий образ CD в списке"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Следующий образ съёмного диска в списке"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Предыдущий образ съёмного диска в списке"
+
+msgid "Next MO image of the playlist"
+msgstr "Следующий образ MO в списке"
+
+msgid "Previous MO image of the playlist"
+msgstr "Предыдущий образ MO в списке"
+
+msgid "Next tape image of the playlist"
+msgstr "Следующий образ магнитной ленты в списке"
+
+msgid "Previous tape image of the playlist"
+msgstr "Предыдущий образ магнитной ленты в списке"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Следующий образ MD DATA в списке"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Предыдущий образ MD DATA в списке"
+
+msgid "Next cassette image of the playlist"
+msgstr "Следующий образ кассеты в списке"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Предыдущий образ кассеты в списке"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Следующий образ картриджа в списке"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Предыдущий образ картриджа в списке"
+
+msgid "Status bar"
+msgstr "Строка состояния"
+
+msgid "Dynamic recompiler is active"
+msgstr "Динамический рекомпилятор включён"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Динамический рекомпилятор отключён"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Картриджи"
+
+msgid "PC Card slots"
+msgstr "Слоты PC Card"
+
+msgid "Board LEDs"
+msgstr "Светодиоды платы"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "На этой плате %n слот PCI"
+msgstr[1] "На этой плате %n слота PCI"
+msgstr[2] "На этой плате %n слотов PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n из них свободен для карт USB (по данным последнего запуска машины)."
+msgstr[1] "%n из них свободны для карт USB (по данным последнего запуска машины)."
+msgstr[2] "%n из них свободно для карт USB (по данным последнего запуска машины)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Отключить удвоение пикселей и строк"
+
+msgid "Socket %1"
+msgstr "Слот %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Гц (хост выполнит передискретизацию)"

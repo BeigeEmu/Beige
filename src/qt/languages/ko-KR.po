@@ -454,34 +454,34 @@ msgid "Memory:"
 msgstr "메모리:"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "호스트 시계와 동기화"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "시간대:"
 
 msgid "Local"
-msgstr ""
+msgstr "현지 시간"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "날짜:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "호스트와 일치"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "연도 차이:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(현재 %1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "항상 사용할 연도:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "날짜 동기화 안 함"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "286/386 프로세서에 486 인터프리터 사용"
@@ -496,7 +496,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "동적 리컴파일러에서 블록 링크 사용"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "486 이상 프로세서의 디버그 레지스터"
 
 msgid "CPU frame size"
 msgstr "CPU 프레임 크기"
@@ -541,13 +541,13 @@ msgid "Keyboard:"
 msgstr "키보드:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "키 반복:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "키를 누르고 있을 때의 반복을 에뮬레이션된 키보드처럼 에뮬레이션 시간에 따라 처리할지, 호스트의 키 반복이 보내는 대로 처리할지 지정합니다."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "에뮬레이션할 키보드"
 
 msgid "Keyboard"
 msgstr "키보드"
@@ -703,10 +703,10 @@ msgid "Cassette"
 msgstr "카세트 테이프"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "고속 IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "IDE 전송 모드의 속도 제한을 없앱니다. 하드 디스크와 CD-ROM 드라이브의 타이밍은 그대로 적용됩니다."
 
 msgid "Hard disks:"
 msgstr "하드 디스크:"
@@ -1214,7 +1214,7 @@ msgid "Internal device"
 msgstr "내부 장치"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "NEC PC-9872 마우스"
 
 msgid "&File"
 msgstr "파일(&F)"
@@ -1281,7 +1281,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 장치 설정"
 
 msgid "Advanced"
-msgstr ""
+msgstr "고급"
 
 msgid "Compatibility"
 msgstr ""
@@ -3347,13 +3347,13 @@ msgid "Model:"
 msgstr "모델:"
 
 msgid "Brand:"
-msgstr ""
+msgstr "브랜드:"
 
 msgid "Revision:"
-msgstr ""
+msgstr "리비전:"
 
 msgid "[Generic HDD] Device Configuration"
-msgstr ""
+msgstr "[일반 HDD] 장치 설정"
 
 msgid "Failed to initialize Vulkan renderer."
 msgstr "Vulkan 렌더러 초기화 실패."
@@ -3888,19 +3888,19 @@ msgid "Sample rate:"
 msgstr "샘플링 주파수:"
 
 msgid "Enable audio input (mic/line-in)"
-msgstr ""
+msgstr "오디오 입력 사용 (마이크/라인 입력)"
 
 msgid "Audio input device:"
-msgstr ""
+msgstr "오디오 입력 장치:"
 
 msgid "Audio input sample rate:"
-msgstr ""
+msgstr "오디오 입력 샘플 레이트:"
 
 msgid "Rate the emulator mixes to the host output device."
-msgstr ""
+msgstr "에뮬레이터가 호스트 출력 장치로 믹싱하는 샘플 레이트입니다."
 
 msgid "Rate the host input capture device is opened at.\n\n44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."
-msgstr ""
+msgstr "호스트 입력 캡처 장치를 여는 샘플 레이트입니다.\n\n44100은 SB16/AWE32의 44.1/22/11 kHz 레이트로 나누어떨어집니다."
 
 msgid "CGA lightpen"
 msgstr "CGA 라이트펜"
@@ -3966,217 +3966,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "내장"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "고급 검색"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "이름 또는 별칭"
 
 msgid "Name:"
 msgstr "이름:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "칩셋:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "모두"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "최소 지원 용량:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "선택됨: 있어야 함. 채워짐: 있어도 됨. 비어 있음: 없어야 함."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8비트)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16비트)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2 포트"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr 사이드카"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTi 로컬 버스"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "온보드 장치"
 
 msgid "Video"
 msgstr "비디오"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "전원 관리 및 APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "내장 장치"
 
 msgid "Sound:"
-msgstr ""
+msgstr "사운드:"
 
 msgid "Network:"
-msgstr ""
+msgstr "네트워크:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "머신 종류"
 
 msgid "Chipset"
-msgstr ""
+msgstr "칩셋"
 
 msgid "On-board video"
-msgstr ""
+msgstr "온보드 비디오"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "온보드 사운드"
 
 msgid "On-board network"
-msgstr ""
+msgstr "온보드 네트워크"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "온보드 SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "선택"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "찾은 머신: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "머신 목록을 불러오는 중..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "고급 검색..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "사용 안 함"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "용량 무제한"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "CD 속도:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "DVD 속도:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "HD/BD 속도:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "소프트웨어 제어 전원 끄기 장치 (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "정확"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "정확도"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "이 설정은 매우 특정한 하드웨어 동작에 의존하는 소프트웨어에만 필요합니다. 성능이 크게 떨어질 수 있습니다."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "FPU 명령 및 데이터 포인터 추적"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "8088, 8086, V20, V30을 사이클까지 정확한 XTCE 코어 대신 이전의 86Box 코어로 실행합니다. 더 빠르지만 정확도는 떨어집니다."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "기존 8088/8086/V20/V30 코어 사용"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "에뮬레이션된 프로그래머블 인터벌 타이머(PIT)의 작동 방식입니다.\n일부 소프트웨어는 정밀한 타이밍을 위해 이 카운터를 읽습니다.\n\n자동: 선택한 머신에 권장되는 모드를 사용합니다.\n정확: 실제 칩처럼 매 틱마다 카운터를 진행하지만 더 느립니다.\n빠름: 필요할 때만 카운터를 갱신하며, 타이밍에 민감한 소프트웨어가 제대로 작동하지 않을 수 있습니다."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "게스트 코드를 명령 하나씩 해석하지 않고 블록 단위로 호스트 코드로 변환합니다. 훨씬 빠르며, 가장 빠른 프로세서에는 반드시 필요합니다."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "이러한 프로세서를 더 정확한 자체 인터프리터 대신 486용의 더 빠른 인터프리터로 실행합니다. 동적 리컴파일러가 켜져 있으면 효과가 없습니다."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "더 빠르지만 덜 정밀한 64비트 근사 대신 FPU의 80비트 연산, 반올림 및 예외를 정확하게 에뮬레이션합니다."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "FNSTENV와 FNSAVE가 저장하는 FPU의 마지막 명령 포인터와 피연산자 포인터를 리컴파일된 코드에서도 최신 상태로 유지합니다. 일부 FPU 예외 처리기와 진단 프로그램에 필요합니다."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "디버그 레지스터(DR0~DR7)에 설정한 중단점이 486 이상의 프로세서에서 작동하도록 합니다. 디버거와 이 기능에 의존하는 소프트웨어에만 필요합니다."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "디스크 이미지 헤더가 잘못되었거나 지원되지 않는 섹터 크기입니다."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "테이프 종류:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4227,7 +4227,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "시리얼 카드"
 
 msgid "USB card"
 msgstr ""
@@ -4239,7 +4239,7 @@ msgid "Unknown"
 msgstr "알 수 없음"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "포트 포워딩…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5250,3 +5250,887 @@ msgstr[0] "%n일 전"
 msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] "%n개 더 장착 가능"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "이 파일은 \"%1\"용입니다."
+
+msgid "This file is not for \"%1\"."
+msgstr "이 파일은 \"%1\"용이 아닙니다."
+
+msgid "PnP assigned"
+msgstr "PnP 할당"
+
+msgid "Not applicable (PnP off)"
+msgstr "해당 없음 (PnP 꺼짐)"
+
+msgid "Not applicable (machine group)"
+msgstr "해당 없음 (머신 그룹)"
+
+msgid "&Key Generator..."
+msgstr "키 생성기(&K)..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "보드의 U9 칩과 Abyss 키에 일련 번호와 국가를 기록합니다"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMaster 키:"
+
+msgid "Hard disk properties"
+msgstr "하드 디스크 속성"
+
+msgid "Floppy drive properties"
+msgstr "플로피 드라이브 속성"
+
+msgid "CD-ROM drive properties"
+msgstr "CD-ROM 드라이브 속성"
+
+msgid "Removable disk drive properties"
+msgstr "이동식 디스크 드라이브 속성"
+
+msgid "Tape drive properties"
+msgstr "테이프 드라이브 속성"
+
+msgid "Magneto-optical drive properties"
+msgstr "광자기 드라이브 속성"
+
+msgid "MD DATA drive properties"
+msgstr "MD DATA 드라이브 속성"
+
+msgid "&Properties"
+msgstr "속성(&P)"
+
+msgid "&Add…"
+msgstr "추가(&A)…"
+
+msgid "&Add"
+msgstr "추가(&A)"
+
+msgid "No free channels"
+msgstr "빈 채널 없음"
+
+msgid "No drives"
+msgstr "드라이브 없음"
+
+msgid "Sparse"
+msgstr "스파스"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "이미지를 즉시 만듭니다. 데이터가 기록되는 만큼만 디스크 공간을 차지합니다. 스파스 파일을 지원하는 파일 시스템이 필요합니다."
+
+msgid "Preallocated"
+msgstr "미리 할당"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "데이터를 기록하지 않고 전체 디스크 공간을 지금 확보합니다. 파일 시스템이 지원하지 않으면 이미지를 0으로 채웁니다."
+
+msgid "Write the whole image with zeros."
+msgstr "전체 이미지를 0으로 채웁니다."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2 이미지 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "디퍼런싱 QCOW2 이미지 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2 이미지"
+
+msgid "Differencing QCOW2 image"
+msgstr "디퍼런싱 QCOW2 이미지"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "이 이미지에는 지오메트리가 저장되어 있지 않아 위의 실린더, 헤드, 섹터 값은 크기로 추정한 것입니다. 디스크가 부팅되지 않으면 이미지를 만들 때 사용한 값을 입력하세요."
+
+msgid "Allocation:"
+msgstr "할당 방식:"
+
+msgid "Cluster size:"
+msgstr "클러스터 크기:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "부모 이미지를 찾을 수 없음"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "이 QCOW2 이미지의 부모 이미지를 찾을 수 없습니다:\n%1\n\n직접 찾으시겠습니까?"
+
+msgid "Select the parent image"
+msgstr "부모 이미지 선택"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "디퍼런싱 QCOW2 이미지에는 QCOW2, VHD 또는 Raw 부모 이미지가 필요합니다."
+
+msgid "Could not change the parent image."
+msgstr "부모 이미지를 변경할 수 없습니다."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "감지된 블록 장치: %1\n크기: %2 MB\n지오메트리 (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2, VHD 및 Raw 이미지"
+
+msgid "Unsupported parent image"
+msgstr "지원되지 않는 부모 이미지"
+
+msgid "Failed to read the parent image."
+msgstr "부모 이미지를 읽지 못했습니다."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "이 디스크 이미지의 부모 이미지를 읽을 수 없습니다."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "256바이트 섹터 이미지는 PC-98 머신에서만 사용할 수 있습니다"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27은 SASI 하드 디스크에 256바이트 섹터를 사용합니다"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "이 인터페이스에서는 512바이트 섹터로 이미지를 만듭니다"
+
+msgid "Sector size:"
+msgstr "섹터 크기:"
+
+msgid "Sector size in bytes"
+msgstr "섹터 크기(바이트)"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (온보드)"
+
+msgid "Onboard %1"
+msgstr "온보드 %1"
+
+msgid "%1: no free channels"
+msgstr "%1: 빈 채널 없음"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: 채널 %2 사용 중"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "온보드 컨트롤러"
+
+msgid "Parallel port"
+msgstr "병렬 포트"
+
+msgid "No controller"
+msgstr "컨트롤러 없음"
+
+msgid "Triggers (combined)"
+msgstr "트리거 (결합)"
+
+msgid "GamePad model"
+msgstr "GamePad 모델"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "슬롯 3과 4는 슬롯 1과 2 뒤에 연결됩니다. GamePad-I에는 다른 컨트롤러를 이어서 연결할 수 없습니다."
+
+msgid "Processors:"
+msgstr "프로세서:"
+
+msgid "Removable disk type:"
+msgstr "이동식 디스크 종류:"
+
+msgid "MO type:"
+msgstr "MO 종류:"
+
+msgid "EGA and VGA cards"
+msgstr "EGA 및 VGA 카드"
+
+msgid "&New core (recommended)"
+msgstr "새 코어 (권장)(&N)"
+
+msgid "&Old core"
+msgstr "이전 코어(&O)"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "변경 사항은 다음 강제 재시작 시 적용됩니다. 아직 새 코어로 옮기지 않은 카드는 항상 이전 코어를 사용합니다."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "환경 변수 %1이(가) 설정되어 있어 여기서 무엇을 선택하든 이전 코어가 사용됩니다."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "환경 변수 %1이(가) 설정되어 있어 여기서 무엇을 선택하든 새 코어가 사용됩니다."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "상태 표시줄의 피아노 아이콘으로 언제든지 패널을 표시할 수 있습니다."
+
+msgid "Clear"
+msgstr "지우기"
+
+msgid "Icon order"
+msgstr "아이콘 순서"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "창 왼쪽 아래에 있는 아이콘의 순서입니다. 여기서 위에서 아래로의 순서가 창에서는 왼쪽에서 오른쪽 순서가 됩니다. 그룹을 끌거나 버튼을 사용하여 옮기세요."
+
+msgid "Move &up"
+msgstr "위로 이동(&U)"
+
+msgid "Move &down"
+msgstr "아래로 이동(&D)"
+
+msgid "De&fault order"
+msgstr "기본 순서(&F)"
+
+msgid "IDE Conflict"
+msgstr "IDE 충돌"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "다음 IDE 컨트롤러는 다른 장치가 이미 사용하는 채널이 필요하므로 작동하지 않습니다:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "그래도 구성을 저장하시겠습니까?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "세번째 비디오 카드:"
+
+msgid "Video #4:"
+msgstr "네번째 비디오 카드:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 윈도우 가속 보드"
+
+msgid "unlimited read"
+msgstr "읽기 속도 무제한"
+
+msgid "read"
+msgstr "읽기"
+
+msgid "%1x read"
+msgstr "%1배속 읽기"
+
+msgid "Model: %1"
+msgstr "모델: %1"
+
+msgid "Add a new floppy drive"
+msgstr "새 플로피 드라이브 추가"
+
+msgid "Media"
+msgstr "미디어"
+
+msgid "Add a new CD-ROM drive"
+msgstr "새 CD-ROM 드라이브 추가"
+
+msgid "Data file: %1"
+msgstr "데이터 파일: %1"
+
+msgid "Parent: %1"
+msgstr "부모: %1"
+
+msgid "Host disk"
+msgstr "호스트 디스크"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "파일 경로: %1"
+
+msgid "Speed: %1"
+msgstr "속도: %1"
+
+msgid "Image format: %1"
+msgstr "이미지 포맷: %1"
+
+msgid "Size"
+msgstr "크기"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "안전한 쓰기 (QCOW2): 호스트 디스크의 모든 쓰기 순서 보장, 느려짐"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "호스트가 멈추거나 전원이 꺼져도 이미지의 일관성을 유지하며, 게스트의 캐시 플러시는 데이터가 호스트 디스크에 기록될 때까지 기다립니다."
+
+msgid "&Add new…"
+msgstr "새로 추가(&A)…"
+
+msgid "Add &existing…"
+msgstr "기존 이미지 추가(&E)…"
+
+msgid "GamePad configuration"
+msgstr "GamePad 구성"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "슬롯 %1의 GamePad-I에는 다른 컨트롤러를 이어서 연결할 수 없습니다. 슬롯 %2의 컨트롤러는 사용할 수 없게 됩니다."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "모든 CPU를 같은 호스트 CPU 코어에서 실행 (느림)"
+
+msgid "Separate threads, in turns"
+msgstr "별도 스레드에서 번갈아 실행"
+
+msgid "At the same time, barrier every period"
+msgstr "동시에 실행, 주기마다 동기화"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPU를 여러 호스트 코어에서 실행 (80µs - 빠름)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPU를 여러 호스트 코어에서 실행 (160µs - 더 빠름)"
+
+msgid " per hour"
+msgstr "회/시간"
+
+msgid "Underclocked"
+msgstr "언더클럭"
+
+msgid "Overclocked"
+msgstr "오버클럭"
+
+msgid "Engineering Sample"
+msgstr "엔지니어링 샘플"
+
+msgid "Custom BIOS:"
+msgstr "사용자 지정 BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "없음 (메인보드 자체 BIOS)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "다음 강제 재시작부터 메인보드 자체 BIOS 대신 사용할 BIOS 이미지 파일입니다. ROM 세트는 변경되지 않습니다."
+
+msgid "Browse..."
+msgstr "찾아보기..."
+
+msgid "Choose a BIOS image"
+msgstr "BIOS 이미지 선택"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOS 이미지 (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;모든 파일 (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (기본값), ‘설정’에서 %2 선택 가능"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "사용자 지정 파일 %1 (메인보드 자체 BIOS: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "파일을 읽을 수 없습니다. 메인보드 자체 BIOS가 사용됩니다."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "파일 크기는 1바이트에서 1 MB 사이여야 합니다. 메인보드 자체 BIOS가 사용됩니다."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. 메인보드의 BIOS 크기를 알 수 없습니다."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1. 메인보드의 BIOS와 크기가 같습니다."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1. 메인보드의 BIOS(%2)보다 작아 BIOS 영역을 채우도록 반복됩니다. 이 메인보드용 BIOS가 아닐 수 있습니다."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1. 메인보드의 BIOS(%2)보다 커서 BIOS 영역이 %3(으)로 확장됩니다. 이 메인보드용 BIOS가 아닐 수 있습니다."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "칩셋이 보고하며, 메모리 내용은 변경되지 않습니다."
+
+msgid "Correctable error rate:"
+msgstr "정정 가능한 오류 발생률:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "프로세서 소켓이 두 개 이상인 메인보드에서는 소켓 수만큼 Intel Pentium, Pentium MMX 또는 P6 계열 프로세서를 두 개 이상 실행할 수 있습니다. 여러 프로세서를 사용하려면 동적 리컴파일러가 필요하며, 호스트 코어 하나에서 실행하면 각 프로세서는 하나일 때의 약 1/N 속도로 실행됩니다."
+
+msgid "Processor threads:"
+msgstr "프로세서 스레드:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "호스트에서 프로세서를 실행하는 방식입니다. 같은 호스트 코어: 코어 하나에서 번갈아 실행합니다 (가장 많이 테스트되었으며 실행 결과가 정확히 재현됨). 여러 호스트 코어: 모든 프로세서가 각자의 호스트 코어에서 동시에 실행되어 훨씬 빠르지만, 한 프로세서가 다른 프로세서보다 최대 80 µs 또는 160 µs 앞서간 뒤 기다릴 수 있습니다. 160 µs가 가장 빠르고, 80 µs는 프로세서 간 클럭 차이를 더 작게 유지합니다."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "펜티엄 에라타 81: 레지스터 피연산자를 사용한 LOCK CMPXCHG8B를 실행하면 운영 체제가 이를 우회하지 않는 한 재시작할 때까지 머신이 멈춥니다"
+
+msgid "Pentium F00F erratum"
+msgstr "펜티엄 F00F 에라타"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "386DX 옆 소켓에 장착하는 Weitek 부동소수점 보조 프로세서입니다. C0000000h에 메모리 매핑되며, 프로그램은 387과 함께 또는 387 대신 사용합니다"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167 보조 프로세서"
+
+msgid "Time && Date"
+msgstr "시간 및 날짜"
+
+msgid "Line: dials out to %1:%2"
+msgstr "회선: %1:%2(으)로 발신"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "회선: 게스트가 전화번호로 입력한 TCP/IP 호스트로 발신"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "회선: 전화망 (Beige ISP), %1"
+
+msgid "number %1"
+msgstr "번호 %1"
+
+msgid "the exchange gives the number"
+msgstr "번호는 교환기가 할당"
+
+msgid "Line: not connected"
+msgstr "회선: 연결되지 않음"
+
+msgid "reports %1 bps"
+msgstr "%1 bps로 보고"
+
+msgid "speaker on"
+msgstr "스피커 켜짐"
+
+msgid "speaker off"
+msgstr "스피커 꺼짐"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "COM 포트의 모뎀 (외장 모뎀)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "내장 모뎀 (ISA 카드)"
+
+msgid "Now"
+msgstr "현재 상태"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "없음 (COM%1이 ‘포트’에서 꺼져 있음)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (‘포트’에서 선택한 다른 장치)"
+
+msgid "on hook"
+msgstr "수화기 내려놓음"
+
+msgid "dialling, ringing or training"
+msgstr "다이얼, 호출 또는 트레이닝 중"
+
+msgid "online (carrier up)"
+msgstr "온라인 (캐리어 있음)"
+
+msgid "in a voice call"
+msgstr "음성 통화 중"
+
+msgid "the handset's call"
+msgstr "수화기로 통화 중"
+
+msgid "unknown"
+msgstr "알 수 없음"
+
+msgid "line to %1:%2"
+msgstr "%1:%2 회선"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "다이얼한 모든 TCP/IP 호스트로 연결되는 회선"
+
+msgid "telephone network, number %1"
+msgstr "전화망, 번호 %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "전화망, 등록되지 않음 (%1에서 Beige ISP가 실행 중인가요?)"
+
+msgid "no line"
+msgstr "회선 없음"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "실행 중인 모뎀이 없습니다 (머신이 꺼져 있거나 모뎀이 없음)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "이 SLiRP 어댑터에 사용할 사용자 지정 /24 서브넷입니다. 처음 세 옥텟만 지정합니다. 비워 두면 기본값을 사용합니다."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "\"없음\"을 선택하면 네트워크 카드를 사용하지 않습니다."
+
+msgid "Select TFTP folder"
+msgstr "TFTP 폴더 선택"
+
+msgid "Select boot file"
+msgstr "부팅 파일 선택"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "루프백(127.0.0.0/8), 클래스 D/E(224.0.0.0/3) 및 현재 네트워크(0.0.0.0/24) 접두사는 사용할 수 없습니다."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "이 접두사는 사설 주소 범위(10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)를 벗어납니다. 인터넷 접속에 문제가 생길 수 있습니다."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "IPv4와 ARP를 802.3 LLC/SNAP으로 수신"
+
+msgid "Subnet:"
+msgstr "서브넷:"
+
+msgid "TFTP folder:"
+msgstr "TFTP 폴더:"
+
+msgid "Boot file:"
+msgstr "부팅 파일:"
+
+msgid "Card %1:"
+msgstr "카드 %1:"
+
+msgid "Devices"
+msgstr "장치"
+
+msgid "Memory expansion cards"
+msgstr "메모리 확장 카드"
+
+msgid "ROM cards"
+msgstr "ROM 카드"
+
+msgid "Video capture card:"
+msgstr "비디오 캡처 카드:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: 마우스를 캡처하지 않아도 게스트의 포인터가 호스트의 포인터를 따라가고, 클립보드와 파일을 공유하며, 파일을 안팎으로 끌어다 놓을 수 있습니다. 도구 > Beige Guest Tools 설치에서 게스트에 에이전트를 설치하세요."
+
+msgid "Arcade IO"
+msgstr "아케이드 I/O"
+
+msgid "Capture"
+msgstr "캡처"
+
+msgid "Group"
+msgstr "그룹"
+
+msgid "Location"
+msgstr "위치"
+
+msgid "Name"
+msgstr "이름"
+
+msgid "ROM images"
+msgstr "ROM 이미지"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "최대 네 개의 카드를 장착할 수 있습니다. 이 메인보드의 빈 PCI 슬롯 수는 한 번 실행한 후에 알 수 있습니다."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "USB 컨트롤러 카드는 PCI 카드이지만 이 머신에는 PCI 슬롯이 없습니다. 장착하려면 기종 페이지에서 PCI 슬롯이 있는 기종을 선택하세요."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "이 빌드는 USB 패스스루를 지원하지 않으므로 호스트의 장치를 연결할 수 없습니다."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "USB 1.1 카드(UHCI)는 최고 속도 및 저속 장치를, USB 2.0 카드(EHCI와 UHCI 컴패니언)는 모든 장치를 지원합니다. 둘 다 포트가 두 개입니다. 호스트 USB 장치는 USB 메뉴에서 연결하며, 가상 머신에 연결된 장치는 호스트에서 연결이 끊어집니다."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "비디오 캡처 카드는 PCI 또는 16비트 ISA 카드이지만 이 머신에는 두 슬롯이 모두 없습니다."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Hauppauge WinTV 및 ATI TV Wonder 보드에 쓰인 Brooktree Bt848/849 또는 Conexant Fusion 878A TV 캡처 칩이며, 튜너는 없습니다. ‘설정’에서 비디오 입력에 표시할 내용(컬러 바 또는 Raw YUYV 파일)을 선택합니다."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "funworld Photo Play / I.G.O. I/O 카드 (8255): 동전 6종, 지폐 4종, 도어 버튼 2개. ‘설정’에서 I/O 주소를 지정합니다."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Merit Megatouch XL I/O 보드 (CRT-500 Zeus): 동전 4종, Operator Setup, Calibrate, 보안 키, CS4231A 코덱, U12 ROM 윈도우. ‘설정’에서 키 덤프, 보드 ROM, 배터리 RAM, DIP 스위치를 선택합니다."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Merit Megatouch MAXX I/O 보드 (Millennium): 동전 4종, Operator Setup, Calibrate, 보안 키, PC 카드 슬롯. ‘설정’에서 키 덤프와 DIP 스위치를 선택합니다."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Midway Dolphin I/O 보드 (TouchMaster II), ISA, D0000h, IRQ 5: 동전 3종, TEST, Calibrate, U9 및 Abyss 보안 칩 (dolphin_u9.nvr / dolphin_abyss.nvr로 저장되며, 파일이 없으면 비어 있음). ‘설정’에서 DIP 스위치와 Abyss 키 장착 여부를 지정합니다."
+
+msgid "No arcade I/O board."
+msgstr "아케이드 I/O 보드가 없습니다."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "아케이드 I/O 보드는 ISA 카드이지만 이 머신에는 ISA 슬롯이 없습니다."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "장착하려면 기종 페이지에서 ISA 슬롯이 있는 기종을 선택하세요."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "장착된 보드가 없어 설정할 수 없습니다."
+
+msgid "Select a board above, then configure it."
+msgstr "위에서 보드를 선택한 다음 설정하세요."
+
+msgid "This board has no settings to configure."
+msgstr "이 보드에는 설정할 항목이 없습니다."
+
+msgid "Configure the %1."
+msgstr "%1을(를) 설정합니다."
+
+msgid "Unknown device"
+msgstr "알 수 없는 장치"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "동전 투입식 캐비닛에서 동전 장치와 운영자 버튼을 연결하는 ISA 카드입니다. 머신당 하나만 장착할 수 있습니다. 장착하면 도구 모음과 I/O 보드 메뉴에 조작 항목이 표시됩니다."
+
+msgid "Arcade I/O board:"
+msgstr "아케이드 I/O 보드:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "ISA 카드 방식의 내장 모뎀입니다. 자체 COM 포트가 있으며, 플러그 앤 플레이를 사용하거나 점퍼로 COM 포트 주소를 지정합니다."
+
+msgid "Internal modem:"
+msgstr "내장 모뎀:"
+
+msgid "USB controller:"
+msgstr "USB 컨트롤러:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "게스트에서 Beige Guest Tools 에이전트를 실행하면 캡처 없는 마우스 통합과 클립보드 공유를 사용할 수 있습니다"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "장치를 찾을 수 없습니다. 시스템에서 VT-d 또는 IOMMU가 활성화되어 있는지 확인하세요."
+
+msgid "Custom ROM:"
+msgstr "사용자 지정 ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "새 광자기 드라이브 추가"
+
+msgid "Add a new removable disk drive"
+msgstr "새 이동식 디스크 드라이브 추가"
+
+msgid "Add a new tape drive"
+msgstr "새 테이프 드라이브 추가"
+
+msgid "Add a new MD DATA drive"
+msgstr "새 MD DATA 드라이브 추가"
+
+msgid "MD DATA drives"
+msgstr "MD DATA 드라이브"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "노트북과 PC 카드 어댑터 카드에 쓰이는 Intel 82365SL 호환 PC 카드(PCMCIA) 컨트롤러입니다:\nCirrus Logic CL-PD6722: 포트 3E0h-3E1h를 사용하는 소켓 2개의 ISA 카드\nIntel 82092AA: 소켓이 2개 또는 4개인 PCI 카드\nCirrus Logic CL-PD6729: 소켓 2개의 PCI 카드\nVadem VG-469: 포트 3E0h-3E1h 또는 3E2h-3E3h를 사용하는 소켓 2개의 ISA 카드\nDOS 카드 및 소켓 서비스, Windows 95/98, Linux(i82365, i82092)에서 인식합니다."
+
+msgid "PC Card controller:"
+msgstr "PC 카드 컨트롤러:"
+
+msgid "Card:"
+msgstr "카드:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "PC 카드 컨트롤러는 ISA 및 PCI 카드이지만 이 머신에는 두 슬롯이 모두 없습니다."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "장착하려면 기종 페이지에서 ISA 또는 PCI 슬롯이 있는 기종을 선택하세요."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "이 PC 카드 컨트롤러는 PCI 카드이지만 이 머신에는 PCI 슬롯이 없습니다."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "이 PC 카드 컨트롤러는 ISA 카드이지만 이 머신에는 ISA 슬롯이 없습니다."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "위에서 다른 컨트롤러를 선택하거나 기종 페이지에서 다른 기종을 선택하세요."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "장착된 컨트롤러가 없어 소켓을 사용할 수 없습니다."
+
+msgid "Choose one above to fit it."
+msgstr "장착하려면 위에서 선택하세요."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "소켓이 비어 있어 설정할 수 없습니다.\n먼저 카드를 선택하세요."
+
+msgid "This card has no settings to configure."
+msgstr "이 카드에는 설정할 항목이 없습니다."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "모뎀 범주의 ‘설정’에서 지정합니다."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "머신이 실행되는 동안에도 재시작 없이 여기서 게임 컨트롤러를 연결하거나 옮기거나 제거할 수 있습니다."
+
+msgid "Port %1:"
+msgstr "포트 %1:"
+
+msgid "Hub port %1:"
+msgstr "허브 포트 %1:"
+
+msgid "USB keyboard"
+msgstr "USB 키보드"
+
+msgid "USB mouse"
+msgstr "USB 마우스"
+
+msgid "USB game controller %1"
+msgstr "USB 게임 컨트롤러 %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1 허브 (포트 4개)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0 허브 (포트 4개)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "호스트 장치 %1 (USB 메뉴에서 연결)"
+
+msgid "Motherboard"
+msgstr "메인보드"
+
+msgid "Motherboard (second USB controller)"
+msgstr "메인보드 (두 번째 USB 컨트롤러)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (카드 %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (더 정확함)"
+
+msgid "Legacy"
+msgstr "레거시"
+
+msgid "%1 (not detected)"
+msgstr "%1 (감지되지 않음)"
+
+msgid "C/MS synth driver:"
+msgstr "C/MS 신디사이저 드라이버:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "가장 느린 부분: %1의 3D, 최대 부하 시 정상 속도의 약 %2%."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "카드 옵션에서 3D를 호스트 GPU(Vulkan)로 그리면 도움이 될 것입니다."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D 및 DOS 프로그램은 정상 속도로 실행될 수 있습니다."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "SSE를 사용하는 프로그램은 약 %1%로 실행될 수 있습니다. 나머지는 100%를 유지할 것입니다."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "가장 느린 부분: 프로세서, 최대 부하 시 정상 속도의 약 %1%."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "머신에 최대 부하를 주지 않는 프로그램은 100%로 실행될 수 있습니다."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "장착된 3D 카드는 측정되지 않았으며, 이 카드의 3D는 예상치에 포함되지 않습니다."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "이 컴퓨터에서 Vulkan이 작동하지 않아 3D는 CPU로 그리는 것으로 간주합니다."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "SoftFloat FPU를 사용하면 이 예상치보다 느립니다."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "%1에 이 컴퓨터를 짧게 테스트하여 얻은 예상치입니다."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "386 이전의 프로세서는 속도를 예상하지 않습니다."
+
+msgid "This computer's speed could not be measured."
+msgstr "이 컴퓨터의 속도를 측정할 수 없습니다."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "상태: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "재생 목록의 다음 플로피 이미지"
+
+msgid "Previous floppy image of the playlist"
+msgstr "재생 목록의 이전 플로피 이미지"
+
+msgid "Next CD image of the playlist"
+msgstr "재생 목록의 다음 CD 이미지"
+
+msgid "Previous CD image of the playlist"
+msgstr "재생 목록의 이전 CD 이미지"
+
+msgid "Next removable disk image of the playlist"
+msgstr "재생 목록의 다음 이동식 디스크 이미지"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "재생 목록의 이전 이동식 디스크 이미지"
+
+msgid "Next MO image of the playlist"
+msgstr "재생 목록의 다음 MO 이미지"
+
+msgid "Previous MO image of the playlist"
+msgstr "재생 목록의 이전 MO 이미지"
+
+msgid "Next tape image of the playlist"
+msgstr "재생 목록의 다음 테이프 이미지"
+
+msgid "Previous tape image of the playlist"
+msgstr "재생 목록의 이전 테이프 이미지"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "재생 목록의 다음 MD DATA 이미지"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "재생 목록의 이전 MD DATA 이미지"
+
+msgid "Next cassette image of the playlist"
+msgstr "재생 목록의 다음 카세트 이미지"
+
+msgid "Previous cassette image of the playlist"
+msgstr "재생 목록의 이전 카세트 이미지"
+
+msgid "Next cartridge image of the playlist"
+msgstr "재생 목록의 다음 카트리지 이미지"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "재생 목록의 이전 카트리지 이미지"
+
+msgid "Status bar"
+msgstr "상태 표시줄"
+
+msgid "Dynamic recompiler is active"
+msgstr "동적 리컴파일러 사용 중"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "동적 리컴파일러 사용 안 함"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "카트리지"
+
+msgid "PC Card slots"
+msgstr "PC 카드 슬롯"
+
+msgid "Board LEDs"
+msgstr "보드 LED"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "이 메인보드에는 PCI 슬롯이 %n개 있습니다"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "그중 %n개를 USB 카드에 사용할 수 있습니다 (머신을 마지막으로 시작한 시점 기준)."
+
+msgid "Disable pixel and line doubling"
+msgstr "픽셀 및 라인 더블링 사용 안 함"
+
+msgid "Socket %1"
+msgstr "소켓 %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (호스트에서 리샘플링)"

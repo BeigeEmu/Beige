@@ -455,19 +455,19 @@ msgid "Memory:"
 msgstr "Bộ nhớ (RAM):"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "Đồng bộ với đồng hồ máy chủ"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "Múi giờ:"
 
 msgid "Local"
-msgstr ""
+msgstr "Giờ địa phương"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "Ngày:"
 
 msgid "Match the host"
 msgstr "Chung với máy host"
@@ -542,13 +542,13 @@ msgid "Keyboard:"
 msgstr "Bàn phím:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Lặp phím:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Phím được giữ sẽ lặp theo cách của bàn phím giả lập, tính theo thời gian giả lập, hay theo cách lặp phím mà máy chủ gửi tới."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Bàn phím giả lập"
 
 msgid "Keyboard"
 msgstr "Bàn phím"
@@ -1199,7 +1199,7 @@ msgid "Internal device"
 msgstr "Thiết bị nội bộ"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Chuột NEC PC-9872"
 
 msgid "&File"
 msgstr "&Tập tin"
@@ -1250,7 +1250,7 @@ msgid "%1 Device Configuration"
 msgstr "Tinh chỉnh thiết bị %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Nâng cao"
 
 msgid "Compatibility"
 msgstr ""
@@ -3907,217 +3907,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Tích hợp sẵn"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Tìm kiếm nâng cao"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Tên hoặc tên khác"
 
 msgid "Name:"
 msgstr "Tên:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Chipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Bất kỳ"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Hỗ trợ ít nhất:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Đánh dấu: phải có. Tô đặc: có thể có. Để trống: không được có."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Cổng PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Bus cục bộ OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Thiết bị tích hợp"
 
 msgid "Video"
 msgstr "Video"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Quản lý nguồn và APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Thiết bị bên trong"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Âm thanh:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Mạng:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Loại máy"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Chipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Đồ họa tích hợp"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Âm thanh tích hợp"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Mạng tích hợp"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI tích hợp"
 
 msgid "Select"
-msgstr ""
+msgstr "Chọn"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Số máy tìm thấy: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Đang nạp danh sách máy..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Tìm kiếm nâng cao..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Đã tắt"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Dung lượng không giới hạn"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Tốc độ CD:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Tốc độ DVD:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Tốc độ HD/BD:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Thiết bị tắt nguồn bằng phần mềm (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Chính xác"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Độ chính xác"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Chỉ những phần mềm phụ thuộc vào hành vi rất đặc thù của phần cứng mới cần các cài đặt này. Chúng có thể làm giảm hiệu năng đáng kể."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Theo dõi con trỏ lệnh và dữ liệu của FPU"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Chạy 8088, 8086, V20 và V30 trên các nhân 86Box cũ thay vì các nhân XTCE chính xác đến từng chu kỳ. Nhanh hơn nhưng kém chính xác hơn."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Dùng các nhân 8088/8086/V20/V30 cũ"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Cách hoạt động của bộ định thời lập trình được (PIT) giả lập.\nMột số phần mềm đọc các bộ đếm của nó để định thời chính xác.\n\nTự động: Chọn chế độ khuyên dùng cho máy đã chọn.\nChính xác: Cập nhật bộ đếm ở mỗi nhịp như chip thật, nhưng chậm hơn.\nNhanh: Chỉ cập nhật bộ đếm khi cần, có thể làm hỏng phần mềm nhạy cảm về thời gian."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Dịch mã của máy khách sang mã của máy chủ theo từng khối thay vì thông dịch từng lệnh một. Nhanh hơn nhiều, và bắt buộc với các bộ xử lý nhanh nhất."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Chạy các bộ xử lý này bằng trình thông dịch nhanh hơn của 486 thay vì trình thông dịch riêng chính xác hơn của chúng. Không có tác dụng khi bộ tái biên dịch động đang bật."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Giả lập chính xác phép tính 80-bit, cách làm tròn và ngoại lệ của FPU, thay vì dùng phép xấp xỉ 64-bit nhanh hơn nhưng kém chính xác hơn."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Luôn cập nhật con trỏ lệnh và con trỏ toán hạng cuối cùng của FPU, được lưu bởi FNSTENV và FNSAVE, trong mã đã tái biên dịch. Một số trình xử lý ngoại lệ FPU và chương trình chẩn đoán cần chúng."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Cho phép các điểm dừng đặt trong thanh ghi gỡ lỗi (DR0 đến DR7) kích hoạt trên bộ xử lý 486 trở lên. Chỉ cần cho trình gỡ lỗi và phần mềm phụ thuộc vào chúng."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Phần đầu ảnh đĩa không hợp lệ hoặc kích thước sector không được hỗ trợ."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Loại băng:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4168,7 +4168,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Card serial"
 
 msgid "USB card"
 msgstr ""
@@ -4180,7 +4180,7 @@ msgid "Unknown"
 msgstr "Không xác định"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Chuyển tiếp cổng…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5191,3 +5191,887 @@ msgstr[0] "%n ngày trước"
 msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] "lắp thêm được %n card"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Tập tin này dành cho \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Tập tin này không dành cho \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Do PnP gán"
+
+msgid "Not applicable (PnP off)"
+msgstr "Không áp dụng (PnP đang tắt)"
+
+msgid "Not applicable (machine group)"
+msgstr "Không áp dụng (nhóm máy)"
+
+msgid "&Key Generator..."
+msgstr "Trình tạo &khóa..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Ghi số seri và quốc gia vào chip U9 và khóa Abyss của bo mạch"
+
+msgid "TouchMaster keys:"
+msgstr "Khóa TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Thuộc tính ổ cứng"
+
+msgid "Floppy drive properties"
+msgstr "Thuộc tính ổ đĩa mềm"
+
+msgid "CD-ROM drive properties"
+msgstr "Thuộc tính ổ đĩa CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Thuộc tính ổ đĩa tháo rời được"
+
+msgid "Tape drive properties"
+msgstr "Thuộc tính ổ đĩa băng"
+
+msgid "Magneto-optical drive properties"
+msgstr "Thuộc tính ổ đĩa quang từ"
+
+msgid "MD DATA drive properties"
+msgstr "Thuộc tính ổ đĩa MD DATA"
+
+msgid "&Properties"
+msgstr "T&huộc tính"
+
+msgid "&Add…"
+msgstr "Thê&m…"
+
+msgid "&Add"
+msgstr "Thê&m"
+
+msgid "No free channels"
+msgstr "Không còn kênh trống"
+
+msgid "No drives"
+msgstr "Không có ổ đĩa"
+
+msgid "Sparse"
+msgstr "Thưa (sparse)"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Tạo ảnh đĩa ngay lập tức; chỉ chiếm dung lượng đĩa khi có dữ liệu được ghi. Cần hệ thống tập tin hỗ trợ tập tin thưa (sparse)."
+
+msgid "Preallocated"
+msgstr "Cấp phát trước"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Giữ chỗ toàn bộ dung lượng đĩa ngay bây giờ mà không ghi dữ liệu. Nếu hệ thống tập tin không làm được, ảnh đĩa sẽ được ghi đầy số 0."
+
+msgid "Write the whole image with zeros."
+msgstr "Ghi toàn bộ ảnh đĩa bằng số 0."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Ảnh đĩa QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Ảnh QCOW2 đa chủng (differencing) (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Ảnh đĩa QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Ảnh QCOW2 đa chủng (differencing)"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Ảnh đĩa này không lưu hình thái của nó, nên số trụ, đầu ghi và sector ở trên chỉ được đoán từ kích thước. Nếu đĩa không khởi động được, hãy nhập các giá trị đã dùng khi tạo."
+
+msgid "Allocation:"
+msgstr "Cách cấp phát:"
+
+msgid "Cluster size:"
+msgstr "Kích thước cluster:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Không tìm thấy ảnh đĩa cha"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Không tìm thấy ảnh đĩa cha của ảnh QCOW2 này:\n%1\n\nBạn có muốn tự tìm nó không?"
+
+msgid "Select the parent image"
+msgstr "Chọn ảnh đĩa cha (parent)"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Ảnh QCOW2 đa chủng (differencing) cần ảnh đĩa cha dạng QCOW2, VHD hoặc thô."
+
+msgid "Could not change the parent image."
+msgstr "Không thể thay đổi ảnh đĩa cha."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Thiết bị khối được phát hiện: %1\nKích thước: %2 MB\nHình thái (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Ảnh đĩa QCOW2, VHD và thô"
+
+msgid "Unsupported parent image"
+msgstr "Ảnh đĩa cha không được hỗ trợ"
+
+msgid "Failed to read the parent image."
+msgstr "Không đọc được ảnh đĩa cha."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Không thể đọc ảnh đĩa cha của ảnh đĩa này."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Ảnh đĩa dùng sector 256 byte chỉ có trên máy PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 dùng sector 256 byte cho ổ cứng SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Ảnh đĩa tạo trên giao tiếp này dùng sector 512 byte"
+
+msgid "Sector size:"
+msgstr "Kích thước sector:"
+
+msgid "Sector size in bytes"
+msgstr "Kích thước sector tính bằng byte"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (Tích hợp)"
+
+msgid "Onboard %1"
+msgstr "%1 tích hợp"
+
+msgid "%1: no free channels"
+msgstr "%1: không còn kênh trống"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: kênh %2 đang được dùng"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Bộ điều khiển tích hợp"
+
+msgid "Parallel port"
+msgstr "Cổng song song"
+
+msgid "No controller"
+msgstr "Không có bộ điều khiển"
+
+msgid "Triggers (combined)"
+msgstr "Nút cò (gộp chung)"
+
+msgid "GamePad model"
+msgstr "Mẫu GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Khe 3 và 4 được nối tiếp sau khe 1 và 2. GamePad-I không thể nối tiếp thêm tay cầm khác."
+
+msgid "Processors:"
+msgstr "Bộ xử lý:"
+
+msgid "Removable disk type:"
+msgstr "Loại đĩa tháo rời được:"
+
+msgid "MO type:"
+msgstr "Loại đĩa MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Card EGA và VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Nhân mới (khuyên dùng)"
+
+msgid "&Old core"
+msgstr "Nhân &cũ"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Thay đổi có hiệu lực từ lần buộc khởi động lại tiếp theo. Các card chưa chuyển sang nhân mới luôn dùng nhân cũ."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Biến môi trường %1 đã được đặt: nhân cũ sẽ được dùng bất kể lựa chọn ở đây."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Biến môi trường %1 đã được đặt: nhân mới sẽ được dùng bất kể lựa chọn ở đây."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Biểu tượng đàn piano trên thanh trạng thái có thể hiện bảng này bất cứ lúc nào."
+
+msgid "Clear"
+msgstr "Xóa"
+
+msgid "Icon order"
+msgstr "Thứ tự biểu tượng"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Thứ tự các biểu tượng ở góc dưới bên trái cửa sổ; từ trên xuống dưới ở đây ứng với từ trái sang phải ở đó. Kéo một nhóm hoặc dùng các nút để di chuyển."
+
+msgid "Move &up"
+msgstr "Chuyển &lên"
+
+msgid "Move &down"
+msgstr "Chuyển &xuống"
+
+msgid "De&fault order"
+msgstr "Thứ tự mặc &định"
+
+msgid "IDE Conflict"
+msgstr "Xung đột IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Các bộ điều khiển IDE sau cần những kênh mà thiết bị khác đã dùng, nên sẽ không hoạt động:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Bạn vẫn muốn lưu cấu hình chứ?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Video 3:"
+
+msgid "Video #4:"
+msgstr "Video 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Bo mạch tăng tốc cửa sổ PC-98"
+
+msgid "unlimited read"
+msgstr "đọc không giới hạn tốc độ"
+
+msgid "read"
+msgstr "đọc"
+
+msgid "%1x read"
+msgstr "đọc %1x"
+
+msgid "Model: %1"
+msgstr "Mẫu: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Thêm ổ đĩa mềm mới"
+
+msgid "Media"
+msgstr "Đĩa"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Thêm ổ đĩa CD-ROM mới"
+
+msgid "Data file: %1"
+msgstr "Tập tin dữ liệu: %1"
+
+msgid "Parent: %1"
+msgstr "Ảnh đĩa cha: %1"
+
+msgid "Host disk"
+msgstr "Ổ đĩa máy chủ"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Đường dẫn tập tin: %1"
+
+msgid "Speed: %1"
+msgstr "Tốc độ: %1"
+
+msgid "Image format: %1"
+msgstr "Định dạng ảnh đĩa: %1"
+
+msgid "Size"
+msgstr "Kích thước"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Ghi an toàn (QCOW2): bảo đảm thứ tự mọi lần ghi xuống ổ đĩa máy chủ; chậm hơn"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Giữ ảnh đĩa nhất quán nếu máy chủ bị sập hoặc mất điện, và bắt lệnh xả bộ đệm của máy khách chờ đến khi dữ liệu đã nằm trên ổ đĩa máy chủ."
+
+msgid "&Add new…"
+msgstr "Thê&m mới…"
+
+msgid "Add &existing…"
+msgstr "Thêm ổ &có sẵn…"
+
+msgid "GamePad configuration"
+msgstr "Cấu hình GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "GamePad-I ở khe %1 không thể nối tiếp thêm tay cầm khác. Tay cầm ở khe %2 sẽ không dùng được."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "Các CPU trên cùng một nhân CPU máy chủ (Chậm)"
+
+msgid "Separate threads, in turns"
+msgstr "Luồng riêng, chạy luân phiên"
+
+msgid "At the same time, barrier every period"
+msgstr "Chạy đồng thời, đồng bộ sau mỗi chu kỳ"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "Các CPU trên nhiều nhân máy chủ (80µs - Nhanh)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "Các CPU trên nhiều nhân máy chủ (160µs - Nhanh hơn)"
+
+msgid " per hour"
+msgstr " mỗi giờ"
+
+msgid "Underclocked"
+msgstr "Hạ xung"
+
+msgid "Overclocked"
+msgstr "Ép xung"
+
+msgid "Engineering Sample"
+msgstr "Mẫu thử kỹ thuật"
+
+msgid "Custom BIOS:"
+msgstr "BIOS tùy chọn:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Không có (BIOS gốc của bo mạch)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Tập tin ảnh BIOS dùng thay cho BIOS gốc của bo mạch từ lần buộc khởi động lại tiếp theo. Bộ ROM không bị thay đổi."
+
+msgid "Browse..."
+msgstr "Duyệt..."
+
+msgid "Choose a BIOS image"
+msgstr "Chọn ảnh BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Ảnh BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Tất cả tập tin (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (mặc định); có thể chọn %2 trong Tinh chỉnh"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Tập tin tùy chọn %1 (BIOS gốc của bo mạch: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Không đọc được tập tin: sẽ dùng BIOS gốc của bo mạch."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Tập tin phải có kích thước từ 1 byte đến 1 MB: sẽ dùng BIOS gốc của bo mạch."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Không rõ kích thước BIOS của bo mạch."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, bằng kích thước BIOS của bo mạch."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, nhỏ hơn BIOS %2 của bo mạch: nội dung được lặp lại để lấp đầy vùng BIOS. Đây có thể không phải BIOS dành cho bo mạch này."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, lớn hơn BIOS %2 của bo mạch: vùng BIOS được mở rộng lên %3. Đây có thể không phải BIOS dành cho bo mạch này."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Do chipset báo cáo; nội dung bộ nhớ không bị thay đổi."
+
+msgid "Correctable error rate:"
+msgstr "Tần suất lỗi sửa được:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Bo mạch có nhiều hơn một socket bộ xử lý có thể chạy hai hoặc nhiều bộ xử lý Intel Pentium, Pentium MMX hoặc họ P6, tối đa bằng số lượng bo mạch hỗ trợ. Dùng nhiều bộ xử lý cần bộ tái biên dịch động; trên một nhân máy chủ, mỗi bộ xử lý chạy ở khoảng 1/N tốc độ so với khi chỉ có một."
+
+msgid "Processor threads:"
+msgstr "Luồng bộ xử lý:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Cách các bộ xử lý chạy trên máy chủ. Cùng một nhân máy chủ: chúng luân phiên chạy trên một nhân (được thử nghiệm nhiều nhất, và các lần chạy lặp lại giống hệt nhau). Nhiều nhân máy chủ: tất cả chạy cùng lúc, mỗi bộ xử lý trên một nhân máy chủ riêng, nhanh hơn nhiều; một bộ xử lý có thể chạy trước các bộ xử lý khác tối đa 80 µs hoặc 160 µs rồi mới chờ. 160 µs là nhanh nhất, 80 µs giữ xung nhịp của các bộ xử lý sát nhau hơn."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Lỗi phần cứng Pentium số 81: lệnh LOCK CMPXCHG8B với toán hạng thanh ghi làm treo máy cho đến khi khởi động lại, trừ khi hệ điều hành có cách khắc phục"
+
+msgid "Pentium F00F erratum"
+msgstr "Lỗi phần cứng F00F của Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Bộ đồng xử lý dấu phẩy động Weitek trong socket bên cạnh 386DX, ánh xạ bộ nhớ tại C0000000h; chương trình dùng nó cùng với hoặc thay cho 387"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Bộ đồng xử lý Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Giờ và ngày"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Đường dây: quay số tới %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Đường dây: quay số tới máy TCP/IP mà máy khách dùng làm số gọi"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Đường dây: mạng điện thoại (Beige ISP) tại %1"
+
+msgid "number %1"
+msgstr "số %1"
+
+msgid "the exchange gives the number"
+msgstr "tổng đài cấp số"
+
+msgid "Line: not connected"
+msgstr "Đường dây: chưa kết nối"
+
+msgid "reports %1 bps"
+msgstr "báo %1 bps"
+
+msgid "speaker on"
+msgstr "bật loa"
+
+msgid "speaker off"
+msgstr "tắt loa"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modem trên các cổng COM (modem gắn ngoài)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Modem gắn trong (card ISA)"
+
+msgid "Now"
+msgstr "Hiện tại"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Không có (COM%1 đã bị tắt trong Cổng)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (thiết bị khác, đã chọn trong Cổng)"
+
+msgid "on hook"
+msgstr "đang gác máy"
+
+msgid "dialling, ringing or training"
+msgstr "đang quay số, đổ chuông hoặc bắt tay"
+
+msgid "online (carrier up)"
+msgstr "trực tuyến (có sóng mang)"
+
+msgid "in a voice call"
+msgstr "đang gọi thoại"
+
+msgid "the handset's call"
+msgstr "đang gọi bằng ống nghe"
+
+msgid "unknown"
+msgstr "không xác định"
+
+msgid "line to %1:%2"
+msgstr "đường dây tới %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "đường dây tới bất kỳ máy TCP/IP nào được quay số"
+
+msgid "telephone network, number %1"
+msgstr "mạng điện thoại, số %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "mạng điện thoại, chưa đăng ký (Beige ISP có đang chạy tại %1 không?)"
+
+msgid "no line"
+msgstr "không có đường dây"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Không có modem nào đang chạy (máy đang tắt hoặc không có modem)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Mạng con /24 tùy chọn cho bộ điều hợp SLiRP này, ở đây chỉ nhập ba octet đầu. Để trống để dùng mặc định."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Khi chọn \"Không có\", card mạng sẽ không được dùng."
+
+msgid "Select TFTP folder"
+msgstr "Chọn thư mục TFTP"
+
+msgid "Select boot file"
+msgstr "Chọn tập tin khởi động"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Không được dùng các tiền tố loopback (127.0.0.0/8), lớp D/E (224.0.0.0/3) và mạng hiện tại (0.0.0.0/24)."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Tiền tố này nằm ngoài các dải địa chỉ riêng (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Việc truy cập Internet có thể bị ảnh hưởng."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Nhận IPv4 và ARP dưới dạng 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Mạng con:"
+
+msgid "TFTP folder:"
+msgstr "Thư mục TFTP:"
+
+msgid "Boot file:"
+msgstr "Tập tin khởi động:"
+
+msgid "Card %1:"
+msgstr "Card %1:"
+
+msgid "Devices"
+msgstr "Thiết bị"
+
+msgid "Memory expansion cards"
+msgstr "Card mở rộng bộ nhớ"
+
+msgid "ROM cards"
+msgstr "Card ROM"
+
+msgid "Video capture card:"
+msgstr "Card thu hình video:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: con trỏ của máy khách đi theo con trỏ của máy chủ mà không cần khóa chuột, bảng tạm và tập tin được dùng chung, và có thể kéo tập tin vào ra. Cài đặt tác tử vào máy khách bằng Công cụ > Cài đặt Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "I/O máy game thùng"
+
+msgid "Capture"
+msgstr "Thu hình"
+
+msgid "Group"
+msgstr "Nhóm"
+
+msgid "Location"
+msgstr "Vị trí"
+
+msgid "Name"
+msgstr "Tên"
+
+msgid "ROM images"
+msgstr "Ảnh ROM"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Tối đa bốn card; số khe PCI còn trống của bo mạch này chỉ biết được sau khi máy đã chạy một lần."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Card điều khiển USB là card PCI, mà máy này không có khe PCI. Hãy chọn máy có khe PCI ở trang Mẫu máy để lắp."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Bản dựng này không có USB passthrough, nên không thể kết nối thiết bị của máy chủ."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Card USB 1.1 (UHCI) nhận các thiết bị tốc độ đầy đủ và tốc độ thấp; card USB 2.0 (EHCI kèm UHCI) nhận mọi thiết bị. Cả hai đều có hai cổng. Thiết bị USB của máy chủ được nối từ menu USB; thiết bị đã nối vào máy ảo sẽ bị ngắt khỏi máy chủ."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Card thu hình video là card PCI hoặc ISA 16-bit, mà máy này không có khe nào trong hai loại đó."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Chip thu hình TV Brooktree Bt848/849 hoặc Conexant Fusion 878A, như trên các card Hauppauge WinTV và ATI TV Wonder, không có bộ dò kênh. Dùng Tinh chỉnh để chọn hình đưa vào ngõ video: các sọc màu hoặc một tập tin YUYV thô."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Card I/O funworld Photo Play / I.G.O. (8255): sáu loại tiền xu, bốn loại tiền giấy và hai nút ở cửa máy. Dùng Tinh chỉnh để đặt địa chỉ I/O."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Bo mạch I/O Merit Megatouch XL (CRT-500 Zeus): bốn loại tiền xu, Operator Setup, Calibrate, khóa bảo mật, codec CS4231A và cửa sổ ROM U12. Dùng Tinh chỉnh để chọn bản dump khóa, ROM của bo mạch, RAM dùng pin và các công tắc DIP."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Bo mạch I/O Merit Megatouch MAXX (Millennium): bốn loại tiền xu, Operator Setup, Calibrate, khóa bảo mật và các khe PC Card. Dùng Tinh chỉnh để chọn bản dump khóa và các công tắc DIP."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Bo mạch I/O Midway Dolphin (TouchMaster II), ISA tại D0000h, IRQ 5: ba loại tiền xu, TEST, Calibrate, cùng các chip bảo mật U9 và Abyss (lưu thành dolphin_u9.nvr / dolphin_abyss.nvr; để trắng nếu thiếu). Dùng Tinh chỉnh để đặt các công tắc DIP và chọn có lắp khóa Abyss hay không."
+
+msgid "No arcade I/O board."
+msgstr "Không có bo mạch I/O máy game thùng."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Bo mạch I/O máy game thùng là card ISA, mà máy này không có khe ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Hãy chọn máy có khe ISA ở trang Mẫu máy để lắp."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Không thể tinh chỉnh vì chưa lắp bo mạch nào."
+
+msgid "Select a board above, then configure it."
+msgstr "Hãy chọn một bo mạch ở trên rồi tinh chỉnh."
+
+msgid "This board has no settings to configure."
+msgstr "Bo mạch này không có cài đặt nào để tinh chỉnh."
+
+msgid "Configure the %1."
+msgstr "Tinh chỉnh %1."
+
+msgid "Unknown device"
+msgstr "Thiết bị không xác định"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Card ISA mà máy chơi game dùng tiền xu dùng để nối bộ nhận xu và các nút vận hành. Mỗi máy có tối đa một card. Khi được lắp, các nút điều khiển của nó xuất hiện trên thanh công cụ và trong menu Bo mạch I/O."
+
+msgid "Arcade I/O board:"
+msgstr "Bo mạch I/O máy game thùng:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Modem gắn trong trên card ISA: có cổng COM riêng, dùng Plug and Play hoặc đặt jumper theo địa chỉ của một cổng COM."
+
+msgid "Internal modem:"
+msgstr "Modem gắn trong:"
+
+msgid "USB controller:"
+msgstr "Bộ điều khiển USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Tích hợp chuột không cần khóa và dùng chung bảng tạm, khi tác tử Beige Guest Tools đang chạy trong máy khách"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Không tìm thấy thiết bị nào. Hãy đảm bảo VT-d hoặc IOMMU đã được bật trên hệ thống của bạn."
+
+msgid "Custom ROM:"
+msgstr "ROM tùy chọn:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Thêm ổ đĩa quang từ mới"
+
+msgid "Add a new removable disk drive"
+msgstr "Thêm ổ đĩa tháo rời được mới"
+
+msgid "Add a new tape drive"
+msgstr "Thêm ổ đĩa băng mới"
+
+msgid "Add a new MD DATA drive"
+msgstr "Thêm ổ đĩa MD DATA mới"
+
+msgid "MD DATA drives"
+msgstr "Ổ đĩa MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Bộ điều khiển PC Card (PCMCIA) tương thích Intel 82365SL, như trong máy tính xách tay và trên các card chuyển đổi PC Card:\nCirrus Logic CL-PD6722, card ISA tại các cổng 3E0h-3E1h với hai socket, hoặc\nIntel 82092AA, card PCI với hai hoặc bốn socket, hoặc\nCirrus Logic CL-PD6729, card PCI với hai socket, hoặc\nVadem VG-469, card ISA tại các cổng 3E0h-3E1h hoặc 3E2h-3E3h với hai socket.\nCard and socket services của DOS, Windows 95/98 và Linux (i82365, i82092) đều nhận ra chúng."
+
+msgid "PC Card controller:"
+msgstr "Bộ điều khiển PC Card:"
+
+msgid "Card:"
+msgstr "Card:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Các bộ điều khiển PC Card là card ISA và PCI, mà máy này không có khe nào trong hai loại đó."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Hãy chọn máy có khe ISA hoặc PCI ở trang Mẫu máy để lắp."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Bộ điều khiển PC Card này là card PCI, mà máy này không có khe PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Bộ điều khiển PC Card này là card ISA, mà máy này không có khe ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Hãy chọn bộ điều khiển khác ở trên, hoặc chọn máy khác ở trang Mẫu máy."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Không thể dùng các socket khi chưa lắp bộ điều khiển."
+
+msgid "Choose one above to fit it."
+msgstr "Hãy chọn một bộ điều khiển ở trên để lắp."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Không thể tinh chỉnh vì socket đang trống.\nHãy chọn card trước."
+
+msgid "This card has no settings to configure."
+msgstr "Card này không có cài đặt nào để tinh chỉnh."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Được thiết lập trong mục Modem (Tinh chỉnh)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Cũng có thể cắm, chuyển hoặc tháo tay cầm chơi game tại đây trong khi máy đang chạy mà không cần khởi động lại."
+
+msgid "Port %1:"
+msgstr "Cổng %1:"
+
+msgid "Hub port %1:"
+msgstr "Cổng hub %1:"
+
+msgid "USB keyboard"
+msgstr "Bàn phím USB"
+
+msgid "USB mouse"
+msgstr "Chuột USB"
+
+msgid "USB game controller %1"
+msgstr "Tay cầm chơi game USB %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Hub USB 1.1 (4 cổng)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Hub USB 2.0 (4 cổng)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Thiết bị máy chủ %1 (từ menu USB)"
+
+msgid "Motherboard"
+msgstr "Bo mạch chủ"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Bo mạch chủ (bộ điều khiển USB thứ hai)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (card %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (chính xác hơn)"
+
+msgid "Legacy"
+msgstr "Kiểu cũ"
+
+msgid "%1 (not detected)"
+msgstr "%1 (không phát hiện thấy)"
+
+msgid "C/MS synth driver:"
+msgstr "Trình điều khiển bộ tổng hợp âm C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Phần chậm nhất: 3D trên %1, khoảng %2% tốc độ tối đa khi tải nặng nhất."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Dựng 3D của card trên GPU máy chủ (Vulkan), một tùy chọn của card, có thể giúp cải thiện."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "Các chương trình 2D và DOS vẫn có thể chạy ở tốc độ tối đa."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Các chương trình dùng SSE có thể chạy ở khoảng %1%. Các chương trình khác có thể giữ được 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Phần chậm nhất: bộ xử lý, khoảng %1% tốc độ tối đa khi tải nặng nhất."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Các chương trình không dùng hết sức máy vẫn có thể chạy ở 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Một card 3D đã lắp chưa được đo; phần 3D của nó không nằm trong ước tính."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan không hoạt động trên máy tính này; 3D được tính như dựng bằng CPU."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "FPU SoftFloat chậm hơn ước tính này."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Đây là ước tính từ một bài kiểm tra ngắn trên máy tính này vào %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Không ước tính cho các bộ xử lý trước 386."
+
+msgid "This computer's speed could not be measured."
+msgstr "Không thể đo tốc độ của máy tính này."
+
+msgid "%1 FPU"
+msgstr "FPU %1"
+
+msgid "Status: %1"
+msgstr "Trạng thái: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Ảnh đĩa mềm tiếp theo trong danh sách phát"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Ảnh đĩa mềm trước đó trong danh sách phát"
+
+msgid "Next CD image of the playlist"
+msgstr "Ảnh đĩa CD tiếp theo trong danh sách phát"
+
+msgid "Previous CD image of the playlist"
+msgstr "Ảnh đĩa CD trước đó trong danh sách phát"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Ảnh đĩa tháo rời được tiếp theo trong danh sách phát"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Ảnh đĩa tháo rời được trước đó trong danh sách phát"
+
+msgid "Next MO image of the playlist"
+msgstr "Ảnh đĩa MO tiếp theo trong danh sách phát"
+
+msgid "Previous MO image of the playlist"
+msgstr "Ảnh đĩa MO trước đó trong danh sách phát"
+
+msgid "Next tape image of the playlist"
+msgstr "Ảnh băng tiếp theo trong danh sách phát"
+
+msgid "Previous tape image of the playlist"
+msgstr "Ảnh băng trước đó trong danh sách phát"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Ảnh đĩa MD DATA tiếp theo trong danh sách phát"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Ảnh đĩa MD DATA trước đó trong danh sách phát"
+
+msgid "Next cassette image of the playlist"
+msgstr "Ảnh cassette tiếp theo trong danh sách phát"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Ảnh cassette trước đó trong danh sách phát"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Ảnh băng cartridge tiếp theo trong danh sách phát"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Ảnh băng cartridge trước đó trong danh sách phát"
+
+msgid "Status bar"
+msgstr "Thanh trạng thái"
+
+msgid "Dynamic recompiler is active"
+msgstr "Bộ tái biên dịch động đang bật"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Bộ tái biên dịch động đang tắt"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Băng cartridge"
+
+msgid "PC Card slots"
+msgstr "Khe PC Card"
+
+msgid "Board LEDs"
+msgstr "Đèn LED trên bo mạch"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Bo mạch này có %n khe PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n khe trong số đó còn trống cho card USB (theo lần khởi động cuối của máy)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Tắt nhân đôi điểm ảnh và dòng quét"
+
+msgid "Socket %1"
+msgstr "Socket %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (máy chủ sẽ lấy mẫu lại)"

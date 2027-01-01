@@ -544,13 +544,13 @@ msgid "Keyboard:"
 msgstr "Πληκτρολόγιο:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Επανάληψη πλήκτρων:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Αν τα πατημένα πλήκτρα επαναλαμβάνονται όπως τα επαναλαμβάνει το εξομοιωμένο πληκτρολόγιο, σε εξομοιωμένο χρόνο, ή όπως τα στέλνει η επανάληψη πλήκτρων του συστήματος οικοδεσπότη."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Εξομοιωμένο πληκτρολόγιο"
 
 msgid "Keyboard"
 msgstr "Πληκτρολόγιο"
@@ -1204,7 +1204,7 @@ msgid "Internal device"
 msgstr "Εσωτερική συσκευή"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Ποντίκι NEC PC-9872"
 
 msgid "&File"
 msgstr "&Αρχείο"
@@ -3998,154 +3998,154 @@ msgstr ""
 "στο Beige."
 
 msgid "Built-in"
-msgstr ""
+msgstr "Ενσωματωμένη"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Σύνθετη αναζήτηση"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Όνομα ή ψευδώνυμο"
 
 msgid "Name:"
 msgstr "Όνομα:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Chipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Οποιοδήποτε"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Υποστηρίζει τουλάχιστον:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Επιλεγμένο: πρέπει να υπάρχει. Γεμάτο: μπορεί να υπάρχει. Κενό: δεν πρέπει να υπάρχει."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Θύρες PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "Πλευρική επέκταση PCjr"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Τοπικός δίαυλος OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Ενσωματωμένες συσκευές"
 
 msgid "Video"
 msgstr "Βίντεο"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Διαχείριση ενέργειας και APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Εσωτερικές συσκευές"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Ήχος:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Δίκτυο:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Τύπος συστήματος"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Chipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Ενσωματωμένα γραφικά"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Ενσωματωμένος ήχος"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Ενσωματωμένο δίκτυο"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "Ενσωματωμένο SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "Επιλογή"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Μηχανές που βρέθηκαν: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Φόρτωση της λίστας μηχανών..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Σύνθετη αναζήτηση..."
 
 msgid "Disabled"
 msgstr "Απενεργοποιημένο"
@@ -4166,49 +4166,49 @@ msgid "Software-initiated poweroff device (IBM 5140)"
 msgstr "Συσκευή απενεργοποίησης μέσω λογισμικού (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Ακριβές"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Ακρίβεια"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Αυτές οι ρυθμίσεις χρειάζονται μόνο σε λογισμικό που εξαρτάται από πολύ συγκεκριμένη συμπεριφορά του υλικού. Μπορεί να μειώσουν σημαντικά τις επιδόσεις."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Παρακολούθηση δεικτών εντολών και δεδομένων της FPU"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Εκτελεί τους 8088, 8086, V20 και V30 στους παλαιότερους πυρήνες του 86Box αντί για τους XTCE με ακρίβεια κύκλου. Ταχύτερο και λιγότερο ακριβές."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Χρήση των παλαιότερων πυρήνων 8088/8086/V20/V30"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Πώς λειτουργεί ο εξομοιωμένος προγραμματιζόμενος χρονιστής (PIT).\nΟρισμένα προγράμματα διαβάζουν τους μετρητές του για ακριβή χρονισμό.\n\nΑυτόματο: Επιλέγει τον προτεινόμενο τρόπο για την επιλεγμένη μηχανή.\nΑκριβές: Προχωρά τους μετρητές σε κάθε παλμό όπως το πραγματικό τσιπ, αλλά είναι πιο αργό.\nΓρήγορο: Ενημερώνει τους μετρητές μόνο όταν ζητηθεί, κάτι που μπορεί να δημιουργήσει πρόβλημα σε προγράμματα ευαίσθητα στον χρονισμό."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Μεταφράζει τον κώδικα του επισκέπτη σε κώδικα του οικοδεσπότη κατά μπλοκ, αντί να τον διερμηνεύει μία εντολή τη φορά. Πολύ ταχύτερο, και απαραίτητο για τους ταχύτερους επεξεργαστές."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Εκτελεί αυτούς τους επεξεργαστές στον ταχύτερο διερμηνέα του 486 αντί για τον δικό τους, πιο ακριβή. Δεν έχει αποτέλεσμα όσο είναι ενεργός ο δυναμικός αναμεταγλωττιστής."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Εξομοιώνει με ακρίβεια την αριθμητική 80-bit, τη στρογγυλοποίηση και τις εξαιρέσεις της FPU, αντί για την ταχύτερη αλλά λιγότερο ακριβή προσέγγιση 64-bit."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Κρατά ενημερωμένους στον αναμεταγλωττισμένο κώδικα τους δείκτες της τελευταίας εντολής και του τελευταίου τελεστέου της FPU, όπως τους αποθηκεύουν οι FNSTENV και FNSAVE. Τους χρειάζονται ορισμένοι χειριστές εξαιρέσεων της FPU και προγράμματα διάγνωσης."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Κάνει τα σημεία διακοπής που ορίζονται στους καταχωρητές αποσφαλμάτωσης (DR0 έως DR7) να ενεργοποιούνται σε επεξεργαστές 486 και νεότερους. Χρειάζεται μόνο σε προγράμματα αποσφαλμάτωσης και σε λογισμικό που βασίζεται σε αυτούς."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Μη έγκυρη κεφαλίδα εικόνας δίσκου ή μη υποστηριζόμενο μέγεθος τομέα."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Τύπος ταινίας:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4259,7 +4259,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Σειριακή κάρτα"
 
 msgid "USB card"
 msgstr ""
@@ -4271,7 +4271,7 @@ msgid "Unknown"
 msgstr "Άγνωστο"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Προώθηση θυρών…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5287,3 +5287,886 @@ msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] "χωράει %n ακόμη"
 msgstr[1] "χωράνε %n ακόμη"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Αυτό το αρχείο προορίζεται για το \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Αυτό το αρχείο δεν προορίζεται για το \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Εκχωρείται από το PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Δεν ισχύει (PnP ανενεργό)"
+
+msgid "Not applicable (machine group)"
+msgstr "Δεν ισχύει (ομάδα μηχανής)"
+
+msgid "&Key Generator..."
+msgstr "&Δημιουργία κλειδιού..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Προγραμματισμός του τσιπ U9 και του κλειδιού Abyss της κάρτας για έναν σειριακό αριθμό και μια χώρα"
+
+msgid "TouchMaster keys:"
+msgstr "Κλειδιά TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Ιδιότητες σκληρού δίσκου"
+
+msgid "Floppy drive properties"
+msgstr "Ιδιότητες οδηγού δισκέτας"
+
+msgid "CD-ROM drive properties"
+msgstr "Ιδιότητες οδηγού CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Ιδιότητες οδηγού αφαιρούμενων δίσκων"
+
+msgid "Tape drive properties"
+msgstr "Ιδιότητες οδηγού ταινίας"
+
+msgid "Magneto-optical drive properties"
+msgstr "Ιδιότητες μαγνητοοπτικού οδηγού"
+
+msgid "MD DATA drive properties"
+msgstr "Ιδιότητες οδηγού MD DATA"
+
+msgid "&Properties"
+msgstr "&Ιδιότητες"
+
+msgid "&Add…"
+msgstr "&Προσθήκη…"
+
+msgid "&Add"
+msgstr "&Προσθήκη"
+
+msgid "No free channels"
+msgstr "Δεν υπάρχουν ελεύθερα κανάλια"
+
+msgid "No drives"
+msgstr "Δεν υπάρχουν οδηγοί"
+
+msgid "Sparse"
+msgstr "Αραιή"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Άμεση δημιουργία της εικόνας· καταλαμβάνει χώρο στον δίσκο μόνο καθώς γράφονται δεδομένα. Απαιτεί σύστημα αρχείων που υποστηρίζει αραιά αρχεία (sparse)."
+
+msgid "Preallocated"
+msgstr "Προδεσμευμένη"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Δέσμευση όλου του χώρου στον δίσκο τώρα, χωρίς εγγραφή. Όπου το σύστημα αρχείων δεν το επιτρέπει, η εικόνα γεμίζει με μηδενικά."
+
+msgid "Write the whole image with zeros."
+msgstr "Εγγραφή ολόκληρης της εικόνας με μηδενικά."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Εικόνα QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Διαφορική εικόνα QCOW2 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Εικόνα QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Διαφορική εικόνα QCOW2"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Αυτή η εικόνα δεν αποθηκεύει τη γεωμετρία της, οπότε οι κύλινδροι, οι κεφαλές και οι τομείς παραπάνω υπολογίζονται κατά προσέγγιση από το μέγεθός της. Αν ο δίσκος δεν ξεκινά, εισαγάγετε τις τιμές με τις οποίες δημιουργήθηκε."
+
+msgid "Allocation:"
+msgstr "Δέσμευση χώρου:"
+
+msgid "Cluster size:"
+msgstr "Μέγεθος cluster:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Η αρχική εικόνα δεν βρέθηκε"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Η αρχική εικόνα αυτής της εικόνας QCOW2 δεν βρέθηκε:\n%1\n\nΘέλετε να την εντοπίσετε;"
+
+msgid "Select the parent image"
+msgstr "Επιλέξτε την αρχική εικόνα"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Μια διαφορική εικόνα QCOW2 χρειάζεται αρχική εικόνα QCOW2, VHD ή raw."
+
+msgid "Could not change the parent image."
+msgstr "Δεν ήταν δυνατή η αλλαγή της αρχικής εικόνας."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Εντοπίστηκε συσκευή block: %1\nΜέγεθος: %2 MB\nΓεωμετρία (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Εικόνες QCOW2, VHD και raw"
+
+msgid "Unsupported parent image"
+msgstr "Μη υποστηριζόμενη αρχική εικόνα"
+
+msgid "Failed to read the parent image."
+msgstr "Αποτυχία ανάγνωσης της αρχικής εικόνας."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Δεν είναι δυνατή η ανάγνωση της αρχικής εικόνας αυτής της εικόνας δίσκου."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Εικόνες με τομείς των 256 byte προσφέρονται μόνο σε μηχανές PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "Η PC-9801-27 χρησιμοποιεί τομείς των 256 byte για σκληρούς δίσκους SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Η δημιουργία εικόνων σε αυτή τη διασύνδεση χρησιμοποιεί τομείς των 512 byte"
+
+msgid "Sector size:"
+msgstr "Μέγεθος τομέα:"
+
+msgid "Sector size in bytes"
+msgstr "Μέγεθος τομέα σε byte"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (ενσωματωμένο)"
+
+msgid "Onboard %1"
+msgstr "Ενσωματωμένο %1"
+
+msgid "%1: no free channels"
+msgstr "%1: δεν υπάρχουν ελεύθερα κανάλια"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: τα κανάλια %2 χρησιμοποιούνται"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Ενσωματωμένος ελεγκτής"
+
+msgid "Parallel port"
+msgstr "Παράλληλη θύρα"
+
+msgid "No controller"
+msgstr "Χωρίς ελεγκτή"
+
+msgid "Triggers (combined)"
+msgstr "Σκανδάλες (συνδυασμένες)"
+
+msgid "GamePad model"
+msgstr "Μοντέλο GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Οι υποδοχές 3 και 4 συνδέονται αλυσιδωτά πίσω από τις υποδοχές 1 και 2. Ένα GamePad-I δεν μπορεί να δεχτεί αλυσιδωτό χειριστήριο."
+
+msgid "Processors:"
+msgstr "Επεξεργαστές:"
+
+msgid "Removable disk type:"
+msgstr "Τύπος αφαιρούμενου δίσκου:"
+
+msgid "MO type:"
+msgstr "Τύπος MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Κάρτες EGA και VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Νέος πυρήνας (συνιστάται)"
+
+msgid "&Old core"
+msgstr "&Παλιός πυρήνας"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Η αλλαγή ισχύει από την επόμενη ολική επανεκκίνηση. Οι κάρτες που δεν έχουν μεταφερθεί ακόμη στον νέο πυρήνα χρησιμοποιούν πάντα τον παλιό."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Η μεταβλητή περιβάλλοντος %1 έχει οριστεί: χρησιμοποιείται ο παλιός πυρήνας, ό,τι κι αν επιλεγεί εδώ."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Η μεταβλητή περιβάλλοντος %1 έχει οριστεί: χρησιμοποιείται ο νέος πυρήνας, ό,τι κι αν επιλεγεί εδώ."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Το εικονίδιο πιάνου στη γραμμή κατάστασης εμφανίζει τον πίνακα ανά πάσα στιγμή."
+
+msgid "Clear"
+msgstr "Απαλοιφή"
+
+msgid "Icon order"
+msgstr "Σειρά εικονιδίων"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Η σειρά των εικονιδίων κάτω αριστερά στο παράθυρο· από πάνω προς τα κάτω εδώ σημαίνει από αριστερά προς τα δεξιά εκεί. Σύρετε μια ομάδα ή χρησιμοποιήστε τα κουμπιά για να τη μετακινήσετε."
+
+msgid "Move &up"
+msgstr "Μετακίνηση ε&πάνω"
+
+msgid "Move &down"
+msgstr "Μετακίνηση &κάτω"
+
+msgid "De&fault order"
+msgstr "Πρ&οεπιλεγμένη σειρά"
+
+msgid "IDE Conflict"
+msgstr "Διένεξη IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Αυτοί οι ελεγκτές IDE χρειάζονται κανάλια που χρησιμοποιεί ήδη άλλη συσκευή και δεν θα λειτουργήσουν:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Θέλετε να αποθηκεύσετε την προσαρμογή παρ' όλα αυτά;"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Κάρτα γραφικών #3:"
+
+msgid "Video #4:"
+msgstr "Κάρτα γραφικών #4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Κάρτα επιτάχυνσης παραθύρων PC-98"
+
+msgid "unlimited read"
+msgstr "απεριόριστη ανάγνωση"
+
+msgid "read"
+msgstr "ανάγνωση"
+
+msgid "%1x read"
+msgstr "ανάγνωση %1x"
+
+msgid "Model: %1"
+msgstr "Μοντέλο: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Προσθήκη νέου οδηγού δισκέτας"
+
+msgid "Media"
+msgstr "Μέσο"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Προσθήκη νέου οδηγού CD-ROM"
+
+msgid "Data file: %1"
+msgstr "Αρχείο δεδομένων: %1"
+
+msgid "Parent: %1"
+msgstr "Αρχική εικόνα: %1"
+
+msgid "Host disk"
+msgstr "Δίσκος οικοδεσπότη"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Διαδρομή αρχείου: %1"
+
+msgid "Speed: %1"
+msgstr "Ταχύτητα: %1"
+
+msgid "Image format: %1"
+msgstr "Τύπος εικόνας: %1"
+
+msgid "Size"
+msgstr "Μέγεθος"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Ασφαλείς εγγραφές (QCOW2): τήρηση σειράς για κάθε εγγραφή στον δίσκο οικοδεσπότη· πιο αργό"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Διατηρεί την εικόνα συνεπή αν το σύστημα οικοδεσπότη καταρρεύσει ή χάσει την τροφοδοσία, και κάνει τις εκκενώσεις της cache του επισκέπτη να περιμένουν μέχρι τα δεδομένα του να βρίσκονται στον δίσκο οικοδεσπότη."
+
+msgid "&Add new…"
+msgstr "Προσθήκη &νέου…"
+
+msgid "Add &existing…"
+msgstr "Προσθήκη &υπάρχοντος…"
+
+msgid "GamePad configuration"
+msgstr "Ρύθμιση GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Το GamePad-I στην υποδοχή %1 δεν μπορεί να δεχτεί αλυσιδωτό χειριστήριο. Το χειριστήριο στην υποδοχή %2 δεν θα είναι διαθέσιμο."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "Επεξεργαστές στον ίδιο πυρήνα του οικοδεσπότη (αργό)"
+
+msgid "Separate threads, in turns"
+msgstr "Ξεχωριστά νήματα, εκ περιτροπής"
+
+msgid "At the same time, barrier every period"
+msgstr "Ταυτόχρονα, με φράγμα σε κάθε περίοδο"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "Επεξεργαστές σε πολλούς πυρήνες του οικοδεσπότη (80 µs - γρήγορο)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "Επεξεργαστές σε πολλούς πυρήνες του οικοδεσπότη (160 µs - ταχύτερο)"
+
+msgid " per hour"
+msgstr " ανά ώρα"
+
+msgid "Underclocked"
+msgstr "Υποχρονισμένος"
+
+msgid "Overclocked"
+msgstr "Υπερχρονισμένος"
+
+msgid "Engineering Sample"
+msgstr "Δείγμα μηχανικής"
+
+msgid "Custom BIOS:"
+msgstr "Προσαρμοσμένο BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Κανένα (το BIOS της ίδιας της μητρικής)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Ένα αρχείο εικόνας BIOS που χρησιμοποιείται αντί για το BIOS της μητρικής από την επόμενη ολική επανεκκίνηση. Το σύνολο των ROM δεν αλλάζει."
+
+msgid "Browse..."
+msgstr "Αναζήτηση..."
+
+msgid "Choose a BIOS image"
+msgstr "Επιλέξτε εικόνα BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Εικόνες BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Όλα τα αρχεία (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (προεπιλογή)· με επιλογή από την Προσαρμογή: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Προσαρμοσμένο αρχείο %1 (της μητρικής: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Δεν είναι δυνατή η ανάγνωση του αρχείου: θα χρησιμοποιηθεί το BIOS της μητρικής."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Το αρχείο πρέπει να έχει μέγεθος από 1 byte έως 1 MB: θα χρησιμοποιηθεί το BIOS της μητρικής."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Το μέγεθος του BIOS της μητρικής δεν είναι γνωστό."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, όσο το μέγεθος του BIOS της μητρικής."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, μικρότερο από το BIOS των %2 της μητρικής: επαναλαμβάνεται ώστε να γεμίσει την περιοχή του BIOS. Ίσως δεν είναι BIOS για αυτή τη μητρική."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, μεγαλύτερο από το BIOS των %2 της μητρικής: η περιοχή του BIOS μεγαλώνει σε %3. Ίσως δεν είναι BIOS για αυτή τη μητρική."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Αναφέρονται από το chipset· τα περιεχόμενα της μνήμης δεν αλλάζουν."
+
+msgid "Correctable error rate:"
+msgstr "Ρυθμός διορθώσιμων σφαλμάτων:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Οι μητρικές με περισσότερες από μία υποδοχές επεξεργαστή μπορούν να λειτουργήσουν με δύο ή περισσότερους επεξεργαστές Intel Pentium, Pentium MMX ή της οικογένειας P6, έως το πλήθος που δέχεται η μητρική. Οι περισσότεροι επεξεργαστές απαιτούν τον δυναμικό αναμεταγλωττιστή· σε έναν πυρήνα του οικοδεσπότη καθένας τρέχει περίπου στο 1/N της ταχύτητας του ενός."
+
+msgid "Processor threads:"
+msgstr "Νήματα επεξεργαστών:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Πώς εκτελούνται οι επεξεργαστές στο σύστημα οικοδεσπότη. Ίδιος πυρήνας: εκτελούνται εκ περιτροπής σε έναν πυρήνα (ο πιο δοκιμασμένος τρόπος, και οι εκτελέσεις επαναλαμβάνονται ακριβώς). Πολλοί πυρήνες: εκτελούνται όλοι ταυτόχρονα, καθένας σε δικό του πυρήνα, πολύ ταχύτερα· κάποιος μπορεί να προηγείται έως 80 µs ή 160 µs από τους άλλους πριν περιμένει. Τα 160 µs είναι το ταχύτερο, τα 80 µs κρατούν τα ρολόγια των επεξεργαστών πιο κοντά."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Σφάλμα 81 του Pentium: η LOCK CMPXCHG8B με τελεστέο καταχωρητή κολλάει τη μηχανή μέχρι να γίνει επανεκκίνηση, εκτός αν το λειτουργικό σύστημα το παρακάμπτει"
+
+msgid "Pentium F00F erratum"
+msgstr "Σφάλμα F00F του Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Ο συνεπεξεργαστής κινητής υποδιαστολής Weitek στην υποδοχή δίπλα στον 386DX, αντιστοιχισμένος στη μνήμη στη διεύθυνση C0000000h· τα προγράμματα τον χρησιμοποιούν μαζί με έναν 387 ή αντί για αυτόν"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Συνεπεξεργαστής Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Ώρα && ημερομηνία"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Γραμμή: καλεί το %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Γραμμή: καλεί τον υπολογιστή TCP/IP που πληκτρολογεί ο επισκέπτης ως αριθμό"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Γραμμή: τηλεφωνικό δίκτυο (Beige ISP) στο %1"
+
+msgid "number %1"
+msgstr "αριθμός %1"
+
+msgid "the exchange gives the number"
+msgstr "το τηλεφωνικό κέντρο δίνει τον αριθμό"
+
+msgid "Line: not connected"
+msgstr "Γραμμή: χωρίς σύνδεση"
+
+msgid "reports %1 bps"
+msgstr "αναφέρει %1 bps"
+
+msgid "speaker on"
+msgstr "ηχείο ενεργό"
+
+msgid "speaker off"
+msgstr "ηχείο ανενεργό"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Μόντεμ σε θύρες COM (εξωτερικά μόντεμ)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Εσωτερικό μόντεμ (κάρτα ISA)"
+
+msgid "Now"
+msgstr "Τώρα"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Κανένα (η COM%1 είναι απενεργοποιημένη στις Θύρες)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (άλλη συσκευή, επιλεγμένη στις Θύρες)"
+
+msgid "on hook"
+msgstr "κλειστή γραμμή"
+
+msgid "dialling, ringing or training"
+msgstr "κλήση, κουδούνισμα ή διαπραγμάτευση"
+
+msgid "online (carrier up)"
+msgstr "συνδεδεμένο (με φέρον σήμα)"
+
+msgid "in a voice call"
+msgstr "σε φωνητική κλήση"
+
+msgid "the handset's call"
+msgstr "κλήση του ακουστικού"
+
+msgid "unknown"
+msgstr "άγνωστο"
+
+msgid "line to %1:%2"
+msgstr "γραμμή προς %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "γραμμή προς όποιον υπολογιστή TCP/IP κληθεί"
+
+msgid "telephone network, number %1"
+msgstr "τηλεφωνικό δίκτυο, αριθμός %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "τηλεφωνικό δίκτυο, χωρίς εγγραφή (εκτελείται το Beige ISP στο %1;)"
+
+msgid "no line"
+msgstr "χωρίς γραμμή"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Δεν λειτουργεί κανένα μόντεμ (η μηχανή είναι κλειστή ή δεν έχει)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Προσαρμοσμένο υποδίκτυο /24 για αυτόν τον προσαρμογέα SLiRP· εδώ ορίζονται μόνο οι τρεις πρώτες οκτάδες. Αφήστε το κενό για την προεπιλογή."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Όταν είναι επιλεγμένο το \"Κανένα\", η κάρτα δικτύου δεν θα χρησιμοποιείται."
+
+msgid "Select TFTP folder"
+msgstr "Επιλέξτε φάκελο TFTP"
+
+msgid "Select boot file"
+msgstr "Επιλέξτε αρχείο εκκίνησης"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Δεν επιτρέπονται τα προθέματα loopback (127.0.0.0/8), κλάσης D/E (224.0.0.0/3) και αυτού του δικτύου (0.0.0.0/24)."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Αυτό το πρόθεμα είναι εκτός των ιδιωτικών περιοχών (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Η πρόσβαση στο διαδίκτυο ενδέχεται να επηρεαστεί."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Λήψη IPv4 και ARP ως 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Υποδίκτυο:"
+
+msgid "TFTP folder:"
+msgstr "Φάκελος TFTP:"
+
+msgid "Boot file:"
+msgstr "Αρχείο εκκίνησης:"
+
+msgid "Card %1:"
+msgstr "Κάρτα %1:"
+
+msgid "Devices"
+msgstr "Συσκευές"
+
+msgid "Memory expansion cards"
+msgstr "Κάρτες επέκτασης μνήμης"
+
+msgid "ROM cards"
+msgstr "Κάρτες ROM"
+
+msgid "Video capture card:"
+msgstr "Κάρτα λήψης βίντεο:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: ο δείκτης του επισκέπτη ακολουθεί τον δείκτη του οικοδεσπότη χωρίς να τον δεσμεύει, το πρόχειρο και τα αρχεία είναι κοινόχρηστα, και μπορείτε να σύρετε αρχεία μέσα και έξω. Εγκαταστήστε τον agent στον επισκέπτη από τα Εργαλεία > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "I/O Arcade"
+
+msgid "Capture"
+msgstr "Λήψη"
+
+msgid "Group"
+msgstr "Ομάδα"
+
+msgid "Location"
+msgstr "Θέση"
+
+msgid "Name"
+msgstr "Όνομα"
+
+msgid "ROM images"
+msgstr "Εικόνες ROM"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Έως τέσσερις κάρτες· το πόσες υποδοχές PCI έχει ελεύθερες αυτή η μητρική θα γίνει γνωστό αφού εκτελεστεί η μηχανή μία φορά."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Η κάρτα ελεγκτή USB είναι κάρτα PCI, και αυτή η μηχανή δεν έχει υποδοχή PCI. Επιλέξτε μηχανή με υποδοχές PCI στη σελίδα Σύστημα για να τοποθετήσετε μία."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Αυτή η έκδοση (build) δεν διαθέτει διέλευση USB (passthrough), οπότε δεν μπορούν να συνδεθούν συσκευές του οικοδεσπότη."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Η κάρτα USB 1.1 (UHCI) δέχεται συσκευές πλήρους και χαμηλής ταχύτητας· η κάρτα USB 2.0 (EHCI με συνοδευτικό UHCI) δέχεται όλες. Και οι δύο έχουν δύο θύρες. Οι συσκευές USB του οικοδεσπότη συνδέονται από το μενού USB· μια συσκευή που συνδέεται στην εικονική μηχανή αποσυνδέεται από τον οικοδεσπότη."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Η κάρτα λήψης βίντεο είναι κάρτα PCI ή ISA 16-bit, και αυτή η μηχανή δεν έχει καμία από τις δύο υποδοχές."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Ένα τσιπ λήψης τηλεόρασης Brooktree Bt848/849 ή Conexant Fusion 878A, όπως στις κάρτες Hauppauge WinTV και ATI TV Wonder, χωρίς δέκτη. Με την Προσαρμογή επιλέγετε τι βλέπει η είσοδος βίντεο: χρωματικές μπάρες ή ένα αρχείο raw YUYV."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Κάρτα I/O funworld Photo Play / I.G.O. (8255): έξι είσοδοι κερμάτων, τέσσερις χαρτονομισμάτων και τα δύο κουμπιά της πόρτας. Η Προσαρμογή ορίζει τη διεύθυνση I/O."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Κάρτα I/O Merit Megatouch XL (CRT-500 Zeus): τέσσερις είσοδοι κερμάτων, Operator Setup, Calibrate, το κλειδί ασφαλείας, ο codec CS4231A και το παράθυρο ROM U12. Με την Προσαρμογή επιλέγετε το dump του κλειδιού, τη ROM της κάρτας, τη RAM με μπαταρία και τους διακόπτες DIP."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Κάρτα I/O Merit Megatouch MAXX (Millennium): τέσσερις είσοδοι κερμάτων, Operator Setup, Calibrate, το κλειδί ασφαλείας και οι υποδοχές PC Card. Με την Προσαρμογή επιλέγετε το dump του κλειδιού και τους διακόπτες DIP."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Κάρτα I/O Midway Dolphin (TouchMaster II), ISA στη D0000h, IRQ 5: τρεις είσοδοι κερμάτων, TEST, Calibrate, και τα τσιπ ασφαλείας U9 και Abyss (διατηρούνται ως dolphin_u9.nvr / dolphin_abyss.nvr· κενά όταν λείπουν). Η Προσαρμογή ορίζει τους διακόπτες DIP και αν είναι τοποθετημένο το κλειδί Abyss."
+
+msgid "No arcade I/O board."
+msgstr "Καμία κάρτα I/O arcade."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Οι κάρτες I/O arcade είναι κάρτες ISA, και αυτή η μηχανή δεν έχει υποδοχή ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Επιλέξτε μηχανή με υποδοχές ISA στη σελίδα Σύστημα για να τοποθετήσετε μία."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Η Προσαρμογή δεν είναι διαθέσιμη επειδή δεν έχει τοποθετηθεί κάρτα."
+
+msgid "Select a board above, then configure it."
+msgstr "Επιλέξτε μια κάρτα παραπάνω και μετά προσαρμόστε την."
+
+msgid "This board has no settings to configure."
+msgstr "Αυτή η κάρτα δεν έχει ρυθμίσεις για προσαρμογή."
+
+msgid "Configure the %1."
+msgstr "Προσαρμογή: %1."
+
+msgid "Unknown device"
+msgstr "Άγνωστη συσκευή"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Η κάρτα ISA στην οποία ένα κερματοδόχο μηχάνημα συνδέει τους μηχανισμούς κερμάτων και τα κουμπιά χειριστή. Μια μηχανή έχει το πολύ μία. Όταν είναι τοποθετημένη, τα χειριστήριά της εμφανίζονται στη γραμμή εργαλείων και στο μενού I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Κάρτα I/O arcade:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Ένα εσωτερικό μόντεμ σε κάρτα ISA: δική του θύρα COM, Plug and Play ή ρυθμισμένη με βραχυκυκλωτήρες στη διεύθυνση μιας θύρας COM."
+
+msgid "Internal modem:"
+msgstr "Εσωτερικό μόντεμ:"
+
+msgid "USB controller:"
+msgstr "Ελεγκτής USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Ενσωμάτωση ποντικιού χωρίς δέσμευση και κοινόχρηστο πρόχειρο, με τον agent Beige Guest Tools να εκτελείται στον επισκέπτη"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Δεν βρέθηκαν συσκευές. Βεβαιωθείτε ότι το VT-d ή το IOMMU είναι ενεργοποιημένο στο σύστημά σας."
+
+msgid "Custom ROM:"
+msgstr "Προσαρμοσμένη ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Προσθήκη νέου μαγνητοοπτικού οδηγού"
+
+msgid "Add a new removable disk drive"
+msgstr "Προσθήκη νέου οδηγού αφαιρούμενων δίσκων"
+
+msgid "Add a new tape drive"
+msgstr "Προσθήκη νέου οδηγού ταινίας"
+
+msgid "Add a new MD DATA drive"
+msgstr "Προσθήκη νέου οδηγού MD DATA"
+
+msgid "MD DATA drives"
+msgstr "Οδηγοί MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Ένας ελεγκτής PC Card (PCMCIA) συμβατός με τον Intel 82365SL, όπως σε φορητούς υπολογιστές και σε κάρτες προσαρμογής PC Card:\nο Cirrus Logic CL-PD6722, κάρτα ISA στις θύρες 3E0h-3E1h με δύο υποδοχές, ή\nο Intel 82092AA, κάρτα PCI με δύο ή τέσσερις υποδοχές, ή\nο Cirrus Logic CL-PD6729, κάρτα PCI με δύο υποδοχές, ή\nο Vadem VG-469, κάρτα ISA στις θύρες 3E0h-3E1h ή 3E2h-3E3h με δύο υποδοχές.\nΤους εντοπίζουν τα Card Services και Socket Services του DOS, τα Windows 95/98 και το Linux (i82365, i82092)."
+
+msgid "PC Card controller:"
+msgstr "Ελεγκτής PC Card:"
+
+msgid "Card:"
+msgstr "Κάρτα:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Οι ελεγκτές PC Card είναι κάρτες ISA και PCI, και αυτή η μηχανή δεν έχει καμία από τις δύο υποδοχές."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Επιλέξτε μηχανή με υποδοχές ISA ή PCI στη σελίδα Σύστημα για να τοποθετήσετε έναν."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Αυτός ο ελεγκτής PC Card είναι κάρτα PCI, και αυτή η μηχανή δεν έχει υποδοχή PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Αυτός ο ελεγκτής PC Card είναι κάρτα ISA, και αυτή η μηχανή δεν έχει υποδοχή ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Επιλέξτε άλλον ελεγκτή παραπάνω ή άλλη μηχανή στη σελίδα Σύστημα."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Οι υποδοχές δεν είναι διαθέσιμες όσο δεν έχει τοποθετηθεί ελεγκτής."
+
+msgid "Choose one above to fit it."
+msgstr "Επιλέξτε έναν παραπάνω για να τον τοποθετήσετε."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Η Προσαρμογή δεν είναι διαθέσιμη επειδή η υποδοχή είναι κενή.\nΕπιλέξτε πρώτα μια κάρτα."
+
+msgid "This card has no settings to configure."
+msgstr "Αυτή η κάρτα δεν έχει ρυθμίσεις για προσαρμογή."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Ρυθμίζεται στην κατηγορία Μόντεμ (Προσαρμογή)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Τα χειριστήρια παιχνιδιών μπορούν επίσης να συνδεθούν, να μετακινηθούν ή να αφαιρεθούν εδώ κατά τη λειτουργία, χωρίς επανεκκίνηση."
+
+msgid "Port %1:"
+msgstr "Θύρα %1:"
+
+msgid "Hub port %1:"
+msgstr "Θύρα %1 διανομέα:"
+
+msgid "USB keyboard"
+msgstr "Πληκτρολόγιο USB"
+
+msgid "USB mouse"
+msgstr "Ποντίκι USB"
+
+msgid "USB game controller %1"
+msgstr "Χειριστήριο παιχνιδιών USB %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Διανομέας USB 1.1 (4 θύρες)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Διανομέας USB 2.0 (4 θύρες)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Συσκευή οικοδεσπότη %1 (από το μενού USB)"
+
+msgid "Motherboard"
+msgstr "Μητρική πλακέτα"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Μητρική πλακέτα (δεύτερος ελεγκτής USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (κάρτα %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (πιο ακριβές)"
+
+msgid "Legacy"
+msgstr "Παλαιότερο"
+
+msgid "%1 (not detected)"
+msgstr "%1 (δεν εντοπίστηκε)"
+
+msgid "C/MS synth driver:"
+msgstr "Οδηγός συνθεσάιζερ C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Πιο αργό τμήμα: τα 3D στην %1, περίπου %2% της πλήρους ταχύτητας υπό πλήρες φορτίο."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Η σχεδίαση των 3D στη GPU του οικοδεσπότη (Vulkan), μια επιλογή της κάρτας, αναμένεται να βοηθήσει."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "Τα προγράμματα 2D και DOS μπορεί να τρέχουν και πάλι σε πλήρη ταχύτητα."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Τα προγράμματα που χρησιμοποιούν SSE μπορεί να τρέχουν περίπου στο %1%. Τα υπόλοιπα αναμένεται να διατηρούν το 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Πιο αργό τμήμα: ο επεξεργαστής, περίπου %1% της πλήρους ταχύτητας υπό πλήρες φορτίο."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Τα προγράμματα που δεν φορτώνουν πλήρως τη μηχανή μπορούν και πάλι να τρέχουν στο 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Μια τοποθετημένη κάρτα 3D δεν έχει μετρηθεί· τα 3D της δεν περιλαμβάνονται στην εκτίμηση."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Το Vulkan δεν λειτούργησε σε αυτόν τον υπολογιστή· θεωρείται ότι τα 3D σχεδιάζονται από τον επεξεργαστή."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "Η FPU SoftFloat είναι πιο αργή από αυτή την εκτίμηση."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Πρόκειται για εκτίμηση από σύντομη δοκιμή αυτού του υπολογιστή στις %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Δεν γίνεται εκτίμηση για επεξεργαστές πριν από τον 386."
+
+msgid "This computer's speed could not be measured."
+msgstr "Δεν ήταν δυνατή η μέτρηση της ταχύτητας αυτού του υπολογιστή."
+
+msgid "%1 FPU"
+msgstr "FPU %1"
+
+msgid "Status: %1"
+msgstr "Κατάσταση: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Επόμενη εικόνα δισκέτας της λίστας αναπαραγωγής"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Προηγούμενη εικόνα δισκέτας της λίστας αναπαραγωγής"
+
+msgid "Next CD image of the playlist"
+msgstr "Επόμενη εικόνα CD της λίστας αναπαραγωγής"
+
+msgid "Previous CD image of the playlist"
+msgstr "Προηγούμενη εικόνα CD της λίστας αναπαραγωγής"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Επόμενη εικόνα αφαιρούμενου δίσκου της λίστας αναπαραγωγής"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Προηγούμενη εικόνα αφαιρούμενου δίσκου της λίστας αναπαραγωγής"
+
+msgid "Next MO image of the playlist"
+msgstr "Επόμενη εικόνα MO της λίστας αναπαραγωγής"
+
+msgid "Previous MO image of the playlist"
+msgstr "Προηγούμενη εικόνα MO της λίστας αναπαραγωγής"
+
+msgid "Next tape image of the playlist"
+msgstr "Επόμενη εικόνα ταινίας της λίστας αναπαραγωγής"
+
+msgid "Previous tape image of the playlist"
+msgstr "Προηγούμενη εικόνα ταινίας της λίστας αναπαραγωγής"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Επόμενη εικόνα MD DATA της λίστας αναπαραγωγής"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Προηγούμενη εικόνα MD DATA της λίστας αναπαραγωγής"
+
+msgid "Next cassette image of the playlist"
+msgstr "Επόμενη εικόνα κασέτας της λίστας αναπαραγωγής"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Προηγούμενη εικόνα κασέτας της λίστας αναπαραγωγής"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Επόμενη εικόνα κασέτας δεδομένων της λίστας αναπαραγωγής"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Προηγούμενη εικόνα κασέτας δεδομένων της λίστας αναπαραγωγής"
+
+msgid "Status bar"
+msgstr "Γραμμή κατάστασης"
+
+msgid "Dynamic recompiler is active"
+msgstr "Ο δυναμικός αναμεταγλωττιστής είναι ενεργός"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Ο δυναμικός αναμεταγλωττιστής είναι ανενεργός"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Κασέτες δεδομένων"
+
+msgid "PC Card slots"
+msgstr "Υποδοχές PC Card"
+
+msgid "Board LEDs"
+msgstr "LED μητρικής πλακέτας"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Αυτή η μητρική πλακέτα έχει %n υποδοχή PCI"
+msgstr[1] "Αυτή η μητρική πλακέτα έχει %n υποδοχές PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "από τις οποίες %n ελεύθερη για κάρτες USB (κατά την τελευταία εκκίνηση της μηχανής)."
+msgstr[1] "από τις οποίες %n ελεύθερες για κάρτες USB (κατά την τελευταία εκκίνηση της μηχανής)."
+
+msgid "Socket %1"
+msgstr "Υποδοχή %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (με επαναδειγματοληψία από τον οικοδεσπότη)"

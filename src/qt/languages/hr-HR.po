@@ -456,34 +456,34 @@ msgid "Memory:"
 msgstr "Memorija:"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "Sinkroniziraj sa satom nositelja"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "Vremenska zona:"
 
 msgid "Local"
-msgstr ""
+msgstr "Lokalno"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "Datum:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "Kao na nositelju"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "Pomakni godinu za:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(trenutno %1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "Uvijek koristi godinu:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "Ne sinkroniziraj datum"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "Koristi interpretator za 486 i za procesore 286 i 386"
@@ -498,7 +498,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "Povezivanje blokova u dinamičkom rekompilatoru"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "Registri za otklanjanje pogrešaka na procesorima 486 i novijima"
 
 msgid "CPU frame size"
 msgstr "Veličina blokova procesora"
@@ -543,13 +543,13 @@ msgid "Keyboard:"
 msgstr "Tipkovinca:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Ponavljanje tipki:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Ponavljaju li se zadržane tipke onako kako ih ponavlja emulirana tipkovnica, prema emuliranom vremenu, ili onako kako ih šalje ponavljanje tipki nositelja."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Emulirana tipkovnica"
 
 msgid "Keyboard"
 msgstr "Tipkovnica"
@@ -705,10 +705,10 @@ msgid "Cassette"
 msgstr "Audio kaseta"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "Turbo IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "Uklanja ograničenje brzine načina prijenosa IDE. Vremena tvrdih diskova i CD-ROM pogona i dalje vrijede."
 
 msgid "Hard disks:"
 msgstr "Tvrdi diskovi:"
@@ -1200,7 +1200,7 @@ msgid "Internal device"
 msgstr "Uunutarnji uređaj"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Miš NEC PC-9872"
 
 msgid "&File"
 msgstr "&Datoteka"
@@ -1251,7 +1251,7 @@ msgid "%1 Device Configuration"
 msgstr "Konfiguracija uređaja %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Napredno"
 
 msgid "Compatibility"
 msgstr ""
@@ -3915,217 +3915,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Ugrađeni"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Napredno pretraživanje"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Naziv ili alias"
 
 msgid "Name:"
 msgstr "Naziv:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Čipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Bilo koji"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Podržava najmanje:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Kvačica: mora imati. Ispunjeno: može imati. Prazno: ne smije imati."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bitna)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bitna)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Priključci PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Lokalna sabirnica OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Uređaji na ploči"
 
 msgid "Video"
 msgstr "Video"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Upravljanje napajanjem i APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Unutarnji uređaji"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Zvuk:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Mreža:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Tip sistema"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Čipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Video na ploči"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Zvuk na ploči"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Mreža na ploči"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI na ploči"
 
 msgid "Select"
-msgstr ""
+msgstr "Odaberi"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Pronađeno sistema: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Učitavanje popisa sistema..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Napredno pretraživanje..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Isključeno"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Neograničeni kapacitet"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Brzina CD-a:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Brzina DVD-a:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Brzina HD/BD-a:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Uređaj za programsko isključivanje napajanja (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Precizni"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Preciznost"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Ove su opcije potrebne samo programima koji ovise o vrlo specifičnom ponašanju hardvera. Mogu znatno smanjiti performanse."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Prati pokazivače naredbi i podataka FPU-a"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Pokreće 8088, 8086, V20 i V30 na starijim jezgrama programa 86Box umjesto na jezgrama XTCE, točnima u svakom ciklusu. Brže i manje precizno."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Koristi stare jezgre za 8088/8086/V20/V30"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Kako radi emulirani programabilni intervalni tajmer (PIT).\nNeki programi čitaju njegove brojače radi preciznog mjerenja vremena.\n\nAuto: odabire preporučeni način za odabrani sistem.\nPrecizni: pomiče brojače na svaki otkucaj kao pravi čip, ali je sporiji.\nBrzi: ažurira brojače samo na zahtjev, što može poremetiti programe osjetljive na vrijeme."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Prevodi kod gosta u kod nositelja u blokovima umjesto da ga interpretira naredbu po naredbu. Mnogo je brže i nužno za najbrže procesore."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Pokreće ove procesore na bržem interpretatoru za 486 umjesto na njihovom vlastitom, preciznijem. Nema učinka dok je dinamički rekompilator uključen."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Točno emulira 80-bitnu aritmetiku, zaokruživanje i iznimke FPU-a umjesto brže, ali manje precizne 64-bitne aproksimacije."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "U rekompiliranom kodu održava ažurnima pokazivače na zadnju naredbu i operand FPU-a, koje spremaju FNSTENV i FNSAVE. Trebaju ih neki programi za obradu iznimki FPU-a i dijagnostički programi."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Prijelomne točke postavljene u registrima za otklanjanje pogrešaka (DR0 do DR7) aktiviraju se na procesorima 486 i novijima. Potrebno samo programima za otklanjanje pogrešaka i programima koji se na njih oslanjaju."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Nevažeće zaglavlje slike diska ili nepodržana veličina sektora."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Tip tračnog pogona:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4176,7 +4176,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Serijska kartica"
 
 msgid "USB card"
 msgstr ""
@@ -4188,7 +4188,7 @@ msgid "Unknown"
 msgstr "Nepoznato"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Prosljeđivanje portova…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5209,3 +5209,891 @@ msgid_plural "%n more fit"
 msgstr[0] "stane još %n"
 msgstr[1] "stanu još %n"
 msgstr[2] "stane još %n"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Ova je datoteka za \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Ova datoteka nije za \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Dodjeljuje PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Nije primjenjivo (PnP isključen)"
+
+msgid "Not applicable (machine group)"
+msgstr "Nije primjenjivo (grupa sistema)"
+
+msgid "&Key Generator..."
+msgstr "&Generator ključeva..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Programiraj čip U9 ploče i ključ Abyss za serijski broj i državu"
+
+msgid "TouchMaster keys:"
+msgstr "Ključevi TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Svojstva tvrdog diska"
+
+msgid "Floppy drive properties"
+msgstr "Svojstva disketnog pogona"
+
+msgid "CD-ROM drive properties"
+msgstr "Svojstva CD-ROM pogona"
+
+msgid "Removable disk drive properties"
+msgstr "Svojstva pogona izmjenjivog diska"
+
+msgid "Tape drive properties"
+msgstr "Svojstva tračnog pogona"
+
+msgid "Magneto-optical drive properties"
+msgstr "Svojstva magnetooptičkog pogona"
+
+msgid "MD DATA drive properties"
+msgstr "Svojstva MD DATA pogona"
+
+msgid "&Properties"
+msgstr "&Svojstva"
+
+msgid "&Add…"
+msgstr "&Dodaj…"
+
+msgid "&Add"
+msgstr "&Dodaj"
+
+msgid "No free channels"
+msgstr "Nema slobodnih kanala"
+
+msgid "No drives"
+msgstr "Nema pogona"
+
+msgid "Sparse"
+msgstr "Rijetka"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Stvori sliku odmah; prostor na disku zauzima se tek kako se podaci zapisuju. Potreban je datotečni sustav koji podržava rijetke datoteke."
+
+msgid "Preallocated"
+msgstr "Unaprijed dodijeljena"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Odmah rezerviraj sav prostor na disku bez zapisivanja. Ako datotečni sustav to ne može, slika se ispunjava nulama."
+
+msgid "Write the whole image with zeros."
+msgstr "Cijelu sliku ispuni nulama."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Slika QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Diferencijalna slika QCOW2 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Slika QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Diferencijalna slika QCOW2"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Ova slika ne sadrži svoju geometriju, pa su gore navedeni cilindri, glave i sektori pretpostavka na temelju veličine. Ako se disk ne pokrene, unesite vrijednosti s kojima je stvoren."
+
+msgid "Allocation:"
+msgstr "Dodjela prostora:"
+
+msgid "Cluster size:"
+msgstr "Veličina klastera:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Matična slika nije pronađena"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Matična slika ove slike QCOW2 nije pronađena:\n%1\n\nŽelite li je pronaći?"
+
+msgid "Select the parent image"
+msgstr "Odaberite matičnu sliku"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Diferencijalna slika QCOW2 treba matičnu sliku QCOW2, VHD ili RAW."
+
+msgid "Could not change the parent image."
+msgstr "Nije bilo moguće promijeniti matičnu sliku."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Otkriven blokovni uređaj: %1\nVeličina: %2 MB\nGeometrija (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Slike QCOW2, VHD i RAW"
+
+msgid "Unsupported parent image"
+msgstr "Nepodržana matična slika"
+
+msgid "Failed to read the parent image."
+msgstr "Čitanje matične slike nije uspjelo."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Nije moguće pročitati matičnu sliku ove slike diska."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Slike sa sektorima od 256 bajtova nude se samo na sistemima PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 koristi sektore od 256 bajtova za tvrde diskove SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Slike se na ovom sučelju stvaraju sa sektorima od 512 bajtova"
+
+msgid "Sector size:"
+msgstr "Veličina sektora:"
+
+msgid "Sector size in bytes"
+msgstr "Veličina sektora u bajtovima"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (na ploči)"
+
+msgid "Onboard %1"
+msgstr "%1 na ploči"
+
+msgid "%1: no free channels"
+msgstr "%1: nema slobodnih kanala"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: zauzeti kanali %2"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Kontroler na ploči"
+
+msgid "Parallel port"
+msgstr "Paralelna vrata"
+
+msgid "No controller"
+msgstr "Bez kontrolera"
+
+msgid "Triggers (combined)"
+msgstr "Okidači (kombinirano)"
+
+msgid "GamePad model"
+msgstr "Model GamePada"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Utori 3 i 4 ulančani su iza utora 1 i 2. Na GamePad-I ne može se priključiti ulančani kontroler."
+
+msgid "Processors:"
+msgstr "Procesori:"
+
+msgid "Removable disk type:"
+msgstr "Tip izmjenjivog diska:"
+
+msgid "MO type:"
+msgstr "Tip MO diska:"
+
+msgid "EGA and VGA cards"
+msgstr "Kartice EGA i VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Nova jezgra (preporučeno)"
+
+msgid "&Old core"
+msgstr "&Stara jezgra"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Promjena se primjenjuje pri sljedećem ponovnom pokretanju sistema. Kartice koje još nisu prebačene na novu jezgru uvijek koriste staru."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Postavljena je varijabla okruženja %1: bez obzira na odabir ovdje koristi se stara jezgra."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Postavljena je varijabla okruženja %1: bez obzira na odabir ovdje koristi se nova jezgra."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Ikona klavira u statusnom retku prikazuje ploču u bilo kojem trenutku."
+
+msgid "Clear"
+msgstr "Očisti"
+
+msgid "Icon order"
+msgstr "Redoslijed ikona"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Redoslijed ikona u donjem lijevom kutu prozora: odozgo prema dolje ovdje odgovara slijeva nadesno ondje. Povucite grupu ili je premjestite gumbima."
+
+msgid "Move &up"
+msgstr "Pomakni &gore"
+
+msgid "Move &down"
+msgstr "Pomakni &dolje"
+
+msgid "De&fault order"
+msgstr "&Zadani redoslijed"
+
+msgid "IDE Conflict"
+msgstr "Sukob IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Ovi kontroleri IDE trebaju kanale koje već ima neki drugi uređaj i neće raditi:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Želite li ipak spremiti konfiguraciju?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Video br. 3:"
+
+msgid "Video #4:"
+msgstr "Video br. 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Kartica za ubrzanje prozora PC-98"
+
+msgid "unlimited read"
+msgstr "neograničeno čitanje"
+
+msgid "read"
+msgstr "čitanje"
+
+msgid "%1x read"
+msgstr "čitanje %1x"
+
+msgid "Model: %1"
+msgstr "Model: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Dodaj novi disketni pogon"
+
+msgid "Media"
+msgstr "Medij"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Dodaj novi CD-ROM pogon"
+
+msgid "Data file: %1"
+msgstr "Podatkovna datoteka: %1"
+
+msgid "Parent: %1"
+msgstr "Matična slika: %1"
+
+msgid "Host disk"
+msgstr "Disk nositelja"
+
+msgid "%1 RPM"
+msgstr "%1 o/min"
+
+msgid "File path: %1"
+msgstr "Putanja datoteke: %1"
+
+msgid "Speed: %1"
+msgstr "Brzina: %1"
+
+msgid "Image format: %1"
+msgstr "Format slike: %1"
+
+msgid "Size"
+msgstr "Veličina"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Sigurno zapisivanje (QCOW2): poštuj redoslijed svakog zapisa na disku nositelja; sporije"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Održava sliku dosljednom ako se nositelj sruši ili ostane bez napajanja, a pražnjenje predmemorije gosta čeka dok njegovi podaci ne budu na disku nositelja."
+
+msgid "&Add new…"
+msgstr "&Dodaj novi…"
+
+msgid "Add &existing…"
+msgstr "Dodaj &postojeći…"
+
+msgid "GamePad configuration"
+msgstr "Konfiguracija GamePada"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Na GamePad-I u utoru %1 ne može se priključiti ulančani kontroler. Kontroler u utoru %2 neće biti dostupan."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "Procesori na istoj jezgri procesora nositelja (sporo)"
+
+msgid "Separate threads, in turns"
+msgstr "Odvojene niti, naizmjence"
+
+msgid "At the same time, barrier every period"
+msgstr "Istovremeno, s barijerom u svakom razdoblju"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "Procesori na više jezgri nositelja (80 µs - brzo)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "Procesori na više jezgri nositelja (160 µs - još brže)"
+
+msgid " per hour"
+msgstr " na sat"
+
+msgid "Underclocked"
+msgstr "Snižen takt"
+
+msgid "Overclocked"
+msgstr "Povišen takt"
+
+msgid "Engineering Sample"
+msgstr "Inženjerski uzorak"
+
+msgid "Custom BIOS:"
+msgstr "Vlastiti BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Bez (izvorni BIOS ploče)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Datoteka slike BIOS-a koja se od sljedećeg ponovnog pokretanja sistema koristi umjesto izvornog BIOS-a ploče. Skup ROM-ova se ne mijenja."
+
+msgid "Browse..."
+msgstr "Pretraži..."
+
+msgid "Choose a BIOS image"
+msgstr "Odaberite sliku BIOS-a"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Slike BIOS-a (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Sve datoteke (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (zadano); pod Namjesti može se odabrati: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Vlastita datoteka %1 (izvorni BIOS ploče: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Datoteku nije moguće pročitati: koristit će se izvorni BIOS ploče."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Datoteka mora imati od 1 bajta do 1 MB: koristit će se izvorni BIOS ploče."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Veličina BIOS-a ploče nije poznata."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, koliko i BIOS ploče."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, manje od BIOS-a ploče (%2): ponavlja se kako bi ispunio područje BIOS-a. Ovo možda nije BIOS za ovu ploču."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, više od BIOS-a ploče (%2): područje BIOS-a povećava se na %3. Ovo možda nije BIOS za ovu ploču."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Prijavljuje ih čipset; sadržaj memorije se ne mijenja."
+
+msgid "Correctable error rate:"
+msgstr "Učestalost ispravljivih pogrešaka:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Ploče s više procesorskih podnožja mogu pokretati dva ili više procesora Intel Pentium, Pentium MMX ili obitelji P6, do broja podnožja na ploči. Za više procesora potreban je dinamički rekompilator; na jednoj jezgri nositelja svaki radi na približno 1/N brzine jednoga."
+
+msgid "Processor threads:"
+msgstr "Niti procesora:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Kako procesori rade na nositelju. Ista jezgra nositelja: izmjenjuju se na jednoj jezgri (najviše isprobano, a izvođenja se točno ponavljaju). Više jezgri nositelja: svi rade istovremeno, svaki na svojoj jezgri nositelja, mnogo brže; jedan može biti do 80 µs ili 160 µs ispred ostalih prije nego što ih pričeka. 160 µs je najbrže, a uz 80 µs satovi procesora ostaju bliže."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pogreška 81 procesora Pentium: LOCK CMPXCHG8B s registarskim operandom zaglavljuje sistem do resetiranja, osim ako je operacijski sustav zaobilazi"
+
+msgid "Pentium F00F erratum"
+msgstr "Pogreška F00F procesora Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Matematički koprocesor Weitek u podnožju pokraj 386DX, memorijski mapiran na C0000000h; programi ga koriste uz 387 ili umjesto njega"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Koprocesor Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Vrijeme && datum"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Linija: poziva %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Linija: poziva računalo TCP/IP koje gost bira kao broj"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Linija: telefonska mreža (Beige ISP) na %1"
+
+msgid "number %1"
+msgstr "broj %1"
+
+msgid "the exchange gives the number"
+msgstr "broj dodjeljuje centrala"
+
+msgid "Line: not connected"
+msgstr "Linija: nije spojena"
+
+msgid "reports %1 bps"
+msgstr "prijavljuje %1 bps"
+
+msgid "speaker on"
+msgstr "zvučnik uključen"
+
+msgid "speaker off"
+msgstr "zvučnik isključen"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modemi na priključcima COM (vanjski modemi)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Unutarnji modem (kartica ISA)"
+
+msgid "Now"
+msgstr "Sada"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Bez (COM%1 je isključen na stranici Priključci)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (drugi uređaj, odabran na stranici Priključci)"
+
+msgid "on hook"
+msgstr "slušalica spuštena"
+
+msgid "dialling, ringing or training"
+msgstr "biranje, zvonjenje ili usklađivanje"
+
+msgid "online (carrier up)"
+msgstr "na vezi (nosilac prisutan)"
+
+msgid "in a voice call"
+msgstr "u glasovnom pozivu"
+
+msgid "the handset's call"
+msgstr "poziv sa slušalice"
+
+msgid "unknown"
+msgstr "nepoznato"
+
+msgid "line to %1:%2"
+msgstr "linija prema %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "linija prema bilo kojem biranom računalu TCP/IP"
+
+msgid "telephone network, number %1"
+msgstr "telefonska mreža, broj %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "telefonska mreža, nije registriran (radi li Beige ISP na %1?)"
+
+msgid "no line"
+msgstr "nema linije"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Nijedan modem ne radi (sistem je isključen ili nema modem)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Vlastita podmreža /24 za ovaj adapter SLiRP; ovdje se navode samo prva tri okteta. Ostavite prazno za zadanu vrijednost."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Kad je odabrano \"Bez\", mrežna kartica se neće koristiti."
+
+msgid "Select TFTP folder"
+msgstr "Odaberite mapu TFTP"
+
+msgid "Select boot file"
+msgstr "Odaberite datoteku za pokretanje"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Prefiksi povratne petlje (127.0.0.0/8), klase D/E (224.0.0.0/3) i ove mreže (0.0.0.0/24) nisu dopušteni."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Ovaj je prefiks izvan privatnih raspona (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Pristup internetu može biti otežan."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Primaj IPv4 i ARP kao 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Podmreža:"
+
+msgid "TFTP folder:"
+msgstr "Mapa TFTP:"
+
+msgid "Boot file:"
+msgstr "Datoteka za pokretanje:"
+
+msgid "Card %1:"
+msgstr "Kartica %1:"
+
+msgid "Devices"
+msgstr "Uređaji"
+
+msgid "Memory expansion cards"
+msgstr "Kartice za proširenje memorije"
+
+msgid "ROM cards"
+msgstr "ROM kartice"
+
+msgid "Video capture card:"
+msgstr "Kartica za snimanje videa:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Alati za goste programa Beige: pokazivač gosta prati pokazivač nositelja bez hvatanja miša, međuspremnik i datoteke su zajednički, a datoteke se mogu povlačiti u prozor i iz njega. Instalirajte agenta u gostu putem Alati > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "Arkadni I/O"
+
+msgid "Capture"
+msgstr "Snimanje"
+
+msgid "Group"
+msgstr "Grupa"
+
+msgid "Location"
+msgstr "Lokacija"
+
+msgid "Name"
+msgstr "Naziv"
+
+msgid "ROM images"
+msgstr "Slike ROM-a"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Do četiri kartice; koliko je utora PCI na ovoj ploči slobodno zna se tek nakon što se pokrene."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Kartica s USB kontrolerom je kartica PCI, a ovaj sistem nema utor PCI. Za njezinu ugradnju odaberite sistem s utorima PCI na stranici Sistem."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Ova verzija nema prosljeđivanje USB uređaja, pa uređaje nositelja nije moguće spojiti."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Kartica USB 1.1 (UHCI) prima uređaje pune i niske brzine; kartica USB 2.0 (EHCI s pratećim UHCI-jem) prima sve. Obje imaju dva priključka. USB uređaji nositelja spajaju se iz izbornika USB; uređaj spojen na virtualni sistem odspaja se od nositelja."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Kartica za snimanje videa je kartica PCI ili 16-bitna kartica ISA, a ovaj sistem nema nijedan od tih utora."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Čip za TV snimanje Brooktree Bt848/849 ili Conexant Fusion 878A, kao na karticama Hauppauge WinTV i ATI TV Wonder, bez tunera. Pod Namjesti se bira što vidi njegov videoulaz: pruge u boji ili neobrađena datoteka YUYV."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "I/O kartica funworld Photo Play / I.G.O. (8255): šest ulaza za kovanice, četiri za novčanice i dvije tipke na vratima. Pod Namjesti se postavlja njezina I/O adresa."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "I/O kartica Merit Megatouch XL (CRT-500 Zeus): četiri ulaza za kovanice, Operator Setup, Calibrate, sigurnosni ključ, kodek CS4231A i prozor ROM-a U12. Pod Namjesti se biraju ispis sadržaja ključa, ROM ploče, RAM s baterijom i DIP prekidači."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "I/O kartica Merit Megatouch MAXX (Millennium): četiri ulaza za kovanice, Operator Setup, Calibrate, sigurnosni ključ i utori PC Card. Pod Namjesti se biraju ispis sadržaja ključa i DIP prekidači."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "I/O kartica Midway Dolphin (TouchMaster II), ISA na D0000h, IRQ 5: tri ulaza za kovanice, TEST, Calibrate te sigurnosni čipovi U9 i Abyss (čuvaju se kao dolphin_u9.nvr / dolphin_abyss.nvr; prazni su ako datoteke nedostaju). Pod Namjesti se postavljaju DIP prekidači i je li ključ Abyss ugrađen."
+
+msgid "No arcade I/O board."
+msgstr "Nema arkadne I/O kartice."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Arkadne I/O kartice su kartice ISA, a ovaj sistem nema utor ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Za njezinu ugradnju odaberite sistem s utorima ISA na stranici Sistem."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Namjesti nije dostupno jer nijedna kartica nije ugrađena."
+
+msgid "Select a board above, then configure it."
+msgstr "Odaberite karticu iznad, a zatim je namjestite."
+
+msgid "This board has no settings to configure."
+msgstr "Ova kartica nema opcija za namještanje."
+
+msgid "Configure the %1."
+msgstr "Namjesti %1."
+
+msgid "Unknown device"
+msgstr "Nepoznat uređaj"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Kartica ISA na koju su u automatu na kovanice spojeni mehanizmi za kovanice i tipke operatera. Sistem može imati najviše jednu. Kad je ugrađena, njezine se kontrole pojavljuju na alatnoj traci i u izborniku I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Arkadna I/O kartica:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Unutarnji modem na kartici ISA: vlastiti priključak COM, Plug and Play ili s adresom priključka COM postavljenom kratkospojnicima."
+
+msgid "Internal modem:"
+msgstr "Unutarnji modem:"
+
+msgid "USB controller:"
+msgstr "USB kontroler:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Integracija miša bez hvatanja i zajednički međuspremnik, uz agenta Alata za goste programa Beige pokrenutog u gostu"
+
+msgid "Beige Guest Tools"
+msgstr "Alati za goste programa Beige"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Nije pronađen nijedan uređaj. Provjerite je li na vašem računalu omogućen VT-d ili IOMMU."
+
+msgid "Custom ROM:"
+msgstr "Vlastiti ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Dodaj novi magnetooptički pogon"
+
+msgid "Add a new removable disk drive"
+msgstr "Dodaj novi pogon izmjenjivog diska"
+
+msgid "Add a new tape drive"
+msgstr "Dodaj novi tračni pogon"
+
+msgid "Add a new MD DATA drive"
+msgstr "Dodaj novi MD DATA pogon"
+
+msgid "MD DATA drives"
+msgstr "MD DATA pogoni"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Kontroler PC Card (PCMCIA) kompatibilan s Intelom 82365SL, kakav se nalazi u prijenosnim računalima i na adapterskim karticama PC Card:\nCirrus Logic CL-PD6722, kartica ISA na priključcima 3E0h-3E1h s dva utora, ili\nIntel 82092AA, kartica PCI s dva ili četiri utora, ili\nCirrus Logic CL-PD6729, kartica PCI s dva utora, ili\nVadem VG-469, kartica ISA na priključcima 3E0h-3E1h ili 3E2h-3E3h s dva utora.\nPronalaze ih DOS-ove usluge card and socket services, Windows 95/98 i Linux (i82365, i82092)."
+
+msgid "PC Card controller:"
+msgstr "Kontroler PC Card:"
+
+msgid "Card:"
+msgstr "Kartica:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Kontroleri PC Card su kartice ISA i PCI, a ovaj sistem nema nijedan od tih utora."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Za ugradnju kontrolera odaberite sistem s utorima ISA ili PCI na stranici Sistem."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Ovaj kontroler PC Card je kartica PCI, a ovaj sistem nema utor PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Ovaj kontroler PC Card je kartica ISA, a ovaj sistem nema utor ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Odaberite drugi kontroler iznad ili drugi sistem na stranici Sistem."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Utori nisu dostupni dok nije ugrađen kontroler."
+
+msgid "Choose one above to fit it."
+msgstr "Odaberite ga iznad da biste ga ugradili."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Namjesti nije dostupno jer je utor prazan.\nNajprije odaberite karticu."
+
+msgid "This card has no settings to configure."
+msgstr "Ova kartica nema opcija za namještanje."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Postavlja se u kategoriji Modemi (Namjesti)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Kontroleri za igre mogu se ovdje priključiti, premjestiti ili ukloniti i dok sistem radi, bez resetiranja."
+
+msgid "Port %1:"
+msgstr "Priključak %1:"
+
+msgid "Hub port %1:"
+msgstr "Priključak koncentratora %1:"
+
+msgid "USB keyboard"
+msgstr "USB tipkovnica"
+
+msgid "USB mouse"
+msgstr "USB miš"
+
+msgid "USB game controller %1"
+msgstr "USB kontroler za igre %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1 koncentrator (4 priključka)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0 koncentrator (4 priključka)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Uređaj nositelja %1 (iz izbornika USB)"
+
+msgid "Motherboard"
+msgstr "Matična ploča"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Matična ploča (drugi USB kontroler)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (kartica %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (precizniji)"
+
+msgid "Legacy"
+msgstr "Stari"
+
+msgid "%1 (not detected)"
+msgstr "%1 (nije otkriveno)"
+
+msgid "C/MS synth driver:"
+msgstr "Drajver za sintetizator C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Najsporiji dio: 3D na %1, oko %2% pune brzine pod punim opterećenjem."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Trebalo bi pomoći iscrtavanje 3D-a na grafičkom procesoru nositelja (Vulkan), što je opcija kartice."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D programi i programi za DOS ipak mogu raditi punom brzinom."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Programi koji koriste SSE mogu raditi na oko %1%. Ostali bi trebali držati 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Najsporiji dio: procesor, oko %1% pune brzine pod punim opterećenjem."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Programi koji ne opterećuju sistem u potpunosti ipak mogu raditi na 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Jedna ugrađena 3D kartica nije izmjerena; njezin 3D nije dio procjene."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan na ovom računalu nije proradio; računa se da se 3D iscrtava na procesoru."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "Softfloat FPU sporiji je od ove procjene."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Ovo je procjena na temelju kratkog testa ovog računala na %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Za procesore prije 386 nema procjene."
+
+msgid "This computer's speed could not be measured."
+msgstr "Brzinu ovog računala nije bilo moguće izmjeriti."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Status: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Sljedeća slika diskete na popisu"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Prethodna slika diskete na popisu"
+
+msgid "Next CD image of the playlist"
+msgstr "Sljedeća slika CD-a na popisu"
+
+msgid "Previous CD image of the playlist"
+msgstr "Prethodna slika CD-a na popisu"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Sljedeća slika izmjenjivog diska na popisu"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Prethodna slika izmjenjivog diska na popisu"
+
+msgid "Next MO image of the playlist"
+msgstr "Sljedeća MO slika na popisu"
+
+msgid "Previous MO image of the playlist"
+msgstr "Prethodna MO slika na popisu"
+
+msgid "Next tape image of the playlist"
+msgstr "Sljedeća slika trake na popisu"
+
+msgid "Previous tape image of the playlist"
+msgstr "Prethodna slika trake na popisu"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Sljedeća slika MD DATA na popisu"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Prethodna slika MD DATA na popisu"
+
+msgid "Next cassette image of the playlist"
+msgstr "Sljedeća slika audio kasete na popisu"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Prethodna slika audio kasete na popisu"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Sljedeća slika kasete na popisu"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Prethodna slika kasete na popisu"
+
+msgid "Status bar"
+msgstr "Statusni redak"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dinamički rekompilator je aktivan"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dinamički rekompilator nije aktivan"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Kasete"
+
+msgid "PC Card slots"
+msgstr "Utori PC Card"
+
+msgid "Board LEDs"
+msgstr "LED diode ploče"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Ova ploča ima %n utor PCI"
+msgstr[1] "Ova ploča ima %n utora PCI"
+msgstr[2] "Ova ploča ima %n utora PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n od njih slobodan je za USB kartice (prema zadnjem pokretanju sistema)."
+msgstr[1] "%n od njih slobodna su za USB kartice (prema zadnjem pokretanju sistema)."
+msgstr[2] "%n od njih slobodno je za USB kartice (prema zadnjem pokretanju sistema)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Onemogući udvostručavanje piksela i redaka"
+
+msgid "Socket %1"
+msgstr "Utor %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (nositelj će preuzorkovati)"

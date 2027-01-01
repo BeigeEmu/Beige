@@ -543,13 +543,13 @@ msgid "Keyboard:"
 msgstr "Tastiera:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Ripetizione tasti:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Indica se i tasti tenuti premuti si ripetono come sulla tastiera emulata, nel tempo emulato, o come li invia la ripetizione dei tasti dell'host."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Tastiera emulata"
 
 msgid "Keyboard"
 msgstr "Tastiera"
@@ -1217,7 +1217,7 @@ msgid "Internal device"
 msgstr "Dispositivo integrato"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Mouse NEC PC-9872"
 
 msgid "&File"
 msgstr "&File"
@@ -1286,7 +1286,7 @@ msgid "%1 Device Configuration"
 msgstr "Configurazione del dispositivo %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Avanzate"
 
 msgid "Compatibility"
 msgstr ""
@@ -4033,154 +4033,154 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr "È richiesta l'autenticazione per preparare i dispositivi PCI al passaggio diretto verso Beige."
 
 msgid "Built-in"
-msgstr ""
+msgstr "Integrato"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Ricerca avanzata"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Nome o alias"
 
 msgid "Name:"
 msgstr "Nome:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Chipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Qualsiasi"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Supporta almeno:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Spuntato: deve esserci. Riempito: può esserci. Vuoto: non deve esserci."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8 bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16 bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Porte PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "Espansione laterale PCjr"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Bus locale OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Dispositivi integrati"
 
 msgid "Video"
 msgstr "Video"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Gestione energetica e APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Dispositivi interni"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Audio:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Rete:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Tipo di macchina"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Chipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Video integrato"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Audio integrato"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Rete integrata"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI integrato"
 
 msgid "Select"
-msgstr ""
+msgstr "Seleziona"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Macchine trovate: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Caricamento dell'elenco delle macchine..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Ricerca avanzata..."
 
 msgid "Disabled"
 msgstr "Disabilitato"
@@ -4201,49 +4201,49 @@ msgid "Software-initiated poweroff device (IBM 5140)"
 msgstr "Dispositivo per spegnimento via software (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Accurata"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Accuratezza"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Queste impostazioni servono solo ai programmi che dipendono da un comportamento molto specifico dell'hardware. Possono ridurre notevolmente le prestazioni."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Tieni traccia dei puntatori a istruzioni e dati della FPU"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Esegue 8088, 8086, V20 e V30 sui vecchi core di 86Box, invece che su quelli XTCE, esatti al ciclo. Più veloce e meno accurato."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Usa i vecchi core 8088/8086/V20/V30"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Come funziona il timer a intervalli programmabile (PIT) emulato.\nAlcuni programmi ne leggono i contatori per ottenere temporizzazioni precise.\n\nAutomatica: sceglie la modalità consigliata per la macchina selezionata.\nAccurata: fa avanzare i contatori a ogni impulso, come il chip reale, ma è più lenta.\nVeloce: aggiorna i contatori solo su richiesta, il che può causare problemi ai programmi sensibili alla temporizzazione."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Traduce il codice del guest in codice dell'host a blocchi, invece di interpretarlo un'istruzione alla volta. Molto più veloce, e necessario per i processori più veloci."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Esegue questi processori sull'interprete più veloce usato per il 486, invece che sul loro, più accurato. Non ha effetto quando il ricompilatore dinamico è attivo."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Emula esattamente l'aritmetica a 80 bit, gli arrotondamenti e le eccezioni della FPU, invece dell'approssimazione a 64 bit, più veloce ma meno precisa."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Mantiene aggiornati nel codice ricompilato gli ultimi puntatori a istruzione e operando della FPU, come salvati da FNSTENV e FNSAVE. Alcuni gestori di eccezioni della FPU e programmi diagnostici ne hanno bisogno."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Fa scattare sui processori 486 e successivi i punti di interruzione impostati nei registri di debug (da DR0 a DR7). Serve solo ai debugger e ai programmi che ne dipendono."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Intestazione dell'immagine disco non valida o dimensioni del settore non supportate."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Tipo di nastro:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4294,7 +4294,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Scheda seriale"
 
 msgid "USB card"
 msgstr ""
@@ -4306,7 +4306,7 @@ msgid "Unknown"
 msgstr "Sconosciuto"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Inoltro delle porte…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -5322,3 +5322,889 @@ msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] "ancora %n posto"
 msgstr[1] "ancora %n posti"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Questo file è per \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Questo file non è per \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Assegnato da PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Non applicabile (PnP disattivato)"
+
+msgid "Not applicable (machine group)"
+msgstr "Non applicabile (gruppo di macchine)"
+
+msgid "&Key Generator..."
+msgstr "&Generatore di chiavi..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Programma il chip U9 della scheda e la chiave Abyss per un numero di serie e un paese"
+
+msgid "TouchMaster keys:"
+msgstr "Chiavi TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Proprietà del disco rigido"
+
+msgid "Floppy drive properties"
+msgstr "Proprietà dell'unità floppy"
+
+msgid "CD-ROM drive properties"
+msgstr "Proprietà dell'unità CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Proprietà dell'unità disco rimovibile"
+
+msgid "Tape drive properties"
+msgstr "Proprietà dell'unità a nastro"
+
+msgid "Magneto-optical drive properties"
+msgstr "Proprietà dell'unità magneto-ottica"
+
+msgid "MD DATA drive properties"
+msgstr "Proprietà dell'unità MD DATA"
+
+msgid "&Properties"
+msgstr "&Proprietà"
+
+msgid "&Add…"
+msgstr "&Aggiungi…"
+
+msgid "&Add"
+msgstr "&Aggiungi"
+
+msgid "No free channels"
+msgstr "Nessun canale libero"
+
+msgid "No drives"
+msgstr "Nessuna unità"
+
+msgid "Sparse"
+msgstr "Sparsa"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Crea l'immagine all'istante; occupa spazio su disco solo man mano che vengono scritti i dati. Richiede un file system che supporti i file sparsi."
+
+msgid "Preallocated"
+msgstr "Preallocata"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Riserva subito tutto lo spazio su disco, senza scriverlo. Se il file system non lo consente, l'immagine viene riempita di zeri."
+
+msgid "Write the whole image with zeros."
+msgstr "Riempie di zeri l'intera immagine."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Immagine QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Immagine QCOW2 differenziata (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Immagine QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Immagine QCOW2 differenziata"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Questa immagine non memorizza la propria geometria, quindi i cilindri, le testine e i settori qui sopra sono una stima basata sulle dimensioni. Se il disco non si avvia, inserisci i valori con cui è stato creato."
+
+msgid "Allocation:"
+msgstr "Allocazione:"
+
+msgid "Cluster size:"
+msgstr "Dimensioni cluster:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Immagine padre non trovata"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "L'immagine padre di questa immagine QCOW2 non è stata trovata:\n%1\n\nVuoi individuarla?"
+
+msgid "Select the parent image"
+msgstr "Seleziona l'immagine padre"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Un'immagine QCOW2 differenziata richiede un'immagine padre QCOW2, VHD o RAW."
+
+msgid "Could not change the parent image."
+msgstr "Impossibile cambiare l'immagine padre."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Dispositivo a blocchi rilevato: %1\nDimensioni: %2 MB\nGeometria (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Immagini QCOW2, VHD e RAW"
+
+msgid "Unsupported parent image"
+msgstr "Immagine padre non supportata"
+
+msgid "Failed to read the parent image."
+msgstr "Lettura dell'immagine padre non riuscita."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Impossibile leggere l'immagine padre di questa immagine disco."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Le immagini con settori da 256 byte sono disponibili solo sulle macchine PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "La PC-9801-27 usa settori da 256 byte per i dischi rigidi SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "La creazione di immagini su questa interfaccia usa settori da 512 byte"
+
+msgid "Sector size:"
+msgstr "Dimensioni settore:"
+
+msgid "Sector size in bytes"
+msgstr "Dimensioni del settore in byte"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (integrato)"
+
+msgid "Onboard %1"
+msgstr "%1 integrato"
+
+msgid "%1: no free channels"
+msgstr "%1: nessun canale libero"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: canali %2 in uso"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Controller integrato"
+
+msgid "Parallel port"
+msgstr "Porta parallela"
+
+msgid "No controller"
+msgstr "Nessun controller"
+
+msgid "Triggers (combined)"
+msgstr "Grilletti (combinati)"
+
+msgid "GamePad model"
+msgstr "Modello di GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Gli slot 3 e 4 sono collegati in cascata agli slot 1 e 2. A un GamePad-I non si può collegare un altro controller in cascata."
+
+msgid "Processors:"
+msgstr "Processori:"
+
+msgid "Removable disk type:"
+msgstr "Tipo di disco rimovibile:"
+
+msgid "MO type:"
+msgstr "Tipo di MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Schede EGA e VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Nuovo core (consigliato)"
+
+msgid "&Old core"
+msgstr "&Vecchio core"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Le modifiche hanno effetto al prossimo riavvio. Le schede non ancora passate al nuovo core usano sempre quello vecchio."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "La variabile d'ambiente %1 è impostata: viene usato il vecchio core, qualunque sia la scelta fatta qui."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "La variabile d'ambiente %1 è impostata: viene usato il nuovo core, qualunque sia la scelta fatta qui."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "L'icona del pianoforte nella barra di stato mostra il pannello in qualsiasi momento."
+
+msgid "Clear"
+msgstr "Cancella"
+
+msgid "Icon order"
+msgstr "Ordine delle icone"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "L'ordine delle icone in basso a sinistra nella finestra; dall'alto in basso qui corrisponde a da sinistra a destra lì. Trascina un gruppo o usa i pulsanti per spostarlo."
+
+msgid "Move &up"
+msgstr "Sposta s&u"
+
+msgid "Move &down"
+msgstr "Sposta &giù"
+
+msgid "De&fault order"
+msgstr "Ordine &predefinito"
+
+msgid "IDE Conflict"
+msgstr "Conflitto IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Questi controller IDE richiedono canali già occupati da un altro dispositivo e non funzioneranno:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Vuoi salvare comunque la configurazione?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Video 3:"
+
+msgid "Video #4:"
+msgstr "Video 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Scheda acceleratrice per finestre PC-98"
+
+msgid "unlimited read"
+msgstr "lettura illimitata"
+
+msgid "read"
+msgstr "lettura"
+
+msgid "%1x read"
+msgstr "lettura a %1x"
+
+msgid "Model: %1"
+msgstr "Modello: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Aggiungi una nuova unità floppy"
+
+msgid "Media"
+msgstr "Supporto"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Aggiungi una nuova unità CD-ROM"
+
+msgid "Data file: %1"
+msgstr "File di dati: %1"
+
+msgid "Parent: %1"
+msgstr "Immagine padre: %1"
+
+msgid "Host disk"
+msgstr "Disco dell'host"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Percorso del file: %1"
+
+msgid "Speed: %1"
+msgstr "Velocità: %1"
+
+msgid "Image format: %1"
+msgstr "Formato immagine: %1"
+
+msgid "Size"
+msgstr "Dimensioni"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Scritture sicure (QCOW2): ordina ogni scrittura sul disco dell'host; più lento"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Mantiene coerente l'immagine se l'host si blocca o resta senza corrente, e fa sì che gli svuotamenti della cache del guest attendano che i dati siano sul disco dell'host."
+
+msgid "&Add new…"
+msgstr "&Aggiungi nuovo…"
+
+msgid "Add &existing…"
+msgstr "Aggiungi &esistente…"
+
+msgid "GamePad configuration"
+msgstr "Configurazione del GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Al GamePad-I nello slot %1 non si può collegare un altro controller in cascata. Il controller nello slot %2 non sarà disponibile."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "CPU sullo stesso core della CPU host (lento)"
+
+msgid "Separate threads, in turns"
+msgstr "Thread separati, a turno"
+
+msgid "At the same time, barrier every period"
+msgstr "Contemporaneamente, con barriera a ogni periodo"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPU su più core dell'host (80 µs - veloce)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPU su più core dell'host (160 µs - più veloce)"
+
+msgid " per hour"
+msgstr " all'ora"
+
+msgid "Underclocked"
+msgstr "Underclock"
+
+msgid "Overclocked"
+msgstr "Overclock"
+
+msgid "Engineering Sample"
+msgstr "Campione ingegneristico"
+
+msgid "Custom BIOS:"
+msgstr "BIOS personalizzato:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Nessuno (il BIOS proprio della scheda)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Un file immagine del BIOS usato al posto di quello proprio della scheda dal prossimo riavvio. Il set di ROM non viene modificato."
+
+msgid "Browse..."
+msgstr "Sfoglia..."
+
+msgid "Choose a BIOS image"
+msgstr "Scegli un'immagine BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Immagini BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Tutti i file (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (predefinito); %2 selezionabile in Configura"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "File personalizzato %1 (BIOS proprio della scheda: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Impossibile leggere il file: verrà usato il BIOS proprio della scheda."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Il file deve contenere da 1 byte a 1 MB: verrà usato il BIOS proprio della scheda."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Le dimensioni del BIOS della scheda non sono note."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, le dimensioni del BIOS della scheda."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, più piccolo del BIOS da %2 della scheda: viene ripetuto per riempire l'area del BIOS. Potrebbe non essere un BIOS per questa scheda."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, più grande del BIOS da %2 della scheda: l'area del BIOS viene ampliata a %3. Potrebbe non essere un BIOS per questa scheda."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Segnalati dal chipset; il contenuto della memoria non viene modificato."
+
+msgid "Correctable error rate:"
+msgstr "Frequenza di errori correggibili:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Le schede madri con più di un socket per processore possono usare due o più processori Intel Pentium, Pentium MMX o della famiglia P6, fino al massimo previsto dalla scheda. Più processori richiedono il ricompilatore dinamico; su un solo core dell'host ciascuno funziona a circa 1/N della velocità di uno solo."
+
+msgid "Processor threads:"
+msgstr "Thread dei processori:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Come vengono eseguiti i processori sull'host. Stesso core dell'host: si alternano su un solo core (la modalità più collaudata, e le esecuzioni si ripetono esattamente). Più core dell'host: funzionano tutti insieme, ciascuno su un proprio core, molto più veloce; uno può anticipare gli altri fino a 80 µs o 160 µs prima di attendere. 160 µs è la più veloce, 80 µs mantiene più vicini i clock dei processori."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Errata 81 del Pentium: LOCK CMPXCHG8B con un operando di registro blocca la macchina fino al riavvio, a meno che il sistema operativo non aggiri il problema"
+
+msgid "Pentium F00F erratum"
+msgstr "Errata F00F del Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Il coprocessore in virgola mobile Weitek nel socket accanto al 386DX, mappato in memoria a C0000000h; i programmi lo usano insieme a un 387 o al suo posto"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Coprocessore Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Data e ora"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Linea: chiama %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Linea: chiama l'host TCP/IP che il guest compone come numero"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Linea: rete telefonica (Beige ISP) su %1"
+
+msgid "number %1"
+msgstr "numero %1"
+
+msgid "the exchange gives the number"
+msgstr "la centrale assegna il numero"
+
+msgid "Line: not connected"
+msgstr "Linea: non collegata"
+
+msgid "reports %1 bps"
+msgstr "segnala %1 bps"
+
+msgid "speaker on"
+msgstr "altoparlante attivo"
+
+msgid "speaker off"
+msgstr "altoparlante disattivato"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modem su porte COM (modem esterni)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Modem interno (scheda ISA)"
+
+msgid "Now"
+msgstr "Adesso"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Nessuno (COM%1 è disattivata in Porte)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (un altro dispositivo, scelto in Porte)"
+
+msgid "on hook"
+msgstr "agganciato"
+
+msgid "dialling, ringing or training"
+msgstr "composizione, squillo o negoziazione in corso"
+
+msgid "online (carrier up)"
+msgstr "in linea (portante attiva)"
+
+msgid "in a voice call"
+msgstr "in una chiamata vocale"
+
+msgid "the handset's call"
+msgstr "chiamata del telefono"
+
+msgid "unknown"
+msgstr "sconosciuto"
+
+msgid "line to %1:%2"
+msgstr "linea verso %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "linea verso qualsiasi host TCP/IP chiamato"
+
+msgid "telephone network, number %1"
+msgstr "rete telefonica, numero %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "rete telefonica, non registrato (Beige ISP è in esecuzione su %1?)"
+
+msgid "no line"
+msgstr "nessuna linea"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Nessun modem in funzione (la macchina è spenta o non ne ha)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Sottorete /24 personalizzata per questo adattatore SLiRP; qui si indicano solo i primi tre ottetti. Lascia vuoto per usare quella predefinita."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Se è selezionato \"Nessuno\", la scheda di rete non viene usata."
+
+msgid "Select TFTP folder"
+msgstr "Seleziona cartella TFTP"
+
+msgid "Select boot file"
+msgstr "Seleziona file di avvio"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Non sono consentiti i prefissi di loopback (127.0.0.0/8), classe D/E (224.0.0.0/3) e di questa rete (0.0.0.0/24)."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Questo prefisso è al di fuori degli intervalli privati (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  L'accesso a Internet potrebbe risentirne."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Ricevi IPv4 e ARP come 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Sottorete:"
+
+msgid "TFTP folder:"
+msgstr "Cartella TFTP:"
+
+msgid "Boot file:"
+msgstr "File di avvio:"
+
+msgid "Card %1:"
+msgstr "Scheda %1:"
+
+msgid "Devices"
+msgstr "Dispositivi"
+
+msgid "Memory expansion cards"
+msgstr "Schede di espansione di memoria"
+
+msgid "ROM cards"
+msgstr "Schede ROM"
+
+msgid "Video capture card:"
+msgstr "Scheda di acquisizione video:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: il puntatore del guest segue quello dell'host senza catturarlo, gli appunti e i file sono condivisi, e i file si possono trascinare dentro e fuori. Installa l'agente nel guest con Strumenti > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "I/O arcade"
+
+msgid "Capture"
+msgstr "Acquisizione"
+
+msgid "Group"
+msgstr "Gruppo"
+
+msgid "Location"
+msgstr "Posizione"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "ROM images"
+msgstr "Immagini ROM"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Fino a quattro schede; il numero di slot PCI liberi di questa scheda madre si conosce dopo la prima esecuzione."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Una scheda controller USB è una scheda PCI e questa macchina non ha slot PCI. Per installarne una, scegli una macchina con slot PCI nella pagina Macchina."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Questa build non supporta il passthrough USB, quindi non è possibile collegare dispositivi dell'host."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "La scheda USB 1.1 (UHCI) accetta dispositivi a velocità piena e bassa; la scheda USB 2.0 (EHCI affiancato da un UHCI) li accetta tutti. Entrambe hanno due porte. I dispositivi USB dell'host si collegano dal menu USB; un dispositivo collegato alla macchina virtuale viene scollegato dall'host."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Una scheda di acquisizione video è una scheda PCI o ISA a 16 bit e questa macchina non ha nessuno di questi slot."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Un chip di acquisizione TV Brooktree Bt848/849 o Conexant Fusion 878A, come sulle schede Hauppauge WinTV e ATI TV Wonder, senza sintonizzatore. In Configura si sceglie cosa riceve l'ingresso video: barre di colore o un file YUYV grezzo."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Scheda I/O funworld Photo Play / I.G.O. (8255): sei monete, quattro banconote e i due pulsanti dello sportello. In Configura si imposta l'indirizzo di I/O."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Scheda I/O Merit Megatouch XL (CRT-500 Zeus): quattro monete, Operator Setup, Calibrate, la chiave di sicurezza, il codec CS4231A e la finestra della ROM U12. In Configura si scelgono il dump della chiave, la ROM della scheda, la RAM con batteria e gli interruttori DIP."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Scheda I/O Merit Megatouch MAXX (Millennium): quattro monete, Operator Setup, Calibrate, la chiave di sicurezza e gli slot PC Card. In Configura si scelgono il dump della chiave e gli interruttori DIP."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Scheda I/O Midway Dolphin (TouchMaster II), ISA a D0000h, IRQ 5: tre monete, TEST, Calibrate e i chip di sicurezza U9 e Abyss (salvati come dolphin_u9.nvr / dolphin_abyss.nvr; vuoti se mancanti). In Configura si impostano gli interruttori DIP e la presenza della chiave Abyss."
+
+msgid "No arcade I/O board."
+msgstr "Nessuna scheda I/O arcade."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Le schede I/O arcade sono schede ISA e questa macchina non ha slot ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Per installarne una, scegli una macchina con slot ISA nella pagina Macchina."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Configura non è disponibile perché non è installata alcuna scheda."
+
+msgid "Select a board above, then configure it."
+msgstr "Seleziona una scheda qui sopra, poi configurala."
+
+msgid "This board has no settings to configure."
+msgstr "Questa scheda non ha impostazioni da configurare."
+
+msgid "Configure the %1."
+msgstr "Configura: %1."
+
+msgid "Unknown device"
+msgstr "Dispositivo sconosciuto"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "La scheda ISA a cui un cabinato a gettoni collega le gettoniere e i pulsanti dell'operatore. Ogni macchina ne ha al massimo una. Quando è installata, i suoi comandi compaiono nella barra degli strumenti e nel menu I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Scheda I/O arcade:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Un modem interno su scheda ISA: una porta COM propria, Plug and Play o impostata con ponticelli sull'indirizzo di una porta COM."
+
+msgid "Internal modem:"
+msgstr "Modem interno:"
+
+msgid "USB controller:"
+msgstr "Controller USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Integrazione del mouse senza cattura e appunti condivisi, con l'agente Beige Guest Tools in esecuzione nel guest"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Nessun dispositivo trovato. Assicurati che VT-d o IOMMU sia abilitato nel sistema."
+
+msgid "Custom ROM:"
+msgstr "ROM personalizzata:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Aggiungi una nuova unità magneto-ottica"
+
+msgid "Add a new removable disk drive"
+msgstr "Aggiungi una nuova unità disco rimovibile"
+
+msgid "Add a new tape drive"
+msgstr "Aggiungi una nuova unità a nastro"
+
+msgid "Add a new MD DATA drive"
+msgstr "Aggiungi una nuova unità MD DATA"
+
+msgid "MD DATA drives"
+msgstr "Unità MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Un controller PC Card (PCMCIA) compatibile con l'Intel 82365SL, come quelli dei portatili e delle schede adattatrici PC Card:\nil Cirrus Logic CL-PD6722, una scheda ISA alle porte 3E0h-3E1h con due socket, oppure\nl'Intel 82092AA, una scheda PCI con due o quattro socket, oppure\nil Cirrus Logic CL-PD6729, una scheda PCI con due socket, oppure\nil Vadem VG-469, una scheda ISA alle porte 3E0h-3E1h o 3E2h-3E3h con due socket.\nI Card Services e Socket Services del DOS, Windows 95/98 e Linux (i82365, i82092) li rilevano."
+
+msgid "PC Card controller:"
+msgstr "Controller PC Card:"
+
+msgid "Card:"
+msgstr "Scheda:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "I controller PC Card sono schede ISA e PCI e questa macchina non ha nessuno di questi slot."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Per installarne uno, scegli una macchina con slot ISA o PCI nella pagina Macchina."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Questo controller PC Card è una scheda PCI e questa macchina non ha slot PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Questo controller PC Card è una scheda ISA e questa macchina non ha slot ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Scegli un altro controller qui sopra o un'altra macchina nella pagina Macchina."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "I socket non sono disponibili finché non è installato un controller."
+
+msgid "Choose one above to fit it."
+msgstr "Scegline uno qui sopra per installarlo."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Configura non è disponibile perché il socket è vuoto.\nSeleziona prima una scheda."
+
+msgid "This card has no settings to configure."
+msgstr "Questa scheda non ha impostazioni da configurare."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Si imposta nella categoria Modem (Configura)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "I controller di gioco si possono anche collegare, spostare o rimuovere qui mentre la macchina è in esecuzione, senza riavviarla."
+
+msgid "Port %1:"
+msgstr "Porta %1:"
+
+msgid "Hub port %1:"
+msgstr "Porta %1 dell'hub:"
+
+msgid "USB keyboard"
+msgstr "Tastiera USB"
+
+msgid "USB mouse"
+msgstr "Mouse USB"
+
+msgid "USB game controller %1"
+msgstr "Controller di gioco USB %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Hub USB 1.1 (4 porte)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Hub USB 2.0 (4 porte)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Dispositivo host %1 (dal menu USB)"
+
+msgid "Motherboard"
+msgstr "Scheda madre"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Scheda madre (secondo controller USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (scheda %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (più accurato)"
+
+msgid "Legacy"
+msgstr "Precedente"
+
+msgid "%1 (not detected)"
+msgstr "%1 (non rilevato)"
+
+msgid "C/MS synth driver:"
+msgstr "Driver sintetizzatore C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Parte più lenta: il 3D sulla %1, circa %2% della velocità normale a pieno carico."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Disegnare il 3D sulla GPU dell'host (Vulkan), un'opzione della scheda, dovrebbe aiutare."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "I programmi 2D e DOS potrebbero comunque funzionare a velocità normale."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "I programmi che usano SSE potrebbero funzionare a circa %1%. Gli altri dovrebbero mantenere il 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Parte più lenta: il processore, circa %1% della velocità normale a pieno carico."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "I programmi che non sfruttano al massimo la macchina possono comunque funzionare al 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Una delle schede 3D installate non è stata misurata; il suo 3D non rientra nella stima."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan non ha funzionato su questo computer; si considera il 3D disegnato dalla CPU."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "La FPU SoftFloat è più lenta di questa stima."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Questa è una stima basata su un breve test di questo computer del %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "I processori precedenti al 386 non vengono stimati."
+
+msgid "This computer's speed could not be measured."
+msgstr "Impossibile misurare la velocità di questo computer."
+
+msgid "%1 FPU"
+msgstr "FPU %1"
+
+msgid "Status: %1"
+msgstr "Stato: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Immagine floppy successiva dell'elenco"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Immagine floppy precedente dell'elenco"
+
+msgid "Next CD image of the playlist"
+msgstr "Immagine CD successiva dell'elenco"
+
+msgid "Previous CD image of the playlist"
+msgstr "Immagine CD precedente dell'elenco"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Immagine disco rimovibile successiva dell'elenco"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Immagine disco rimovibile precedente dell'elenco"
+
+msgid "Next MO image of the playlist"
+msgstr "Immagine MO successiva dell'elenco"
+
+msgid "Previous MO image of the playlist"
+msgstr "Immagine MO precedente dell'elenco"
+
+msgid "Next tape image of the playlist"
+msgstr "Immagine nastro successiva dell'elenco"
+
+msgid "Previous tape image of the playlist"
+msgstr "Immagine nastro precedente dell'elenco"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Immagine MD DATA successiva dell'elenco"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Immagine MD DATA precedente dell'elenco"
+
+msgid "Next cassette image of the playlist"
+msgstr "Immagine cassetta successiva dell'elenco"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Immagine cassetta precedente dell'elenco"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Immagine cartuccia successiva dell'elenco"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Immagine cartuccia precedente dell'elenco"
+
+msgid "Status bar"
+msgstr "Barra di stato"
+
+msgid "Dynamic recompiler is active"
+msgstr "Il ricompilatore dinamico è attivo"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Il ricompilatore dinamico non è attivo"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Cartucce"
+
+msgid "PC Card slots"
+msgstr "Slot PC Card"
+
+msgid "Board LEDs"
+msgstr "LED della scheda"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Questa scheda madre ha %n slot PCI"
+msgstr[1] "Questa scheda madre ha %n slot PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n libero per schede USB (in base all'ultimo avvio della macchina)."
+msgstr[1] "%n liberi per schede USB (in base all'ultimo avvio della macchina)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Disattiva il raddoppio di pixel e linee"
+
+msgid "Socket %1"
+msgstr "Socket %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (l'host eseguirà il ricampionamento)"

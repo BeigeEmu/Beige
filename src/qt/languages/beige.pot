@@ -5297,3 +5297,880 @@ msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "INT%1 (IRQ %2)"
+msgstr ""
+
+msgid "This file is for \"%1\"."
+msgstr ""
+
+msgid "This file is not for \"%1\"."
+msgstr ""
+
+msgid "PnP assigned"
+msgstr ""
+
+msgid "Not applicable (PnP off)"
+msgstr ""
+
+msgid "Not applicable (machine group)"
+msgstr ""
+
+msgid "&Key Generator..."
+msgstr ""
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr ""
+
+msgid "TouchMaster keys:"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "&Properties"
+msgstr ""
+
+msgid "&Add…"
+msgstr ""
+
+msgid "&Add"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "Sparse"
+msgstr ""
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr ""
+
+msgid "Preallocated"
+msgstr ""
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr ""
+
+msgid "Write the whole image with zeros."
+msgstr ""
+
+msgid "QCOW2 image (.qcow2)"
+msgstr ""
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr ""
+
+msgid "QCOW2 image"
+msgstr ""
+
+msgid "Differencing QCOW2 image"
+msgstr ""
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr ""
+
+msgid "Allocation:"
+msgstr ""
+
+msgid "Cluster size:"
+msgstr ""
+
+msgid "%1 MiB"
+msgstr ""
+
+msgid "%1 KiB"
+msgstr ""
+
+msgid "Parent image not found"
+msgstr ""
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr ""
+
+msgid "Select the parent image"
+msgstr ""
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr ""
+
+msgid "Could not change the parent image."
+msgstr ""
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr ""
+
+msgid "QCOW2, VHD and raw images"
+msgstr ""
+
+msgid "Unsupported parent image"
+msgstr ""
+
+msgid "Failed to read the parent image."
+msgstr ""
+
+msgid "The parent image of this disk image cannot be read."
+msgstr ""
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr ""
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr ""
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr ""
+
+msgid "Sector size:"
+msgstr ""
+
+msgid "Sector size in bytes"
+msgstr ""
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr ""
+
+msgid "%1 (Onboard)"
+msgstr ""
+
+msgid "Onboard %1"
+msgstr ""
+
+msgid "%1: no free channels"
+msgstr ""
+
+msgid "%1: channels %2 in use"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Onboard controller"
+msgstr ""
+
+msgid "Parallel port"
+msgstr ""
+
+msgid "No controller"
+msgstr ""
+
+msgid "Triggers (combined)"
+msgstr ""
+
+msgid "GamePad model"
+msgstr ""
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr ""
+
+msgid "Processors:"
+msgstr ""
+
+msgid "Removable disk type:"
+msgstr ""
+
+msgid "MO type:"
+msgstr ""
+
+msgid "EGA and VGA cards"
+msgstr ""
+
+msgid "&New core (recommended)"
+msgstr ""
+
+msgid "&Old core"
+msgstr ""
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr ""
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr ""
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr ""
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr ""
+
+msgid "Clear"
+msgstr ""
+
+msgid "Icon order"
+msgstr ""
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr ""
+
+msgid "Move &up"
+msgstr ""
+
+msgid "Move &down"
+msgstr ""
+
+msgid "De&fault order"
+msgstr ""
+
+msgid "IDE Conflict"
+msgstr ""
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr ""
+
+msgid "Do you want to save the configuration anyway?"
+msgstr ""
+
+msgid "BT601 (NTSC/PAL)"
+msgstr ""
+
+msgid "BT709 (HDTV)"
+msgstr ""
+
+msgid "Video #3:"
+msgstr ""
+
+msgid "Video #4:"
+msgstr ""
+
+msgid "PC-98 Window Accelerator Board"
+msgstr ""
+
+msgid "unlimited read"
+msgstr ""
+
+msgid "read"
+msgstr ""
+
+msgid "%1x read"
+msgstr ""
+
+msgid "Model: %1"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Media"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Data file: %1"
+msgstr ""
+
+msgid "Parent: %1"
+msgstr ""
+
+msgid "Host disk"
+msgstr ""
+
+msgid "%1 RPM"
+msgstr ""
+
+msgid "File path: %1"
+msgstr ""
+
+msgid "Speed: %1"
+msgstr ""
+
+msgid "Image format: %1"
+msgstr ""
+
+msgid "Size"
+msgstr ""
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr ""
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr ""
+
+msgid "&Add new…"
+msgstr ""
+
+msgid "Add &existing…"
+msgstr ""
+
+msgid "GamePad configuration"
+msgstr ""
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr ""
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr ""
+
+msgid "Separate threads, in turns"
+msgstr ""
+
+msgid "At the same time, barrier every period"
+msgstr ""
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr ""
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr ""
+
+msgid " per hour"
+msgstr ""
+
+msgid "Underclocked"
+msgstr ""
+
+msgid "Overclocked"
+msgstr ""
+
+msgid "Engineering Sample"
+msgstr ""
+
+msgid "Custom BIOS:"
+msgstr ""
+
+msgid "None (the board's own BIOS)"
+msgstr ""
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr ""
+
+msgid "Browse..."
+msgstr ""
+
+msgid "Choose a BIOS image"
+msgstr ""
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr ""
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr ""
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr ""
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr ""
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr ""
+
+msgid "%1. The board's BIOS size is not known."
+msgstr ""
+
+msgid "%1, the size of the board's BIOS."
+msgstr ""
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr ""
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr ""
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr ""
+
+msgid "Correctable error rate:"
+msgstr ""
+
+msgid "BIOS:"
+msgstr ""
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr ""
+
+msgid "Processor threads:"
+msgstr ""
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr ""
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr ""
+
+msgid "Pentium F00F erratum"
+msgstr ""
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr ""
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr ""
+
+msgid "Time && Date"
+msgstr ""
+
+msgid "Line: dials out to %1:%2"
+msgstr ""
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr ""
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr ""
+
+msgid "number %1"
+msgstr ""
+
+msgid "the exchange gives the number"
+msgstr ""
+
+msgid "Line: not connected"
+msgstr ""
+
+msgid "reports %1 bps"
+msgstr ""
+
+msgid "speaker on"
+msgstr ""
+
+msgid "speaker off"
+msgstr ""
+
+msgid "Modems on COM ports (external modems)"
+msgstr ""
+
+msgid "COM%1:"
+msgstr ""
+
+msgid "Internal modem (ISA card)"
+msgstr ""
+
+msgid "Now"
+msgstr ""
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr ""
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr ""
+
+msgid "on hook"
+msgstr ""
+
+msgid "dialling, ringing or training"
+msgstr ""
+
+msgid "online (carrier up)"
+msgstr ""
+
+msgid "in a voice call"
+msgstr ""
+
+msgid "the handset's call"
+msgstr ""
+
+msgid "unknown"
+msgstr ""
+
+msgid "line to %1:%2"
+msgstr ""
+
+msgid "line to any TCP/IP host dialled"
+msgstr ""
+
+msgid "telephone network, number %1"
+msgstr ""
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr ""
+
+msgid "no line"
+msgstr ""
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr ""
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr ""
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr ""
+
+msgid "Select TFTP folder"
+msgstr ""
+
+msgid "Select boot file"
+msgstr ""
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr ""
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr ""
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr ""
+
+msgid "Subnet:"
+msgstr ""
+
+msgid "TFTP folder:"
+msgstr ""
+
+msgid "Boot file:"
+msgstr ""
+
+msgid "Card %1:"
+msgstr ""
+
+msgid "Devices"
+msgstr ""
+
+msgid "Memory expansion cards"
+msgstr ""
+
+msgid "ROM cards"
+msgstr ""
+
+msgid "Video capture card:"
+msgstr ""
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr ""
+
+msgid "Arcade IO"
+msgstr ""
+
+msgid "Capture"
+msgstr ""
+
+msgid "Group"
+msgstr ""
+
+msgid "Location"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "ROM images"
+msgstr ""
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr ""
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr ""
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr ""
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr ""
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr ""
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr ""
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr ""
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr ""
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr ""
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr ""
+
+msgid "No arcade I/O board."
+msgstr ""
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr ""
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr ""
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr ""
+
+msgid "Select a board above, then configure it."
+msgstr ""
+
+msgid "This board has no settings to configure."
+msgstr ""
+
+msgid "Configure the %1."
+msgstr ""
+
+msgid "Unknown device"
+msgstr ""
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr ""
+
+msgid "Arcade I/O board:"
+msgstr ""
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr ""
+
+msgid "Internal modem:"
+msgstr ""
+
+msgid "USB controller:"
+msgstr ""
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr ""
+
+msgid "Beige Guest Tools"
+msgstr ""
+
+msgid "VFIO"
+msgstr ""
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr ""
+
+msgid "Custom ROM:"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "MD DATA drives"
+msgstr ""
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr ""
+
+msgid "PC Card controller:"
+msgstr ""
+
+msgid "Card:"
+msgstr ""
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr ""
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr ""
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr ""
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr ""
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr ""
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr ""
+
+msgid "Choose one above to fit it."
+msgstr ""
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr ""
+
+msgid "This card has no settings to configure."
+msgstr ""
+
+msgid "Set up in the Modems category (Configure)."
+msgstr ""
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr ""
+
+msgid "Port %1:"
+msgstr ""
+
+msgid "Hub port %1:"
+msgstr ""
+
+msgid "USB keyboard"
+msgstr ""
+
+msgid "USB mouse"
+msgstr ""
+
+msgid "USB game controller %1"
+msgstr ""
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr ""
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr ""
+
+msgid "Host device %1 (from the USB menu)"
+msgstr ""
+
+msgid "Motherboard"
+msgstr ""
+
+msgid "Motherboard (second USB controller)"
+msgstr ""
+
+msgid "%1 (card %2)"
+msgstr ""
+
+msgid "SAASound (more accurate)"
+msgstr ""
+
+msgid "Legacy"
+msgstr ""
+
+msgid "%1 (not detected)"
+msgstr ""
+
+msgid "C/MS synth driver:"
+msgstr ""
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr ""
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr ""
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr ""
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr ""
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr ""
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr ""
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr ""
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr ""
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr ""
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr ""
+
+msgid "Processors before the 386 are not estimated."
+msgstr ""
+
+msgid "This computer's speed could not be measured."
+msgstr ""
+
+msgid "%1 FPU"
+msgstr ""
+
+msgid "Status: %1"
+msgstr ""
+
+msgid "Next floppy image of the playlist"
+msgstr ""
+
+msgid "Previous floppy image of the playlist"
+msgstr ""
+
+msgid "Next CD image of the playlist"
+msgstr ""
+
+msgid "Previous CD image of the playlist"
+msgstr ""
+
+msgid "Next removable disk image of the playlist"
+msgstr ""
+
+msgid "Previous removable disk image of the playlist"
+msgstr ""
+
+msgid "Next MO image of the playlist"
+msgstr ""
+
+msgid "Previous MO image of the playlist"
+msgstr ""
+
+msgid "Next tape image of the playlist"
+msgstr ""
+
+msgid "Previous tape image of the playlist"
+msgstr ""
+
+msgid "Next MD DATA image of the playlist"
+msgstr ""
+
+msgid "Previous MD DATA image of the playlist"
+msgstr ""
+
+msgid "Next cassette image of the playlist"
+msgstr ""
+
+msgid "Previous cassette image of the playlist"
+msgstr ""
+
+msgid "Next cartridge image of the playlist"
+msgstr ""
+
+msgid "Previous cartridge image of the playlist"
+msgstr ""
+
+msgid "Status bar"
+msgstr ""
+
+msgid "Dynamic recompiler is active"
+msgstr ""
+
+msgid "Dynamic recompiler is inactive"
+msgstr ""
+
+msgid "Roland Sound Canvas"
+msgstr ""
+
+msgid "Cartridges"
+msgstr ""
+
+msgid "PC Card slots"
+msgstr ""
+
+msgid "Board LEDs"
+msgstr ""
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] ""
+msgstr[1] ""

@@ -542,13 +542,13 @@ msgid "Keyboard:"
 msgstr "键盘:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "按键重复:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "按住按键时，是按照模拟键盘的方式依模拟时间重复，还是按照主机按键重复发送的方式重复。"
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "模拟的键盘"
 
 msgid "Keyboard"
 msgstr "键盘"
@@ -1334,7 +1334,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 设备配置"
 
 msgid "Advanced"
-msgstr ""
+msgstr "高级"
 
 msgid "Compatibility"
 msgstr ""
@@ -4039,154 +4039,154 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr "若要将 PCI 设备准备好以直通至 Beige，需要进行身份验证。"
 
 msgid "Built-in"
-msgstr ""
+msgstr "内置"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "高级搜索"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "名称或别名"
 
 msgid "Name:"
 msgstr "名称:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "芯片组:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "任意"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "至少支持:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "勾选：必须有。填充：可有可无。空白：不能有。"
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA（8 位）"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA（16 位）"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
 msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2 端口"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr 侧挂扩展"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTi 局部总线"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "板载设备"
 
 msgid "Video"
 msgstr "显卡"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "电源管理和 APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "内置设备"
 
 msgid "Sound:"
-msgstr ""
+msgstr "声音:"
 
 msgid "Network:"
 msgstr "网络："
 
 msgid "Machine type"
-msgstr ""
+msgstr "机器类型"
 
 msgid "Chipset"
-msgstr ""
+msgstr "芯片组"
 
 msgid "On-board video"
-msgstr ""
+msgstr "板载显卡"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "板载声卡"
 
 msgid "On-board network"
-msgstr ""
+msgstr "板载网卡"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "板载 SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "选择"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "找到的机型：%1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "正在加载机型列表..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "高级搜索..."
 
 msgid "Disabled"
 msgstr "禁用"
@@ -4207,49 +4207,49 @@ msgid "Software-initiated poweroff device (IBM 5140)"
 msgstr "软件触发关机设备 (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "准确"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "准确度"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "只有依赖非常特定的硬件行为的软件才需要这些设置。它们可能会大幅降低性能。"
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "跟踪 FPU 指令和数据指针"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "使用旧的 86Box 核心运行 8088、8086、V20 和 V30，而不是周期精确的 XTCE 核心。速度更快，但准确度较低。"
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "使用旧版 8088/8086/V20/V30 核心"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "模拟的可编程间隔定时器 (PIT) 的工作方式。\n某些软件会读取其计数器以获得精确计时。\n\n自动：使用所选机型的推荐模式。\n准确：像真实芯片一样在每个时钟周期更新计数器，但速度较慢。\n快：仅在需要时更新计数器，可能会使对时序敏感的软件出错。"
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "将客户机代码按块转换为主机代码，而不是逐条解释指令。速度快得多，并且是最快的处理器所必需的。"
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "使用 486 所用的较快解释器运行这些处理器，而不是它们各自更准确的解释器。启用动态重编译器时无效。"
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "精确模拟 FPU 的 80 位运算、舍入和异常，而不使用更快但精度较低的 64 位近似。"
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "在重编译的代码中，使 FPU 的最后一条指令指针和操作数指针（由 FNSTENV 和 FNSAVE 保存）保持最新。某些 FPU 异常处理程序和诊断程序需要它们。"
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "使调试寄存器（DR0 至 DR7）中设置的断点在 486 及更高版本的处理器上触发。仅调试器和依赖此功能的软件需要。"
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "磁盘映像头无效或扇区大小不受支持。"
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "磁带类型:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4300,7 +4300,7 @@ msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "串口卡"
 
 msgid "USB card"
 msgstr ""
@@ -4312,7 +4312,7 @@ msgid "Unknown"
 msgstr "未知"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "端口转发…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4921,55 +4921,55 @@ msgid "&Properties…"
 msgstr ""
 
 msgid "CD-ROM drive properties"
-msgstr ""
+msgstr "光盘驱动器属性"
 
 msgid "Floppy drive properties"
-msgstr ""
+msgstr "软盘驱动器属性"
 
 msgid "Hard disk properties"
-msgstr ""
+msgstr "硬盘属性"
 
 msgid "MD DATA drive properties"
-msgstr ""
+msgstr "MD DATA 驱动器属性"
 
 msgid "Magneto-optical drive properties"
-msgstr ""
+msgstr "磁光盘驱动器属性"
 
 msgid "Removable disk drive properties"
-msgstr ""
+msgstr "可移动磁盘驱动器属性"
 
 msgid "Tape drive properties"
-msgstr ""
+msgstr "磁带驱动器属性"
 
 msgid "FDC %1"
-msgstr ""
+msgstr "FDC %1"
 
 msgid "Add a new CD-ROM drive"
-msgstr ""
+msgstr "添加新的光盘驱动器"
 
 msgid "Add a new MD DATA drive"
-msgstr ""
+msgstr "添加新的 MD DATA 驱动器"
 
 msgid "Add a new floppy drive"
-msgstr ""
+msgstr "添加新的软盘驱动器"
 
 msgid "Add a new magneto-optical drive"
-msgstr ""
+msgstr "添加新的磁光盘驱动器"
 
 msgid "Add a new removable disk drive"
-msgstr ""
+msgstr "添加新的可移动磁盘驱动器"
 
 msgid "Add a new tape drive"
-msgstr ""
+msgstr "添加新的磁带驱动器"
 
 msgid "No drives"
-msgstr ""
+msgstr "没有驱动器"
 
 msgid "No free channels"
-msgstr ""
+msgstr "没有空闲通道"
 
 msgid "Parallel port"
-msgstr ""
+msgstr "并口"
 
 msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
 msgstr "此虚拟机未启用 Beige Guest Tools。\n\n请先在“设置 > 集成”中启用，然后再安装。"
@@ -5467,3 +5467,836 @@ msgstr[0] "%n 天前"
 msgid "%n more fit"
 msgid_plural "%n more fit"
 msgstr[0] "还可安装 %n 张"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "此文件适用于“%1”。"
+
+msgid "This file is not for \"%1\"."
+msgstr "此文件不适用于“%1”。"
+
+msgid "PnP assigned"
+msgstr "由 PnP 分配"
+
+msgid "Not applicable (PnP off)"
+msgstr "不适用（PnP 已关闭）"
+
+msgid "Not applicable (machine group)"
+msgstr "不适用（机型组）"
+
+msgid "&Key Generator..."
+msgstr "密钥生成器(&K)..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "将序列号和国家/地区写入板卡的 U9 芯片和 Abyss 密钥"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMaster 密钥:"
+
+msgid "&Properties"
+msgstr "属性(&P)"
+
+msgid "&Add…"
+msgstr "添加(&A)…"
+
+msgid "&Add"
+msgstr "添加(&A)"
+
+msgid "Sparse"
+msgstr "稀疏"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "立即创建映像；仅在写入数据时才占用磁盘空间。需要支持稀疏文件的文件系统。"
+
+msgid "Preallocated"
+msgstr "预分配"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "立即预留全部磁盘空间，但不写入数据。如果文件系统不支持，则用零填充整个映像。"
+
+msgid "Write the whole image with zeros."
+msgstr "用零填充整个映像。"
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2 映像 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "差分 QCOW2 映像 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2 映像"
+
+msgid "Differencing QCOW2 image"
+msgstr "差分 QCOW2 映像"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "此映像未存储其几何结构，因此上面的柱面、磁头和扇区数是根据映像大小推测的。如果磁盘无法启动，请输入创建时使用的值。"
+
+msgid "Allocation:"
+msgstr "分配方式:"
+
+msgid "Cluster size:"
+msgstr "簇大小:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "未找到父映像"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "未找到此 QCOW2 映像的父映像：\n%1\n\n要手动查找吗？"
+
+msgid "Select the parent image"
+msgstr "选择父映像"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "差分 QCOW2 映像需要 QCOW2、VHD 或原始格式的父映像。"
+
+msgid "Could not change the parent image."
+msgstr "无法更改父映像。"
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "检测到块设备: %1\n大小: %2 MB\n几何结构 (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2、VHD 和原始映像"
+
+msgid "Unsupported parent image"
+msgstr "不支持的父映像"
+
+msgid "Failed to read the parent image."
+msgstr "读取父映像失败。"
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "无法读取此磁盘映像的父映像。"
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "仅 PC-98 机型提供 256 字节扇区的映像"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 的 SASI 硬盘使用 256 字节扇区"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "在此接口上创建映像时使用 512 字节扇区"
+
+msgid "Sector size:"
+msgstr "扇区大小:"
+
+msgid "Sector size in bytes"
+msgstr "扇区大小（字节）"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1（板载）"
+
+msgid "Onboard %1"
+msgstr "板载 %1"
+
+msgid "%1: no free channels"
+msgstr "%1：没有空闲通道"
+
+msgid "%1: channels %2 in use"
+msgstr "%1：通道 %2 已被占用"
+
+msgid "Onboard controller"
+msgstr "板载控制器"
+
+msgid "No controller"
+msgstr "无控制器"
+
+msgid "Triggers (combined)"
+msgstr "扳机键（合并）"
+
+msgid "GamePad model"
+msgstr "GamePad 型号"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "插槽 3 和 4 串接在插槽 1 和 2 之后。GamePad-I 无法串接其他控制器。"
+
+msgid "Processors:"
+msgstr "处理器:"
+
+msgid "Removable disk type:"
+msgstr "可移动磁盘类型:"
+
+msgid "MO type:"
+msgstr "MO 类型:"
+
+msgid "EGA and VGA cards"
+msgstr "EGA 和 VGA 显卡"
+
+msgid "&New core (recommended)"
+msgstr "新核心（推荐）(&N)"
+
+msgid "&Old core"
+msgstr "旧核心(&O)"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "更改将在下次硬重置时生效。尚未迁移到新核心的显卡始终使用旧核心。"
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "已设置环境变量 %1：无论在此处如何选择，都将使用旧核心。"
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "已设置环境变量 %1：无论在此处如何选择，都将使用新核心。"
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "可随时通过状态栏上的钢琴图标显示该面板。"
+
+msgid "Clear"
+msgstr "清除"
+
+msgid "Icon order"
+msgstr "图标顺序"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "窗口左下角图标的顺序，此处从上到下对应窗口中从左到右。拖动某个组或使用按钮即可移动。"
+
+msgid "Move &up"
+msgstr "上移(&U)"
+
+msgid "Move &down"
+msgstr "下移(&D)"
+
+msgid "De&fault order"
+msgstr "默认顺序(&F)"
+
+msgid "IDE Conflict"
+msgstr "IDE 冲突"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "以下 IDE 控制器所需的通道已被其他设备占用，将无法工作："
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "仍要保存配置吗？"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "显卡 #3:"
+
+msgid "Video #4:"
+msgstr "显卡 #4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 窗口加速卡"
+
+msgid "unlimited read"
+msgstr "读取速度无限制"
+
+msgid "read"
+msgstr "读取"
+
+msgid "%1x read"
+msgstr "%1x 读取"
+
+msgid "Model: %1"
+msgstr "型号：%1"
+
+msgid "Media"
+msgstr "介质"
+
+msgid "Data file: %1"
+msgstr "数据文件：%1"
+
+msgid "Parent: %1"
+msgstr "父映像：%1"
+
+msgid "Host disk"
+msgstr "主机磁盘"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "文件路径：%1"
+
+msgid "Speed: %1"
+msgstr "速度：%1"
+
+msgid "Image format: %1"
+msgstr "映像格式：%1"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "安全写入 (QCOW2)：在主机磁盘上保证每次写入的顺序；速度较慢"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "在主机崩溃或断电时保持映像一致，并使客户机的缓存刷新操作等到数据写入主机磁盘后才完成。"
+
+msgid "&Add new…"
+msgstr "新建并添加(&A)…"
+
+msgid "Add &existing…"
+msgstr "添加现有映像(&E)…"
+
+msgid "GamePad configuration"
+msgstr "GamePad 配置"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "插槽 %1 中的 GamePad-I 无法串接其他控制器。插槽 %2 中的控制器将不可用。"
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "所有 CPU 在同一主机 CPU 核心上运行（慢）"
+
+msgid "Separate threads, in turns"
+msgstr "独立线程，轮流运行"
+
+msgid "At the same time, barrier every period"
+msgstr "同时运行，每个周期同步一次"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPU 在多个主机核心上运行（80µs - 快）"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPU 在多个主机核心上运行（160µs - 更快）"
+
+msgid " per hour"
+msgstr " 次/小时"
+
+msgid "Underclocked"
+msgstr "降频"
+
+msgid "Overclocked"
+msgstr "超频"
+
+msgid "Engineering Sample"
+msgstr "工程样品"
+
+msgid "Custom BIOS:"
+msgstr "自定义 BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "无（主板自带的 BIOS）"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "下次硬重置时用于代替主板自带 BIOS 的 BIOS 映像文件。ROM 集不会被更改。"
+
+msgid "Browse..."
+msgstr "浏览..."
+
+msgid "Choose a BIOS image"
+msgstr "选择 BIOS 映像"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOS 映像 (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;所有文件 (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1（默认）；可在“配置”中选择 %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "自定义文件 %1（主板自带：%2）"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "无法读取该文件：将使用主板自带的 BIOS。"
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "文件大小必须在 1 字节到 1 MB 之间：将使用主板自带的 BIOS。"
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1。主板的 BIOS 大小未知。"
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1，与主板的 BIOS 大小相同。"
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1，小于主板的 %2 BIOS：将重复其内容以填满 BIOS 区域。这可能不是适用于此主板的 BIOS。"
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1，大于主板的 %2 BIOS：BIOS 区域将扩大到 %3。这可能不是适用于此主板的 BIOS。"
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "由芯片组报告；内存内容不会改变。"
+
+msgid "Correctable error rate:"
+msgstr "可纠正错误率:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "具有多个处理器插座的主板可以运行两个或更多 Intel Pentium、Pentium MMX 或 P6 系列处理器，数量以主板支持的上限为准。使用多个处理器需要动态重编译器；在一个主机核心上运行时，每个处理器的速度约为单个处理器时的 1/N。"
+
+msgid "Processor threads:"
+msgstr "处理器线程:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "处理器在主机上的运行方式。同一主机核心：各处理器在一个核心上轮流运行（经过最多测试，且每次运行结果完全一致）。多个主机核心：所有处理器同时运行，各自占用一个主机核心，速度快得多；某个处理器最多可比其他处理器超前 80 µs 或 160 µs，然后才会等待。160 µs 最快，80 µs 则使各处理器的时钟更接近。"
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pentium 勘误 81：使用寄存器操作数执行 LOCK CMPXCHG8B 会使计算机挂起，直到重置，除非操作系统采取了规避措施"
+
+msgid "Pentium F00F erratum"
+msgstr "Pentium F00F 缺陷"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "安装在 386DX 旁边插座中的 Weitek 浮点协处理器，内存映射在 C0000000h；程序可将其与 387 同时使用，或用来代替 387"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167 协处理器"
+
+msgid "Time && Date"
+msgstr "时间和日期"
+
+msgid "Line: dials out to %1:%2"
+msgstr "线路：拨出至 %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "线路：拨出至客户机作为号码拨打的 TCP/IP 主机"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "线路：电话网 (Beige ISP)，位于 %1"
+
+msgid "number %1"
+msgstr "号码 %1"
+
+msgid "the exchange gives the number"
+msgstr "号码由交换机分配"
+
+msgid "Line: not connected"
+msgstr "线路：未连接"
+
+msgid "reports %1 bps"
+msgstr "报告 %1 bps"
+
+msgid "speaker on"
+msgstr "扬声器开"
+
+msgid "speaker off"
+msgstr "扬声器关"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "COM 端口上的调制解调器（外置）"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "内置调制解调器（ISA 卡）"
+
+msgid "Now"
+msgstr "当前状态"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "无（COM%1 已在“端口”中关闭）"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1（在“端口”中选择的其他设备）"
+
+msgid "on hook"
+msgstr "已挂机"
+
+msgid "dialling, ringing or training"
+msgstr "正在拨号、振铃或协商"
+
+msgid "online (carrier up)"
+msgstr "在线（已建立载波）"
+
+msgid "in a voice call"
+msgstr "语音通话中"
+
+msgid "the handset's call"
+msgstr "听筒通话中"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "line to %1:%2"
+msgstr "连接到 %1:%2 的线路"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "连接到所拨打的任意 TCP/IP 主机的线路"
+
+msgid "telephone network, number %1"
+msgstr "电话网，号码 %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "电话网，未注册（Beige ISP 是否正在 %1 上运行？）"
+
+msgid "no line"
+msgstr "无线路"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "没有正在运行的调制解调器（虚拟机已关机，或没有调制解调器）。"
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "此 SLiRP 适配器的自定义 /24 子网，此处仅指定前三个八位组。留空则使用默认值。"
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "选择“无”时，将不使用网卡。"
+
+msgid "Select TFTP folder"
+msgstr "选择 TFTP 文件夹"
+
+msgid "Select boot file"
+msgstr "选择启动文件"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "不允许使用环回 (127.0.0.0/8)、D/E 类 (224.0.0.0/3) 和本网络 (0.0.0.0/24) 前缀。"
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "此前缀不在专用地址范围（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16）内。互联网访问可能会受影响。"
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "以 802.3 LLC/SNAP 格式接收 IPv4 和 ARP"
+
+msgid "Subnet:"
+msgstr "子网:"
+
+msgid "TFTP folder:"
+msgstr "TFTP 文件夹:"
+
+msgid "Boot file:"
+msgstr "启动文件:"
+
+msgid "Card %1:"
+msgstr "卡 %1:"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "Memory expansion cards"
+msgstr "内存扩展卡"
+
+msgid "ROM cards"
+msgstr "ROM 卡"
+
+msgid "Video capture card:"
+msgstr "视频采集卡:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools：无需捕捉鼠标，客户机的指针即可跟随主机的指针；共享剪贴板和文件，并可将文件拖入和拖出。请通过“工具 > 安装 Beige Guest Tools”在客户机中安装代理程序。"
+
+msgid "Arcade IO"
+msgstr "街机 I/O"
+
+msgid "Capture"
+msgstr "采集"
+
+msgid "Group"
+msgstr "组"
+
+msgid "Location"
+msgstr "位置"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "ROM images"
+msgstr "ROM 映像"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "最多四张卡；此主板有多少个空闲的 PCI 插槽，需运行一次后才能得知。"
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "USB 控制器卡是 PCI 卡，而此虚拟机没有 PCI 插槽。要安装此卡，请在“机型”页面中选择带 PCI 插槽的机型。"
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "此版本不支持 USB 直通，因此无法连接主机上的设备。"
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "USB 1.1 卡 (UHCI) 支持全速和低速设备；USB 2.0 卡（EHCI 加 UHCI 伴随控制器）支持任何设备。两者都有两个端口。主机 USB 设备通过 USB 菜单连接；连接到虚拟机的设备会与主机断开。"
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "视频采集卡是 PCI 或 16 位 ISA 卡，而此虚拟机没有这两种插槽。"
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Brooktree Bt848/849 或 Conexant Fusion 878A 电视采集芯片，用于 Hauppauge WinTV 和 ATI TV Wonder 等板卡，不含调谐器。可在“配置”中选择其视频输入的内容：彩条或原始 YUYV 文件。"
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "funworld Photo Play / I.G.O. I/O 卡 (8255)：六种硬币、四种纸币和两个机门按钮。可在“配置”中设置其 I/O 地址。"
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Merit Megatouch XL I/O 板 (CRT-500 Zeus)：四种硬币、Operator Setup、Calibrate、安全密钥、CS4231A 编解码器和 U12 ROM 窗口。可在“配置”中选择密钥转储、板载 ROM、电池供电 RAM 和 DIP 开关。"
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Merit Megatouch MAXX I/O 板 (Millennium)：四种硬币、Operator Setup、Calibrate、安全密钥和 PC 卡插槽。可在“配置”中选择密钥转储和 DIP 开关。"
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Midway Dolphin I/O 板 (TouchMaster II)，ISA，地址 D0000h，IRQ 5：三种硬币、TEST、Calibrate，以及 U9 和 Abyss 安全芯片（保存为 dolphin_u9.nvr / dolphin_abyss.nvr；文件缺失时为空白）。可在“配置”中设置 DIP 开关以及是否安装 Abyss 密钥。"
+
+msgid "No arcade I/O board."
+msgstr "没有街机 I/O 板。"
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "街机 I/O 板是 ISA 卡，而此虚拟机没有 ISA 插槽。"
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "要安装此卡，请在“机型”页面中选择带 ISA 插槽的机型。"
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "未安装板卡，因此无法配置。"
+
+msgid "Select a board above, then configure it."
+msgstr "请先在上方选择板卡，然后再进行配置。"
+
+msgid "This board has no settings to configure."
+msgstr "此板卡没有可配置的设置。"
+
+msgid "Configure the %1."
+msgstr "配置 %1。"
+
+msgid "Unknown device"
+msgstr "未知设备"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "投币式机柜中用于连接投币装置和操作员按钮的 ISA 卡。一台虚拟机最多安装一张。安装后，其控件会显示在工具栏和“I/O 板”菜单中。"
+
+msgid "Arcade I/O board:"
+msgstr "街机 I/O 板:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "ISA 卡形式的内置调制解调器：自带 COM 端口，可使用即插即用，或通过跳线设为某个 COM 端口的地址。"
+
+msgid "Internal modem:"
+msgstr "内置调制解调器:"
+
+msgid "USB controller:"
+msgstr "USB 控制器:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "在客户机中运行 Beige Guest Tools 代理程序后，无需捕捉即可集成鼠标，并共享剪贴板"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "未找到设备。请确保系统已启用 VT-d 或 IOMMU。"
+
+msgid "Custom ROM:"
+msgstr "自定义 ROM:"
+
+msgid "MD DATA drives"
+msgstr "MD DATA 驱动器"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "与 Intel 82365SL 兼容的 PC 卡 (PCMCIA) 控制器，常见于笔记本电脑和 PC 卡适配卡：\nCirrus Logic CL-PD6722：ISA 卡，端口 3E0h-3E1h，两个插座；或\nIntel 82092AA：PCI 卡，两个或四个插座；或\nCirrus Logic CL-PD6729：PCI 卡，两个插座；或\nVadem VG-469：ISA 卡，端口 3E0h-3E1h 或 3E2h-3E3h，两个插座。\nDOS 卡服务和插座服务、Windows 95/98 以及 Linux（i82365、i82092）均可识别。"
+
+msgid "PC Card controller:"
+msgstr "PC 卡控制器:"
+
+msgid "Card:"
+msgstr "卡:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "PC 卡控制器是 ISA 和 PCI 卡，而此虚拟机没有这两种插槽。"
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "要安装此卡，请在“机型”页面中选择带 ISA 或 PCI 插槽的机型。"
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "此 PC 卡控制器是 PCI 卡，而此虚拟机没有 PCI 插槽。"
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "此 PC 卡控制器是 ISA 卡，而此虚拟机没有 ISA 插槽。"
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "请在上方选择其他控制器，或在“机型”页面中选择其他机型。"
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "未安装控制器时，插座不可用。"
+
+msgid "Choose one above to fit it."
+msgstr "请在上方选择一个以进行安装。"
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "插座为空，因此无法配置。\n请先选择一张卡。"
+
+msgid "This card has no settings to configure."
+msgstr "此卡没有可配置的设置。"
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "在“调制解调器”类别中设置（“配置”）。"
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "虚拟机运行时，也可在此处插入、移动或移除游戏控制器，无需重置。"
+
+msgid "Port %1:"
+msgstr "端口 %1:"
+
+msgid "Hub port %1:"
+msgstr "集线器端口 %1:"
+
+msgid "USB keyboard"
+msgstr "USB 键盘"
+
+msgid "USB mouse"
+msgstr "USB 鼠标"
+
+msgid "USB game controller %1"
+msgstr "USB 游戏控制器 %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1 集线器（4 端口）"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0 集线器（4 端口）"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "主机设备 %1（来自 USB 菜单）"
+
+msgid "Motherboard"
+msgstr "主板"
+
+msgid "Motherboard (second USB controller)"
+msgstr "主板（第二个 USB 控制器）"
+
+msgid "%1 (card %2)"
+msgstr "%1（卡 %2）"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound（更准确）"
+
+msgid "Legacy"
+msgstr "旧版"
+
+msgid "%1 (not detected)"
+msgstr "%1（未检测到）"
+
+msgid "C/MS synth driver:"
+msgstr "C/MS 合成器驱动:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "最慢的部分：%1 的 3D，满载时约为全速的 %2%。"
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "在显卡选项中改用主机 GPU (Vulkan) 绘制 3D，应会有所改善。"
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D 和 DOS 程序仍可能全速运行。"
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "使用 SSE 的程序可能以约 %1% 的速度运行。其他程序应能保持 100%。"
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "最慢的部分：处理器，满载时约为全速的 %1%。"
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "未使虚拟机满载的程序仍可以 100% 的速度运行。"
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "已安装的某张 3D 卡未经测量；其 3D 性能不计入估计。"
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan 无法在此计算机上运行；3D 按由 CPU 绘制计算。"
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "使用软浮点 FPU 时会比此估计更慢。"
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "此估计来自 %1 对此计算机进行的简短测试。"
+
+msgid "Processors before the 386 are not estimated."
+msgstr "不对 386 之前的处理器进行估计。"
+
+msgid "This computer's speed could not be measured."
+msgstr "无法测量此计算机的速度。"
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "状态：%1"
+
+msgid "Next floppy image of the playlist"
+msgstr "播放列表中的下一个软盘映像"
+
+msgid "Previous floppy image of the playlist"
+msgstr "播放列表中的上一个软盘映像"
+
+msgid "Next CD image of the playlist"
+msgstr "播放列表中的下一个光盘映像"
+
+msgid "Previous CD image of the playlist"
+msgstr "播放列表中的上一个光盘映像"
+
+msgid "Next removable disk image of the playlist"
+msgstr "播放列表中的下一个可移动磁盘映像"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "播放列表中的上一个可移动磁盘映像"
+
+msgid "Next MO image of the playlist"
+msgstr "播放列表中的下一个 MO 映像"
+
+msgid "Previous MO image of the playlist"
+msgstr "播放列表中的上一个 MO 映像"
+
+msgid "Next tape image of the playlist"
+msgstr "播放列表中的下一个磁带映像"
+
+msgid "Previous tape image of the playlist"
+msgstr "播放列表中的上一个磁带映像"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "播放列表中的下一个 MD DATA 映像"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "播放列表中的上一个 MD DATA 映像"
+
+msgid "Next cassette image of the playlist"
+msgstr "播放列表中的下一个盒式磁带映像"
+
+msgid "Previous cassette image of the playlist"
+msgstr "播放列表中的上一个盒式磁带映像"
+
+msgid "Next cartridge image of the playlist"
+msgstr "播放列表中的下一个卡带映像"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "播放列表中的上一个卡带映像"
+
+msgid "Status bar"
+msgstr "状态栏"
+
+msgid "Dynamic recompiler is active"
+msgstr "动态重编译器已启用"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "动态重编译器未启用"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "卡带"
+
+msgid "PC Card slots"
+msgstr "PC 卡插槽"
+
+msgid "Board LEDs"
+msgstr "主板 LED"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "此主板有 %n 个 PCI 插槽"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "其中 %n 个可用于 USB 卡（以虚拟机上次启动时为准）。"
+
+msgid "Disable pixel and line doubling"
+msgstr "禁用像素和扫描线加倍"
+
+msgid "Socket %1"
+msgstr "插座 %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz（由主机重采样）"
