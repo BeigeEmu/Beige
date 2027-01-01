@@ -120,13 +120,14 @@ lastRun(const QDateTime &when)
     return when.date().toString(Qt::ISODate);
 }
 
-/* 1.2 GB, 540 MB */
+/* 80.0 GiB, 540 MiB: the units of the list of disks */
 inline QString
 size(qint64 bytes)
 {
-    if (bytes >= (qint64) 1000 * 1000 * 1000)
-        return QString::number(bytes / 1e9, 'f', 1) + " GB";
-    return QString::number(bytes / 1000000) + " MB";
+    const qint64 mib = bytes >> 20;
+    if (mib >= 1024)
+        return QString::number(mib / 1024.0, 'f', 1) + " GiB";
+    return QString::number(mib) + " MiB";
 }
 
 }

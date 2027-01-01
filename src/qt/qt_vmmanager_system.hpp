@@ -137,6 +137,7 @@ public:
     int           machineId = -1; /* in machines[], -1 if unknown */
     qint64        diskBytes = 0;
     int           diskCount = 0;
+    QStringList   diskModels; /* in the order of Display::Name::Disks */
     QDateTime     startTime; /* invalid while stopped */
     QStringList   eventLog;
     void          logEvent(const QString &text);
