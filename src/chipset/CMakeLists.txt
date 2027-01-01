@@ -50,6 +50,7 @@ add_library(chipset OBJECT
     intel_386ex_wdt.c
     intel_420ex.c
     intel_4x0.c
+    intel_i810.c
     intel_i815.c
     intel_i845.c
     intel_ich2.c

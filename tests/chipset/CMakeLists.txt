@@ -12,7 +12,7 @@ if(BUILD_TESTING)
     beige_test_cpu_shim(intel_386ex_dma_tests)
     add_test(NAME Intel386EX.DMA COMMAND intel_386ex_dma_tests)
 
-    # Beige: the 82810/82810-DC100/82810E GMCH (intel_i815.c, included by
+    # Beige: the 82810/82810-DC100/82810E GMCH (intel_i810.c, included by
     # the test) with fakes for the memory map, SMRAM, PCI and graphics.
     add_executable(intel_i810_tests intel_i810_test.c)
     target_include_directories(intel_i810_tests PRIVATE
