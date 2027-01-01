@@ -514,6 +514,8 @@ extern mem_mapping_t *mem_trap_cpu_mapping(uint32_t addr, int write);
 #ifndef __cplusplus
 /* C11's _Atomic is not C++'s std::atomic; no C++ source reads it. */
 extern _Atomic uint32_t mem_mapping_gen;
+/* Odd while mem_mapping_recalc() rebuilds the map (mem_map_is_ram(), mem.c) */
+extern uint32_t         mem_mapping_seq;
 #endif
 extern size_t         mem_ram_size(void);
 

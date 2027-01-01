@@ -99,6 +99,23 @@ bql_unlock_scope(int *unused)
 #define BQL_SCOPE() \
     int bql_scope_ __attribute__((cleanup(bql_unlock_scope), unused)) = (bql_lock(), 0)
 
+/* The same, but without it while free_ holds, until BQL_SCOPE_TAKE(). */
+static inline void
+bql_unlock_scope_if(int *held)
+{
+    if (*held)
+        bql_unlock();
+}
+#define BQL_SCOPE_UNLESS(free_) \
+    int bql_scope_ __attribute__((cleanup(bql_unlock_scope_if))) = (free_) ? 0 : (bql_lock(), 1)
+#define BQL_SCOPE_TAKE()    \
+    do {                    \
+        if (!bql_scope_) {  \
+            bql_lock();     \
+            bql_scope_ = 1; \
+        }                   \
+    } while (0)
+
 /* Both forced inline: every block run not linked takes and lets go of the
    code lock, and GCC kept them out of line in the large dispatch loop (a
    call each, 1% of a one-processor machine's time). */
