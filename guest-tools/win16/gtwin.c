@@ -704,7 +704,7 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 
         if (!do_install && !quiet &&
             (MessageBox(NULL, "Install " AGENT_TITLE " so it starts with Windows?\n\n"
-                              "(No runs it this time only.)",
+                              "Clicking \"No\" runs it this time only",
                         AGENT_TITLE, MB_YESNO | MB_ICONQUESTION) == IDYES))
             do_install = 1;
         if (do_install && !install(quiet))
