@@ -3336,7 +3336,7 @@ msgid "Program not linked:\n\n%1"
 msgstr "Programa não ligado:\n\n%1"
 
 msgid "Shader Manager"
-msgstr "Gerenciador de shaders"
+msgstr "Gestor de shaders"
 
 msgid "Shader Configuration"
 msgstr "Configuração do shader"
@@ -3465,7 +3465,7 @@ msgid "An error occurred trying to wipe the NVRAM contents of the virtual machin
 msgstr "Occorreu um error na tentativa de limpar os conteúdos da NVRAM da máquina virtual \"%1\""
 
 msgid "%1 VM Manager"
-msgstr "Gerenciador de MVs de %1"
+msgstr "Gestor de MV do %1"
 
 msgid "%n disk(s)"
 msgid_plural "%n disks"
