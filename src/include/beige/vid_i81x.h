@@ -1,6 +1,6 @@
 /*
  * Beige    The Intel 810/815 internal graphics device (vid_intel_i81x.c) as the
- *          GMCH (intel_i815.c) sees it.
+ *          GMCHs (intel_i810.c, intel_i815.c) see it.
  *
  *          Copyright 2026 Beige contributors.
  */

@@ -1,8 +1,8 @@
 /*
  * Beige: unit tests for the Intel 82810 / 82810-DC100 / 82810E GMCH
- * (src/chipset/intel_i815.c, the 810 variants).
+ * (src/chipset/intel_i810.c).
  *
- * intel_i815.c is included whole, so its PCI handlers can be called
+ * intel_i810.c is included whole, so its PCI handlers can be called
  * directly; the memory map, SMRAM, PCI and the graphics device are fakes
  * that record what the GMCH asks of them. The register facts are those of
  * the 82810/82810-DC100 datasheet (290656-002) and the 82810E datasheet
@@ -10,7 +10,7 @@
  * (290659-003, 290694-003). Each check prints and counts its failure; the
  * program returns non-zero if any failed.
  */
-#include "../../src/chipset/intel_i815.c"
+#include "../../src/chipset/intel_i810.c"
 
 /* ---------------------------------------------------------------- fakes */
 
@@ -18,9 +18,6 @@ uint32_t mem_size = 128 * 1024; /* KB */
 double   cpu_busspeed = 100000000.0;
 int      cpu_cache_ext_enabled;
 int      shadowbios;
-
-const device_t i815_agp_device = { .name = "i815 AGP (fake)" };
-const device_t agpgart_device  = { .name = "AGP GART (fake)" };
 
 #define PAGES (512 * 256) /* 512 MB of 4 KB pages */
 static uint16_t page_state[PAGES]; /* normal (non-SMM) accesses, mode 0 */
@@ -45,16 +42,7 @@ void flushmmucache_nopc(void) { }
 void cpu_update_waitstates(void) { }
 static int pci_speed;
 void cpu_set_pci_speed(int speed) { pci_speed = speed; }
-void cpu_set_agp_speed(UNUSED(int speed)) { }
 void pclog_ex(UNUSED(const char *fmt), UNUSED(va_list ap)) { }
-
-static void *device_added;
-void *
-device_add(const device_t *d)
-{
-    device_added = (void *) d;
-    return NULL;
-}
 
 void
 pci_add_card(UNUSED(uint8_t t), UNUSED(uint8_t (*r)(int, int, int, void *)),
@@ -62,9 +50,6 @@ pci_add_card(UNUSED(uint8_t t), UNUSED(uint8_t (*r)(int, int, int, void *)),
 {
     *slot = 0;
 }
-void pci_bridge_set_hidden(UNUSED(void *p), UNUSED(int h)) { }
-void agpgart_set_aperture(UNUSED(agpgart_t *d), UNUSED(uint32_t b), UNUSED(uint32_t s), UNUSED(int e)) { }
-void agpgart_set_gart(UNUSED(agpgart_t *d), UNUSED(uint32_t b)) { }
 
 /* SMRAM: each slot remembers its window. */
 static smram_t smrams[3];
@@ -125,7 +110,7 @@ static int failures;
         }                                        \
     } while (0)
 
-static i815_t *
+static i810_t *
 make(const device_t *d, uint32_t mb)
 {
     mem_size    = mb * 1024;
@@ -134,19 +119,19 @@ make(const device_t *d, uint32_t mb)
     memset(page_state, 0, sizeof(page_state));
     memset(smm_state, 0, sizeof(smm_state));
     gfx_enabled = -1;
-    return (i815_t *) i815_init(d);
+    return (i810_t *) i810_init(d);
 }
 
 static uint8_t
-rd(i815_t *dev, int addr)
+rd(i810_t *dev, int addr)
 {
-    return i815_read(0, addr, 1, dev);
+    return i810_read(0, addr, 1, dev);
 }
 
 static void
-wr(i815_t *dev, int addr, uint8_t val)
+wr(i810_t *dev, int addr, uint8_t val)
 {
-    i815_write(0, addr, 1, val, dev);
+    i810_write(0, addr, 1, val, dev);
 }
 
 static void
@@ -161,7 +146,7 @@ test_ids(void)
     };
 
     for (int i = 0; i < 3; i++) {
-        i815_t *dev = make(parts[i].d, 128);
+        i810_t *dev = make(parts[i].d, 128);
 
         CHECK((rd(dev, 0) | (rd(dev, 1) << 8)) == 0x8086, "%s VID", parts[i].d->name);
         CHECK((rd(dev, 2) | (rd(dev, 3) << 8)) == parts[i].did, "%s DID %02X%02X", parts[i].d->name, rd(dev, 3), rd(dev, 2));
@@ -174,16 +159,14 @@ test_ids(void)
         CHECK(rd(dev, 0x50) == 0x60, "%s GMCHCFG default 60h", parts[i].d->name);
         CHECK(rd(dev, 0x53) == parts[i].dramt, "%s DRAMT default %02X", parts[i].d->name, rd(dev, 0x53));
         CHECK(rd(dev, 0x92) == 0xff && rd(dev, 0x93) == 0xff, "%s BUFF_SC FFFFh", parts[i].d->name);
-        /* No AGP bridge, no GART. */
-        CHECK(dev->agp_bridge == NULL && dev->agpgart == NULL, "%s has no AGP", parts[i].d->name);
-        i815_close(dev);
+        i810_close(dev);
     }
 }
 
 static void
 test_pcicmd(void)
 {
-    i815_t *dev = make(&i810_device, 64);
+    i810_t *dev = make(&i810_device, 64);
 
     wr(dev, 0x04, 0x00);
     wr(dev, 0x05, 0xff);
@@ -192,30 +175,30 @@ test_pcicmd(void)
     dev->regs[0x07] = 0x70;
     wr(dev, 0x07, 0x50);
     CHECK(rd(dev, 0x07) == 0x20, "PCISTS R/WC, %02X", rd(dev, 0x07));
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_gmchcfg(void)
 {
-    i815_t *dev = make(&i810_device, 64);
+    i810_t *dev = make(&i810_device, 64);
 
     wr(dev, 0x50, 0x00);
     CHECK(rd(dev, 0x50) == 0x20, "GMCHCFG bit 5 reserved, reads 1: %02X", rd(dev, 0x50));
     wr(dev, 0x50, 0xff);
     CHECK(rd(dev, 0x50) == 0x6b, "810 GMCHCFG has no LMFS: %02X", rd(dev, 0x50));
-    i815_close(dev);
+    i810_close(dev);
 
     dev = make(&i810e_device, 64);
     wr(dev, 0x50, 0xff);
     CHECK(rd(dev, 0x50) == 0x7b, "810E GMCHCFG LMFS: %02X", rd(dev, 0x50));
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_pam(void)
 {
-    i815_t *dev = make(&i810_device, 64);
+    i810_t *dev = make(&i810_device, 64);
     const uint16_t rw = MEM_READ_INTERNAL | MEM_WRITE_INTERNAL;
     const uint16_t ro = MEM_READ_INTERNAL | MEM_WRITE_EXTANY;
     const uint16_t wo = MEM_READ_EXTANY | MEM_WRITE_INTERNAL;
@@ -236,13 +219,13 @@ test_pam(void)
     CHECK(page_state[0xd8] == wo && page_state[0xdc] == ext, "CD hole");
     wr(dev, 0x51, 0x00);
     CHECK(shadowbios == 0 && page_state[0xff] == ext, "PAMR back to 00h");
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_drp(void)
 {
-    i815_t *dev = make(&i810_device, 128);
+    i810_t *dev = make(&i810_device, 128);
 
     /* Before DRP is written the machine's memory is decoded. */
     CHECK(dev->tom == (128u << 20), "TOM before DRP");
@@ -269,13 +252,13 @@ test_drp(void)
     wr(dev, 0x70, 0x02);
     wr(dev, 0x52, 0x99);
     CHECK(rd(dev, 0x52) == 0x09, "DRP locked by D_LCK");
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_smram_gms(void)
 {
-    i815_t *dev = make(&i810_device, 64);
+    i810_t *dev = make(&i810_device, 64);
 
     wr(dev, 0x52, 0x09); /* 64 MB */
     CHECK(gfx_enabled == 0, "graphics off with GMS 00");
@@ -297,13 +280,13 @@ test_smram_gms(void)
     /* LSMM 11: the A and B segments are SMRAM. */
     wr(dev, 0x70, 0xcc);
     CHECK(smram_on[0] && smrams[0].host_base == 0xa0000 && smrams[0].size == 0x20000, "LSMM 11");
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_misc(void)
 {
-    i815_t *dev = make(&i810_device, 64);
+    i810_t *dev = make(&i810_device, 64);
 
     wr(dev, 0x80, 0xff);
     CHECK(rd(dev, 0x80) == 0x06, "810 MISCC2 %02X", rd(dev, 0x80));
@@ -313,29 +296,29 @@ test_misc(void)
     CHECK(rd(dev, 0x2c) == 0x34 && rd(dev, 0x2f) == 0x12, "SVID/SID write once");
     wr(dev, 0x58, 0xff);
     CHECK(rd(dev, 0x58) == 0x80 && page_state[0xf00] == (MEM_READ_EXTANY | MEM_WRITE_EXTANY), "15-16 MB hole");
-    i815_reset(dev);
+    i810_reset(dev);
     CHECK(rd(dev, 0x58) == 0x00 && page_state[0xf00] == (MEM_READ_INTERNAL | MEM_WRITE_INTERNAL), "hole closed at reset");
-    i815_close(dev);
+    i810_close(dev);
 
     dev = make(&i810e_device, 64);
     wr(dev, 0x80, 0xff);
     CHECK(rd(dev, 0x80) == 0xc6, "810E MISCC2 %02X", rd(dev, 0x80));
-    i815_close(dev);
+    i810_close(dev);
 }
 
 static void
 test_pci_clock(void)
 {
-    i815_t *dev;
+    i810_t *dev;
 
     cpu_busspeed = 66666666.0;
     dev          = make(&i810_device, 64);
     CHECK(pci_speed == 33333333, "66 MHz host: PCI %i", pci_speed);
-    i815_close(dev);
+    i810_close(dev);
     cpu_busspeed = 133333333.0;
     dev          = make(&i810e_device, 64);
     CHECK(pci_speed == 33333333, "133 MHz host: PCI %i", pci_speed);
-    i815_close(dev);
+    i810_close(dev);
     cpu_busspeed = 100000000.0;
 }
 

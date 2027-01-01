@@ -3229,7 +3229,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     desktop on the M6TSL.
     Intel 810 (2026-12-15, branch `i810`; report `Reports\i810 chipset 2026-12-15.md`; datasheets in
     `Info\Specs\Chipsets\Intel`: 290656/290659, 290676/290694, 290655/290677): the 82810, 82810-DC100 and 82810E GMCH
-    in `intel_i815.c` (`GMCH_IS_810`; RID 03h, device 0 only, PAMR in 16 KB steps with the D8/CD holes, GMS below
+    in `intel_i810.c` (RID 03h, device 0 only, PAMR in 16 KB steps with the D8/CD holes, GMS below
     TSEG), the DC100's 4 MB display cache in `vid_intel_i81x.c` (`i810dc_gfx_device`: GTT type 01, the GR10 window,
     DRT/DRAMCL/DRAMCH at MMADR+3000h; the window opens on DRT bit 0 for every chip and reads FFh without a cache --
     else the 82810E's BIOS found a cache in VGA memory and Intel's Win2000 driver drew white icons), and the 82801AA
@@ -3283,7 +3283,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
   - Intel 810/815 graphics (`vid_intel_i81x.c`, `vid_intel_i81x_3d.c`; devices `i815_gfx`, `i810_gfx`,
-    `i810e_gfx`; the GMCH side in `intel_i815.c` as `i815e_device`; 815 PRM in Specs). GFX mode (APCONT 51h
+    `i810e_gfx`; the GMCH side in `intel_i810.c` / `intel_i815.c` as `i815e_device`; 815 PRM in Specs). GFX mode (APCONT 51h
     bit 0, GMS in SMRAM 70h) hides the AGP bridge and takes the stolen block out of the CPU's map; the VGA
     buffer is that RAM. Intel's Win9x driver 4.13.01.3004 works at 1024x768x16: DVMT (GTT and status page in
     OS memory), command rings and batch buffers, the 2D blitter, the 32x32/64x64 cursor, page flips at
