@@ -463,7 +463,7 @@ msgid "Local"
 msgstr "Lokal"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
 msgstr "Datum:"
@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 bildskärmsadapter"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2-grafik"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -541,13 +541,13 @@ msgid "Keyboard:"
 msgstr "Tangentbord:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Tangentrepetition:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Om nedhållna tangenter upprepas så som det emulerade tangentbordet upprepar dem, i emulerad tid, eller så som värdens tangentrepetition skickar dem."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Emulerat tangentbord"
 
 msgid "Keyboard"
 msgstr "Tangentbord"
@@ -1199,7 +1199,7 @@ msgid "Internal device"
 msgstr "Intern enhet"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "NEC PC-9872-mus"
 
 msgid "&File"
 msgstr "&Fil"
@@ -1250,7 +1250,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 Enhetskonfiguration"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Avancerat"
 
 msgid "Compatibility"
 msgstr ""
@@ -1520,7 +1520,7 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Ta bort virtuella maskiner till Papperskorgen"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
 msgstr "Visa maskiner som körs i min Discord-status"
@@ -3289,7 +3289,7 @@ msgid "Brand:"
 msgstr "Märke:"
 
 msgid "Revision:"
-msgstr ""
+msgstr "Revision:"
 
 msgid "[Generic HDD] Device Configuration"
 msgstr "[Allmän hårddisk] Enhetskonfigurering"
@@ -3597,13 +3597,13 @@ msgid "Dark"
 msgstr "Mörk"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows Standard"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows Klassisk"
 
 msgid "Force interpretation"
 msgstr "Tvinga tolkning"
@@ -3645,13 +3645,13 @@ msgid "System Default"
 msgstr "Systemstandard"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Omsamplare:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "snabbast, lägst kvalitet"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "långsammast, bäst kvalitet"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Avbildning eller mapp \"%s\" kunde ej öppnas."
@@ -3931,151 +3931,151 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Inbyggd"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Avancerad sökning"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Namn eller alias"
 
 msgid "Name:"
-msgstr ""
+msgstr "Namn:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Kretsuppsättning:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Alla"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Stöder minst:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Markerad: måste finnas. Fylld: kan finnas. Tom: får inte finnas."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2-portar"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr-sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTi Local Bus"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Inbyggda enheter"
 
 msgid "Video"
-msgstr ""
+msgstr "Grafik"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Energihantering och APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Interna enheter"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Ljud:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Nätverk:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Maskintyp"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Kretsuppsättning"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Inbyggd grafik"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Inbyggt ljud"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Inbyggt nätverk"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "Inbyggd SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "Välj"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Hittade maskiner: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Läser in maskinlistan..."
 
 msgid "Advanced Search..."
 msgstr ""
@@ -4083,67 +4083,67 @@ msgstr ""
 "Beige."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Inaktiverad"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Obegränsad kapacitet"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "CD-hastighet:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "DVD-hastighet:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "HD/BD-hastighet:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Enhet för avstängning via programvara (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Noggrann"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Noggrannhet"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Dessa inställningar behövs endast av programvara som är beroende av mycket specifikt maskinvarubeteende. De kan sänka prestandan kraftigt."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Spåra flyttalsprocessorns instruktions- och datapekare"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Kör 8088, 8086, V20 och V30 på de äldre 86Box-kärnorna i stället för de cykelexakta XTCE-kärnorna. Snabbare och mindre noggrant."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Använd de äldre 8088/8086/V20/V30-kärnorna"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Hur den emulerade programmerbara intervalltimern (PIT) fungerar.\nViss programvara läser dess räknare för exakt tidtagning.\n\nAutomatisk: Väljer rekommenderat läge för den valda maskinen.\nNoggrann: Stegar räknarna vid varje klocktick som den riktiga kretsen, men är långsammare.\nSnabb: Uppdaterar räknarna endast vid behov, vilket kan störa tidskänslig programvara."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Översätter gästkod till värdkod i block i stället för att tolka den en instruktion i taget. Mycket snabbare, och krävs för de snabbaste processorerna."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Kör dessa processorer på den snabbare tolken som används för 486 i stället för sin egen, noggrannare. Har ingen effekt när den dynamiska omkompilatorn är på."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Emulerar flyttalsprocessorns 80-bitarsaritmetik, avrundning och undantag exakt, i stället för med den snabbare men mindre exakta 64-bitarsapproximationen."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Håller flyttalsprocessorns pekare till senaste instruktion och operand, som de sparas av FNSTENV och FNSAVE, aktuella i omkompilerad kod. Vissa undantagshanterare och diagnostikprogram behöver dem."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Gör att brytpunkter i felsökningsregistren (DR0 till DR7) utlöses på 486 och senare processorer. Behövs endast av felsökare och programvara som är beroende av dem."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Ogiltigt huvud i diskavbildningen eller sektorstorlek som inte stöds."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Bandtyp:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4188,13 +4188,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Seriekort"
 
 msgid "USB card"
 msgstr ""
@@ -4203,10 +4203,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Okänd"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Portvidarebefordran…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4224,7 +4224,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Fortsätt"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4720,3 +4720,1391 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools är avstängda för den här maskinen.\n\nSlå först på dem i Inställningar > Integrering och installera dem sedan."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Ändra kortkommando"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Ingen inställning hittades"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Visa panelen för Roland Sound Canvas när synten startar"
+
+msgid "Same as the VM Manager"
+msgstr "Samma som VM-hanteraren"
+
+msgid "Shortcut"
+msgstr "Kortkommando"
+
+msgid "Find a setting"
+msgstr "Sök inställning"
+
+msgid "Add a video card"
+msgstr "Lägg till ett bildskärmskort"
+
+msgid "Add a 3D or add-on card"
+msgstr "Lägg till ett 3D- eller tilläggskort"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-tangentbordet är inte anslutet till någon USB-port: det förblir urkopplat tills du ansluter det på sidan USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-musen är inte ansluten till någon USB-port: den förblir urkopplad tills du ansluter den på sidan USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-spelkontroll %1 är inte ansluten till någon USB-port: den förblir urkopplad tills du ansluter den på sidan USB."
+
+msgid "USB cards"
+msgstr "USB-kort"
+
+msgid "Add a USB card"
+msgstr "Lägg till ett USB-kort"
+
+msgid "Add a memory card"
+msgstr "Lägg till ett minneskort"
+
+msgid "Add a ROM card"
+msgstr "Lägg till ett ROM-kort"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Det här moderkortet har en egen USB-styrenhet; varje kort ger ytterligare två portar utöver den. Vad som är anslutet till varje port väljs nedan."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Varje kort har två portar; vad som är anslutet till dem väljs nedan."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Vad som är anslutet till varje USB-port när maskinen startar. USB-tangentbord, USB-mus och USB-spelkontroller väljs på sidan Inmatningsenheter; värdens enheter ansluts från USB-menyn medan maskinen körs."
+
+msgid "USB ports"
+msgstr "USB-portar"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Den här maskinen har ingen USB-styrenhet: välj ett moderkort med USB eller sätt i ett USB-kort ovan."
+
+msgid "Add a sound card"
+msgstr "Lägg till ett ljudkort"
+
+msgid "Add a hard disk controller"
+msgstr "Lägg till en styrenhet för hårddisk"
+
+msgid "Add a SCSI controller"
+msgstr "Lägg till en SCSI-styrenhet"
+
+msgid "Add a CD-ROM controller"
+msgstr "Lägg till en styrenhet för CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Alla USB-portar i den virtuella maskinen används eller är tilldelade. Koppla först från en enhet via USB-menyn, eller frigör en port eller lägg till en USB-hubb i Inställningar > USB."
+
+msgid "Add existing"
+msgstr "Lägg till befintlig"
+
+msgid "What do you want to add?"
+msgstr "Vad vill du lägga till?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "En maskins mapp, med dess diskar och inställningar"
+
+msgid "The folder with the machine's %1"
+msgstr "Mappen med maskinens %1"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Endast en konfiguration, för en ny maskin"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Lägg till en befintlig maskin: välj dess mapp"
+
+msgid "Configuration"
+msgstr "Konfiguration"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Klistra in innehållet i konfigurationsfilen här eller läs in filen."
+
+msgid "Name and location"
+msgstr "Namn och plats"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Namnge maskinen och välj var den ska sparas"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Namnge maskinen. Dess mapp får detta namn."
+
+msgid "Location:"
+msgstr "Plats:"
+
+msgid "Please enter a name"
+msgstr "Ange ett namn"
+
+msgid "The name cannot contain certain characters"
+msgstr "Namnet innehåller otillåtna tecken"
+
+msgid "There is a machine with this name already"
+msgstr "Det finns redan en maskin med det här namnet"
+
+msgid "Please choose a folder for the machine"
+msgstr "Välj en mapp för maskinen"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Maskinen får en egen mapp i mappen ovan"
+
+msgid "Ready"
+msgstr "Klart"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Härnäst öppnas den nya maskinens inställningar, där du väljer dess maskinvara."
+
+msgid "Overview"
+msgstr "Översikt"
+
+msgid "Hardware"
+msgstr "Maskinvara"
+
+msgid "Notes"
+msgstr "Anteckningar"
+
+msgid "Log"
+msgstr "Logg"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Anteckningar om den här maskinen: vad den är till för, vad som är installerat, vad du ska komma ihåg…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Inget ännu: här visas när maskinen startar, stoppas och ändrar status medan hanteraren körs."
+
+msgid "Reset"
+msgstr "Starta om"
+
+msgid "Shut down"
+msgstr "Stäng av"
+
+msgid "More actions"
+msgstr "Fler åtgärder"
+
+msgid "Drives"
+msgstr "Diskenheter"
+
+msgid "Components"
+msgstr "Komponenter"
+
+msgid "Slots"
+msgstr "Kortplatser"
+
+msgid "No machines yet"
+msgstr "Inga maskiner ännu"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Skapa en med Ny maskin eller lägg maskinmappar i %1"
+
+msgid "%1, since %2"
+msgstr "%1, sedan %2"
+
+msgid "Never"
+msgstr "Aldrig"
+
+msgid "Uptime"
+msgstr "Drifttid"
+
+msgid "Last run"
+msgstr "Kördes senast"
+
+msgid "Memory"
+msgstr "Minne"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD-enhet"
+
+msgid "Floppy drive %1:"
+msgstr "Diskettenhet %1:"
+
+msgid "Floppy drive"
+msgstr "Diskettenhet"
+
+msgid "Removable disk"
+msgstr "Flyttbar disk"
+
+msgid "MO drive"
+msgstr "MO-enhet"
+
+msgid "Tape drive"
+msgstr "Bandenhet"
+
+msgid "MD DATA drive"
+msgstr "MD DATA-enhet"
+
+msgid "Chipset: %1"
+msgstr "Kretsuppsättning: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Övervakning"
+
+msgid "Video capture"
+msgstr "Videoinspelning"
+
+msgid "MIDI out"
+msgstr "MIDI-utgång"
+
+msgid "%1 in all"
+msgstr "%1 totalt"
+
+msgid "Floppy"
+msgstr "Diskett"
+
+msgid "Bridge"
+msgstr "Brygga"
+
+msgid "Card"
+msgstr "Kort"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Tom"
+
+msgid "Off: a video card is fitted"
+msgstr "Av: ett bildskärmskort är installerat"
+
+msgid "Off: a sound card is fitted"
+msgstr "Av: ett ljudkort är installerat"
+
+msgid "Off: a network card is fitted"
+msgstr "Av: ett nätverkskort är installerat"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Moderkortet har bytts sedan maskinen senast kördes: starta den en gång för att se vilken kortplats varje kort sitter i."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Starta maskinen en gång för att se vilken kortplats varje kort sitter i."
+
+msgid "As of the machine's last start, %1."
+msgstr "Enligt maskinens senaste start: %1."
+
+msgid "Starting"
+msgstr "Startar"
+
+msgid "Powered off"
+msgstr "Avstängd"
+
+msgid "Process ID %1"
+msgstr "Process-ID %1"
+
+msgid "Resume"
+msgstr "Fortsätt"
+
+msgid "Show window"
+msgstr "Visa fönster"
+
+msgid "Active"
+msgstr "Aktiva"
+
+msgid "&Add existing…"
+msgstr "&Lägg till befintlig…"
+
+msgid "Show &window"
+msgstr "Visa &fönster"
+
+msgid "All"
+msgstr "Alla"
+
+msgid "Show every machine"
+msgstr "Visa alla maskiner"
+
+msgid "Show only machines with this processor family"
+msgstr "Visa endast maskiner med den här processorfamiljen"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Det finns ingen %1 i %2: den mappen är inte en maskin."
+
+msgid "That machine is already in the list."
+msgstr "Den maskinen finns redan i listan."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Maskinen kommer att kopieras till maskinmappen:\n%1\n\nOriginalet blir kvar där det är."
+
+msgid "The machine could not be copied."
+msgstr "Maskinen kunde inte kopieras."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Sök maskiner, processorer, kort…"
+
+msgid "%1 beside %2"
+msgstr "%1 bredvid %2"
+
+msgid "&Machine"
+msgstr "&Maskin"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Lägg till en maskinmapp från en annan plats"
+
+msgid "Search (Ctrl+F)"
+msgstr "Sök (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Värdens processor %1%"
+
+msgid "Settings opened"
+msgstr "Inställningarna öppnades"
+
+msgid "Machine started"
+msgstr "Maskinen startades"
+
+msgid "The process ended with exit code %1"
+msgstr "Processen avslutades med kod %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Okänd maskin"
+
+msgid "Unknown CPU"
+msgstr "Okänd processor"
+
+msgid "Screenshot taken"
+msgstr "Skärmbild tagen"
+
+msgid "Waiting for the screen…"
+msgstr "Väntar på skärmen…"
+
+msgid "Live · %1"
+msgstr "Live · %1"
+
+msgid "Live"
+msgstr "Live"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Kom igång genom att <a href=\"#newmachine\">skapa en ny maskin</a> eller <a href=\"#addexisting\">lägga till en befintlig</a>."
+
+msgid "Use a custom icon:"
+msgstr "Använd en egen ikon:"
+
+msgid "Images"
+msgstr "Bilder"
+
+msgid "Could not open the icon file."
+msgstr "Ikonfilen kunde inte öppnas."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 tim %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 tim"
+
+msgid "Never run"
+msgstr "Aldrig körd"
+
+msgid "Today, %1"
+msgstr "I dag, %1"
+
+msgid "Yesterday"
+msgstr "I går"
+
+msgid "Pausing"
+msgstr "Pausning"
+
+msgid "Confirmations"
+msgstr "Bekräftelser"
+
+msgid "Files"
+msgstr "Filer"
+
+msgid "Startup"
+msgstr "Start"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "När detta är avmarkerat startar Beige den emulerade maskinen direkt i stället för att öppna VM-hanteraren. Träder i kraft nästa gång Beige startas."
+
+msgid "Use the VM Manager"
+msgstr "Använd VM-hanteraren"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Skicka inte multimediatangenter till värden"
+
+msgid "Change…"
+msgstr "Ändra…"
+
+msgid "Machines folder:"
+msgstr "Maskinmapp:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Använd VM-hanterarens klassiska utseende (träder i kraft vid nästa start)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "VM-hanterarens utseende före Workbench-designen. Träder i kraft nästa gång VM-hanteraren startas."
+
+msgid "Test again"
+msgstr "Testa igen"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Mät den här datorns hastighet igen (cirka två sekunder)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Beräknad hastighet: bör hålla 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Beräknad hastighet: kan sjunka under 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Beräknad hastighet: håller troligen inte 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Beräknad hastighet: testar den här datorn..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Beräknad hastighet: testet misslyckades"
+
+msgid "Estimated speed: no estimate"
+msgstr "Beräknad hastighet: ingen uppskattning"
+
+msgid "Computer"
+msgstr "Dator"
+
+msgid "Connections"
+msgstr "Anslutningar"
+
+msgid "Other cards"
+msgstr "Andra kort"
+
+msgid "Modems"
+msgstr "Modem"
+
+msgid "Integration"
+msgstr "Integrering"
+
+msgid "Onboard"
+msgstr "Inbyggd"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n maskin"
+msgstr[1] "%n maskiner"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n processor"
+msgstr[1] "%n processorer"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n kort installerat"
+msgstr[1] "%n kort installerade"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "för %n dag sedan"
+msgstr[1] "för %n dagar sedan"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "plats för %n till"
+msgstr[1] "plats för %n till"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Den här filen är för \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Den här filen är inte för \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Tilldelas av PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Ej tillämpligt (PnP av)"
+
+msgid "Not applicable (machine group)"
+msgstr "Ej tillämpligt (maskingrupp)"
+
+msgid "&Key Generator..."
+msgstr "&Nyckelgenerator..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Programmera kortets U9-krets och Abyss-nyckel för ett serienummer och land"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMaster-nycklar:"
+
+msgid "Hard disk properties"
+msgstr "Egenskaper för hårddisk"
+
+msgid "Floppy drive properties"
+msgstr "Egenskaper för diskettenhet"
+
+msgid "CD-ROM drive properties"
+msgstr "Egenskaper för CD-ROM-enhet"
+
+msgid "Removable disk drive properties"
+msgstr "Egenskaper för enhet för flyttbara diskar"
+
+msgid "Tape drive properties"
+msgstr "Egenskaper för bandenhet"
+
+msgid "Magneto-optical drive properties"
+msgstr "Egenskaper för magnetoptisk enhet"
+
+msgid "MD DATA drive properties"
+msgstr "Egenskaper för MD DATA-enhet"
+
+msgid "&Properties"
+msgstr "&Egenskaper"
+
+msgid "&Add…"
+msgstr "&Lägg till…"
+
+msgid "&Add"
+msgstr "&Lägg till"
+
+msgid "No free channels"
+msgstr "Inga lediga kanaler"
+
+msgid "No drives"
+msgstr "Inga enheter"
+
+msgid "Sparse"
+msgstr "Gles"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Skapar avbildningen direkt; den tar diskutrymme först när data skrivs. Kräver ett filsystem som stöder glesa filer."
+
+msgid "Preallocated"
+msgstr "Förallokerad"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Reserverar allt diskutrymme nu utan att skriva till det. Om filsystemet inte klarar det fylls avbildningen med nollor."
+
+msgid "Write the whole image with zeros."
+msgstr "Fyller hela avbildningen med nollor."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2-avbildning (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Differentierande QCOW2-avbildning (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2-avbildning"
+
+msgid "Differencing QCOW2 image"
+msgstr "Differentierande QCOW2-avbildning"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Den här avbildningen lagrar inte sin geometri, så cylindrarna, läshuvudena och sektorerna ovan är en gissning utifrån storleken. Om disken inte startar anger du de värden den skapades med."
+
+msgid "Allocation:"
+msgstr "Allokering:"
+
+msgid "Cluster size:"
+msgstr "Klusterstorlek:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Överordnad avbildning hittades inte"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Den överordnade avbildningen för den här QCOW2-avbildningen hittades inte:\n%1\n\nVill du leta upp den?"
+
+msgid "Select the parent image"
+msgstr "Välj den överordnade avbildningen"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "En differentierande QCOW2-avbildning kräver en överordnad avbildning i QCOW2-, VHD- eller råformat."
+
+msgid "Could not change the parent image."
+msgstr "Den överordnade avbildningen kunde inte ändras."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Identifierad blockenhet: %1\nStorlek: %2 MB\nGeometri (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2-, VHD- och råavbildningar"
+
+msgid "Unsupported parent image"
+msgstr "Överordnad avbildning stöds inte"
+
+msgid "Failed to read the parent image."
+msgstr "Den överordnade avbildningen kunde inte läsas."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Den överordnade avbildningen för den här diskavbildningen kan inte läsas."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Avbildningar med 256-bytesektorer erbjuds endast på PC-98-maskiner"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 använder 256-bytesektorer för SASI-hårddiskar"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Avbildningar för det här gränssnittet skapas med 512-bytesektorer"
+
+msgid "Sector size:"
+msgstr "Sektorstorlek:"
+
+msgid "Sector size in bytes"
+msgstr "Sektorstorlek i byte"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (inbyggd)"
+
+msgid "Onboard %1"
+msgstr "Inbyggd %1"
+
+msgid "%1: no free channels"
+msgstr "%1: inga lediga kanaler"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: kanalerna %2 används"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Inbyggd styrenhet"
+
+msgid "Parallel port"
+msgstr "Parallellport"
+
+msgid "No controller"
+msgstr "Ingen styrenhet"
+
+msgid "Triggers (combined)"
+msgstr "Avtryckare (kombinerade)"
+
+msgid "GamePad model"
+msgstr "GamePad-modell"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Plats 3 och 4 är kedjade bakom plats 1 och 2. Ingen kontroll kan kedjas till en GamePad-I."
+
+msgid "Processors:"
+msgstr "Processorer:"
+
+msgid "Removable disk type:"
+msgstr "Typ av flyttbar disk:"
+
+msgid "MO type:"
+msgstr "MO-typ:"
+
+msgid "EGA and VGA cards"
+msgstr "EGA- och VGA-kort"
+
+msgid "&New core (recommended)"
+msgstr "&Ny kärna (rekommenderas)"
+
+msgid "&Old core"
+msgstr "&Gammal kärna"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "En ändring träder i kraft vid nästa hårda omstart. Kort som ännu inte har flyttats till den nya kärnan använder alltid den gamla."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Miljövariabeln %1 är satt: den gamla kärnan används oavsett vad som väljs här."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Miljövariabeln %1 är satt: den nya kärnan används oavsett vad som väljs här."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Pianoikonen i statusfältet visar panelen när som helst."
+
+msgid "Clear"
+msgstr "Rensa"
+
+msgid "Icon order"
+msgstr "Ikonordning"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Ordningen på ikonerna längst ned till vänster i fönstret; uppifrån och ned här är från vänster till höger där. Dra en grupp eller använd knapparna för att flytta den."
+
+msgid "Move &up"
+msgstr "Flytta &upp"
+
+msgid "Move &down"
+msgstr "Flytta &ned"
+
+msgid "De&fault order"
+msgstr "&Standardordning"
+
+msgid "IDE Conflict"
+msgstr "IDE-konflikt"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Dessa IDE-styrenheter behöver kanaler som en annan enhet redan har och kommer inte att fungera:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Vill du spara konfigurationen ändå?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Bildskärmskort #3:"
+
+msgid "Video #4:"
+msgstr "Bildskärmskort #4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Window Accelerator-kort för PC-98"
+
+msgid "unlimited read"
+msgstr "obegränsad läsning"
+
+msgid "read"
+msgstr "läsning"
+
+msgid "%1x read"
+msgstr "%1x läsning"
+
+msgid "Model: %1"
+msgstr "Modell: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Lägg till en ny diskettenhet"
+
+msgid "Media"
+msgstr "Medium"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Lägg till en ny CD-ROM-enhet"
+
+msgid "Data file: %1"
+msgstr "Datafil: %1"
+
+msgid "Parent: %1"
+msgstr "Överordnad: %1"
+
+msgid "Host disk"
+msgstr "Värddisk"
+
+msgid "%1 RPM"
+msgstr "%1 varv/min"
+
+msgid "File path: %1"
+msgstr "Filsökväg: %1"
+
+msgid "Speed: %1"
+msgstr "Hastighet: %1"
+
+msgid "Image format: %1"
+msgstr "Avbildningsformat: %1"
+
+msgid "Size"
+msgstr "Storlek"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Säker skrivning (QCOW2): behåll ordningen för varje skrivning på värddisken; långsammare"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Håller avbildningen konsekvent om värden kraschar eller förlorar strömmen, och låter gästens cachetömningar vänta tills dess data finns på värddisken."
+
+msgid "&Add new…"
+msgstr "Lägg till &ny…"
+
+msgid "Add &existing…"
+msgstr "Lägg till &befintlig…"
+
+msgid "GamePad configuration"
+msgstr "GamePad-konfiguration"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Ingen kontroll kan kedjas till GamePad-I på plats %1. Kontrollen på plats %2 kommer inte att vara tillgänglig."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "Processorer på samma värdkärna (långsamt)"
+
+msgid "Separate threads, in turns"
+msgstr "Separata trådar, turvis"
+
+msgid "At the same time, barrier every period"
+msgstr "Samtidigt, med barriär varje period"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "Processorer på flera värdkärnor (80 µs - snabbt)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "Processorer på flera värdkärnor (160 µs - snabbare)"
+
+msgid " per hour"
+msgstr " per timme"
+
+msgid "Underclocked"
+msgstr "Underklockad"
+
+msgid "Overclocked"
+msgstr "Överklockad"
+
+msgid "Engineering Sample"
+msgstr "Engineering Sample"
+
+msgid "Custom BIOS:"
+msgstr "Eget BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Inget (moderkortets eget BIOS)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "En BIOS-avbildningsfil som används i stället för moderkortets egen från och med nästa hårda omstart. ROM-uppsättningen ändras inte."
+
+msgid "Browse..."
+msgstr "Bläddra..."
+
+msgid "Choose a BIOS image"
+msgstr "Välj en BIOS-avbildning"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOS-avbildningar (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Alla filer (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (standard); %2 kan väljas i Konfigurera"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Egen fil %1 (moderkortets egen: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Filen kan inte läsas: moderkortets eget BIOS kommer att användas."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Filen måste vara mellan 1 byte och 1 MB: moderkortets eget BIOS kommer att användas."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Storleken på moderkortets BIOS är inte känd."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, samma storlek som moderkortets BIOS."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, mindre än moderkortets BIOS på %2: det upprepas för att fylla BIOS-området. Det är kanske inte ett BIOS för det här moderkortet."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, större än moderkortets BIOS på %2: BIOS-området utökas till %3. Det är kanske inte ett BIOS för det här moderkortet."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Rapporteras av kretsuppsättningen; minnesinnehållet ändras inte."
+
+msgid "Correctable error rate:"
+msgstr "Frekvens för korrigerbara fel:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Moderkort med mer än en processorsockel kan köra två eller flera processorer av typen Intel Pentium, Pentium MMX eller P6-familjen, upp till moderkortets antal. Flera processorer kräver den dynamiska omkompilatorn; på en värdkärna körs var och en med ungefär 1/N av hastigheten för en ensam."
+
+msgid "Processor threads:"
+msgstr "Processortrådar:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Hur processorerna körs på värden. Samma värdkärna: de turas om på en kärna (mest testat, och körningar upprepas exakt). Flera värdkärnor: alla körs samtidigt, var och en på en egen värdkärna, mycket snabbare; en får ligga upp till 80 µs eller 160 µs före de andra innan den väntar. 160 µs är snabbast, 80 µs håller processorernas klockor närmare varandra."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pentium-erratum 81: LOCK CMPXCHG8B med en registeroperand hänger maskinen tills den startas om, om inte operativsystemet kringgår det"
+
+msgid "Pentium F00F erratum"
+msgstr "Pentium F00F-erratum"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Weiteks flyttalsprocessor i sockeln bredvid 386DX, minnesmappad vid C0000000h; program använder den tillsammans med eller i stället för en 387"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Hjälpprocessor Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Tid && datum"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Linje: ringer upp %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Linje: ringer upp den TCP/IP-värd som gästen slår som nummer"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Linje: telefonnät (Beige ISP) på %1"
+
+msgid "number %1"
+msgstr "nummer %1"
+
+msgid "the exchange gives the number"
+msgstr "växeln tilldelar numret"
+
+msgid "Line: not connected"
+msgstr "Linje: inte ansluten"
+
+msgid "reports %1 bps"
+msgstr "rapporterar %1 bps"
+
+msgid "speaker on"
+msgstr "högtalare på"
+
+msgid "speaker off"
+msgstr "högtalare av"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modem på COM-portar (externa modem)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Internt modem (ISA-kort)"
+
+msgid "Now"
+msgstr "Just nu"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Inget (COM%1 är avstängd i Portar)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (en annan enhet, vald i Portar)"
+
+msgid "on hook"
+msgstr "luren på"
+
+msgid "dialling, ringing or training"
+msgstr "ringer upp, ringer eller förhandlar"
+
+msgid "online (carrier up)"
+msgstr "online (bärvåg finns)"
+
+msgid "in a voice call"
+msgstr "i ett röstsamtal"
+
+msgid "the handset's call"
+msgstr "lurens samtal"
+
+msgid "unknown"
+msgstr "okänt"
+
+msgid "line to %1:%2"
+msgstr "linje till %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "linje till valfri uppringd TCP/IP-värd"
+
+msgid "telephone network, number %1"
+msgstr "telefonnät, nummer %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "telefonnät, inte registrerat (körs Beige ISP på %1?)"
+
+msgid "no line"
+msgstr "ingen linje"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Inget modem körs (maskinen är avstängd eller har inget)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Eget /24-undernät för den här SLiRP-adaptern; endast de tre första oktetterna anges här. Lämna tomt för standardvärdet."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "När \"Ingen\" är valt används inte nätverkskortet."
+
+msgid "Select TFTP folder"
+msgstr "Välj TFTP-mapp"
+
+msgid "Select boot file"
+msgstr "Välj startfil"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Prefix för loopback (127.0.0.0/8), klass D/E (224.0.0.0/3) och detta nätverk (0.0.0.0/24) är inte tillåtna."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Det här prefixet ligger utanför de privata områdena (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Internetåtkomsten kan försämras."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Ta emot IPv4 och ARP som 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Undernät:"
+
+msgid "TFTP folder:"
+msgstr "TFTP-mapp:"
+
+msgid "Boot file:"
+msgstr "Startfil:"
+
+msgid "Card %1:"
+msgstr "Kort %1:"
+
+msgid "Devices"
+msgstr "Enheter"
+
+msgid "Memory expansion cards"
+msgstr "Minnesexpansionskort"
+
+msgid "ROM cards"
+msgstr "ROM-kort"
+
+msgid "Video capture card:"
+msgstr "Videoinspelningskort:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: gästens pekare följer värdens utan att den fångas upp, urklipp och filer delas, och filer kan dras in och ut. Installera agenten i gästen med Verktyg > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "Arkad-I/O"
+
+msgid "Capture"
+msgstr "Inspelning"
+
+msgid "Group"
+msgstr "Grupp"
+
+msgid "Location"
+msgstr "Plats"
+
+msgid "Name"
+msgstr "Namn"
+
+msgid "ROM images"
+msgstr "ROM-avbildningar"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Upp till fyra kort; hur många PCI-platser moderkortet har lediga är känt när det har körts en gång."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Ett USB-styrkort är ett PCI-kort, och den här maskinen har ingen PCI-plats. Välj en maskin med PCI-platser på sidan Maskin för att installera ett."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Den här versionen saknar USB-genomkoppling, så enheter på värden kan inte anslutas."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "USB 1.1-kortet (UHCI) tar enheter med full och låg hastighet; USB 2.0-kortet (EHCI med tillhörande UHCI) tar alla. Båda har två portar. Värdens USB-enheter ansluts från USB-menyn; en enhet som är ansluten till den virtuella maskinen kopplas från värden."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Ett videoinspelningskort är ett PCI-kort eller ett 16-bitars ISA-kort, och den här maskinen har ingen av dessa kortplatser."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "En tv-inspelningskrets av typen Brooktree Bt848/849 eller Conexant Fusion 878A, som på korten Hauppauge WinTV och ATI TV Wonder, utan mottagare. I Konfigurera väljs vad videoingången ser: färgstaplar eller en rå YUYV-fil."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "I/O-kort för funworld Photo Play / I.G.O. (8255): sex mynt, fyra sedlar och de två dörrknapparna. I/O-adressen ställs in i Konfigurera."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "I/O-kort för Merit Megatouch XL (CRT-500 Zeus): fyra mynt, Operator Setup, Calibrate, säkerhetsnyckeln, CS4231A-codecen och ROM-fönstret U12. I Konfigurera väljs nyckeldump, kortets ROM, batteri-RAM och DIP-omkopplare."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "I/O-kort för Merit Megatouch MAXX (Millennium): fyra mynt, Operator Setup, Calibrate, säkerhetsnyckeln och PC Card-platserna. I Konfigurera väljs nyckeldump och DIP-omkopplare."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "I/O-kort för Midway Dolphin (TouchMaster II), ISA vid D0000h, IRQ 5: tre mynt, TEST, Calibrate samt säkerhetskretsarna U9 och Abyss (sparas som dolphin_u9.nvr / dolphin_abyss.nvr; tomma om de saknas). I Konfigurera ställs DIP-omkopplarna in och om Abyss-nyckeln är monterad."
+
+msgid "No arcade I/O board."
+msgstr "Inget arkad-I/O-kort."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Arkad-I/O-korten är ISA-kort, och den här maskinen har ingen ISA-plats."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Välj en maskin med ISA-platser på sidan Maskin för att installera ett."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Konfigurera är inte tillgängligt eftersom inget kort är installerat."
+
+msgid "Select a board above, then configure it."
+msgstr "Välj ett kort ovan och konfigurera det sedan."
+
+msgid "This board has no settings to configure."
+msgstr "Det här kortet har inga inställningar att konfigurera."
+
+msgid "Configure the %1."
+msgstr "Konfigurera %1."
+
+msgid "Unknown device"
+msgstr "Okänd enhet"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "ISA-kortet som myntmekanismerna och operatörsknapparna i ett myntdrivet spelskåp är anslutna till. En maskin har högst ett. När det är installerat visas dess kontroller i verktygsfältet och i menyn I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Arkad-I/O-kort:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Ett internt modem på ett ISA-kort: en egen COM-port, med Plug and Play eller byglad till en COM-ports adress."
+
+msgid "Internal modem:"
+msgstr "Internt modem:"
+
+msgid "USB controller:"
+msgstr "USB-styrenhet:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Musintegrering utan uppfångning och delat urklipp, när agenten för Beige Guest Tools körs i gästen"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Inga enheter hittades. Kontrollera att VT-d eller IOMMU är aktiverat på systemet."
+
+msgid "Custom ROM:"
+msgstr "Eget ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Lägg till en ny magnetoptisk enhet"
+
+msgid "Add a new removable disk drive"
+msgstr "Lägg till en ny enhet för flyttbara diskar"
+
+msgid "Add a new tape drive"
+msgstr "Lägg till en ny bandenhet"
+
+msgid "Add a new MD DATA drive"
+msgstr "Lägg till en ny MD DATA-enhet"
+
+msgid "MD DATA drives"
+msgstr "MD DATA-enheter"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "En PC Card-styrenhet (PCMCIA) kompatibel med Intel 82365SL, som i bärbara datorer och på PC Card-adapterkort:\nCirrus Logic CL-PD6722, ett ISA-kort på portarna 3E0h-3E1h med två socklar, eller\nIntel 82092AA, ett PCI-kort med två eller fyra socklar, eller\nCirrus Logic CL-PD6729, ett PCI-kort med två socklar, eller\nVadem VG-469, ett ISA-kort på portarna 3E0h-3E1h eller 3E2h-3E3h med två socklar.\nCard and socket services i DOS, Windows 95/98 och Linux (i82365, i82092) hittar dem."
+
+msgid "PC Card controller:"
+msgstr "PC Card-styrenhet:"
+
+msgid "Card:"
+msgstr "Kort:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "PC Card-styrenheterna är ISA- och PCI-kort, och den här maskinen har ingen av dessa kortplatser."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Välj en maskin med ISA- eller PCI-platser på sidan Maskin för att installera en."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Den här PC Card-styrenheten är ett PCI-kort, och den här maskinen har ingen PCI-plats."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Den här PC Card-styrenheten är ett ISA-kort, och den här maskinen har ingen ISA-plats."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Välj en annan styrenhet ovan eller en annan maskin på sidan Maskin."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Socklarna är inte tillgängliga när ingen styrenhet är installerad."
+
+msgid "Choose one above to fit it."
+msgstr "Välj en ovan för att installera den."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Konfigurera är inte tillgängligt eftersom sockeln är tom.\nVälj ett kort först."
+
+msgid "This card has no settings to configure."
+msgstr "Det här kortet har inga inställningar att konfigurera."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Ställs in i kategorin Modem (Konfigurera)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Spelkontroller kan också anslutas, flyttas eller tas bort här medan maskinen körs, utan omstart."
+
+msgid "Port %1:"
+msgstr "Port %1:"
+
+msgid "Hub port %1:"
+msgstr "Hubbport %1:"
+
+msgid "USB keyboard"
+msgstr "USB-tangentbord"
+
+msgid "USB mouse"
+msgstr "USB-mus"
+
+msgid "USB game controller %1"
+msgstr "USB-spelkontroll %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1-hubb (4 portar)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0-hubb (4 portar)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Värdenhet %1 (från USB-menyn)"
+
+msgid "Motherboard"
+msgstr "Moderkort"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Moderkort (andra USB-styrenheten)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (kort %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (noggrannare)"
+
+msgid "Legacy"
+msgstr "Äldre"
+
+msgid "%1 (not detected)"
+msgstr "%1 (hittades inte)"
+
+msgid "C/MS synth driver:"
+msgstr "Drivrutin för C/MS-synt:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Långsammaste delen: 3D på %1, ungefär %2% av full hastighet vid full belastning."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Det bör hjälpa att rita dess 3D på värdens GPU (Vulkan), ett alternativ för kortet."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D- och DOS-program kan fortfarande köras i full hastighet."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Program som använder SSE kan köras på ungefär %1%. Andra bör hålla 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Långsammaste delen: processorn, ungefär %1% av full hastighet vid full belastning."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Program som inte belastar maskinen fullt kan fortfarande köras på 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Ett installerat 3D-kort har inte mätts; dess 3D ingår inte i uppskattningen."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan fungerade inte på den här datorn; 3D antas ritas på processorn."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "Flyttalsprocessorn SoftFloat är långsammare än den här uppskattningen."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Det här är en uppskattning från ett kort test av den här datorn den %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Processorer före 386 uppskattas inte."
+
+msgid "This computer's speed could not be measured."
+msgstr "Den här datorns hastighet kunde inte mätas."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Status: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Nästa diskettavbildning i spellistan"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Föregående diskettavbildning i spellistan"
+
+msgid "Next CD image of the playlist"
+msgstr "Nästa CD-avbildning i spellistan"
+
+msgid "Previous CD image of the playlist"
+msgstr "Föregående CD-avbildning i spellistan"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Nästa avbildning av flyttbar disk i spellistan"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Föregående avbildning av flyttbar disk i spellistan"
+
+msgid "Next MO image of the playlist"
+msgstr "Nästa MO-avbildning i spellistan"
+
+msgid "Previous MO image of the playlist"
+msgstr "Föregående MO-avbildning i spellistan"
+
+msgid "Next tape image of the playlist"
+msgstr "Nästa bandavbildning i spellistan"
+
+msgid "Previous tape image of the playlist"
+msgstr "Föregående bandavbildning i spellistan"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Nästa MD DATA-avbildning i spellistan"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Föregående MD DATA-avbildning i spellistan"
+
+msgid "Next cassette image of the playlist"
+msgstr "Nästa kassettbandsavbildning i spellistan"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Föregående kassettbandsavbildning i spellistan"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Nästa kassettavbildning i spellistan"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Föregående kassettavbildning i spellistan"
+
+msgid "Status bar"
+msgstr "Statusfält"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dynamisk omkompilator är aktiv"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dynamisk omkompilator är inaktiv"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Kassetter"
+
+msgid "PC Card slots"
+msgstr "PC Card-platser"
+
+msgid "Board LEDs"
+msgstr "Moderkortets lysdioder"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Det här moderkortet har %n PCI-plats"
+msgstr[1] "Det här moderkortet har %n PCI-platser"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "varav %n ledig för USB-kort (enligt maskinens senaste start)."
+msgstr[1] "varav %n lediga för USB-kort (enligt maskinens senaste start)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Inaktivera pixel- och linjedubblering"
+
+msgid "Socket %1"
+msgstr "Sockel %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (värden samplar om)"

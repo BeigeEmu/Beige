@@ -454,34 +454,34 @@ msgid "Memory:"
 msgstr "Memòria:"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "Sincronitza amb el rellotge de l'amfitrió"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "Fus horari:"
 
 msgid "Local"
-msgstr ""
+msgstr "Local"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "Data:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "Igual que l'amfitrió"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "Desplaça l'any en:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(actualment %1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "Utilitza sempre l'any:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "No sincronitzis la data"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "Utilitzeu l'intèrpret 486 per a processadors 286 i 386"
@@ -496,7 +496,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "Enllaç de blocs al recompilador dinàmic"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "Registres de depuració en processadors 486 i posteriors"
 
 msgid "CPU frame size"
 msgstr "Mida de blocs de la CPU"
@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "Adaptador de gràfics de pantalla IBM PS/55"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Gràfics PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -541,13 +541,13 @@ msgid "Keyboard:"
 msgstr "Teclat:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Repetició de tecles:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Si les tecles mantingudes es repeteixen com al teclat emulat, en temps emulat, o segons les envia la repetició de tecles de l'amfitrió."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Teclat emulat"
 
 msgid "Keyboard"
 msgstr "Teclat"
@@ -562,7 +562,7 @@ msgid "&Mouse"
 msgstr "&Ratolí"
 
 msgid "Tablet:"
-msgstr ""
+msgstr "Tauleta:"
 
 msgid "Tablet"
 msgstr ""
@@ -703,10 +703,10 @@ msgid "Cassette"
 msgstr "Cinta"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "IDE turbo"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "Elimina el límit de velocitat del mode de transferència IDE. Els temps dels discs durs i de les unitats de CD-ROM es continuen aplicant."
 
 msgid "Hard disks:"
 msgstr "Discs durs:"
@@ -1197,7 +1197,7 @@ msgid "Internal device"
 msgstr "Dispositiu intern"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Ratolí NEC PC-9872"
 
 msgid "&File"
 msgstr "&Fitxer"
@@ -1248,7 +1248,7 @@ msgid "%1 Device Configuration"
 msgstr "Configuració de dispositiu %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Avançades"
 
 msgid "Compatibility"
 msgstr ""
@@ -1515,36 +1515,38 @@ msgid "Use regular expressions in search box"
 msgstr "Utilitzeu expressions regulars a la caixa de cerca"
 
 msgid "Delete virtual machines to Recycle Bin"
-msgstr ""
+msgstr "Envia les màquines virtuals suprimides a la paperera de reciclatge"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "Mostra les màquines en execució al meu estat de Discord"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "Detalls mostrats:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "Nom de la màquina i maquinari"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "Només el maquinari"
 
 msgid "No details"
-msgstr ""
+msgstr "Sense detalls"
 
 msgid "Using %1"
-msgstr ""
+msgstr "Utilitzant %1"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n màquina activa"
+msgstr[1] "%n màquines actives"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+%n més)"
+msgstr[1] " (+%n més)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -2046,7 +2048,7 @@ msgid "Auto-pause on focus loss"
 msgstr "Pausa automàtica en perdre el focus"
 
 msgid "Auto-pause on dialog boxes"
-msgstr ""
+msgstr "Pausa automàtica als quadres de diàleg"
 
 msgid "WinBox is no longer supported"
 msgstr "El WinBox ja no és suportat"
@@ -2559,7 +2561,7 @@ msgid "Host ID"
 msgstr "ID de l'amfitrió"
 
 msgid "Host"
-msgstr ""
+msgstr "Amfitrió"
 
 msgid "FDC Address"
 msgstr "Adreça del FDC"
@@ -3268,7 +3270,7 @@ msgid "Ask for confirmation before quitting"
 msgstr "Demana confirmació abans de sortir"
 
 msgid "Precache CHD files into memory"
-msgstr ""
+msgstr "Precarrega els fitxers CHD a la memòria"
 
 msgid "Options"
 msgstr "Opcions"
@@ -3280,13 +3282,13 @@ msgid "Model:"
 msgstr "Model:"
 
 msgid "Brand:"
-msgstr ""
+msgstr "Marca:"
 
 msgid "Revision:"
-msgstr ""
+msgstr "Revisió:"
 
 msgid "[Generic HDD] Device Configuration"
-msgstr ""
+msgstr "[HDD genèric] Configuració del dispositiu"
 
 msgid "Failed to initialize Vulkan renderer."
 msgstr "Error en inicialitzar el renderitzador Vulkan."
@@ -3591,13 +3593,13 @@ msgid "Dark"
 msgstr "Fosc"
 
 msgid "Style:"
-msgstr ""
+msgstr "Estil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows natiu"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows clàssic"
 
 msgid "Force interpretation"
 msgstr "Força interpretació"
@@ -3639,13 +3641,13 @@ msgid "System Default"
 msgstr "Per defecte del sistema"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Remostreig:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "més ràpid, menor qualitat"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "més lent, millor qualitat"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "No ha estat possible obrir la imatge o la carpeta \"%s\"."
@@ -3811,22 +3813,22 @@ msgid "938 (Traditional Chinese)"
 msgstr "938 (xinès tradicional)"
 
 msgid "Sample rate:"
-msgstr ""
+msgstr "Freqüència de mostreig:"
 
 msgid "Enable audio input (mic/line-in)"
-msgstr ""
+msgstr "Activa l'entrada d'àudio (micròfon/entrada de línia)"
 
 msgid "Audio input device:"
-msgstr ""
+msgstr "Dispositiu d'entrada d'àudio:"
 
 msgid "Audio input sample rate:"
-msgstr ""
+msgstr "Freqüència de mostreig de l'entrada d'àudio:"
 
 msgid "Rate the emulator mixes to the host output device."
-msgstr ""
+msgstr "Freqüència a la qual l'emulador mescla el so per al dispositiu de sortida de l'amfitrió."
 
 msgid "Rate the host input capture device is opened at.\n\n44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."
-msgstr ""
+msgstr "Freqüència a la qual s'obre el dispositiu de captura d'entrada de l'amfitrió.\n\n44100 és divisible exactament per les freqüències de 44,1/22/11 kHz de les SB16/AWE32."
 
 msgid "CGA lightpen"
 msgstr ""
@@ -3892,217 +3894,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Integrat"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Cerca avançada"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Nom o àlies"
 
 msgid "Name:"
-msgstr ""
+msgstr "Nom:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Chipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Qualsevol"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Admet almenys:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Marcat: ha de tenir-ho. Ple: pot tenir-ho. Buit: no ha de tenir-ho."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8 bits)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16 bits)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Ports PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "Expansió lateral PCjr"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Bus local OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Dispositius integrats"
 
 msgid "Video"
-msgstr ""
+msgstr "Vídeo"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Gestió d'energia i APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Dispositius interns"
 
 msgid "Sound:"
-msgstr ""
+msgstr "So:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Xarxa:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Tipus de màquina"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Chipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Vídeo integrat"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "So integrat"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Xarxa integrada"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI integrat"
 
 msgid "Select"
-msgstr ""
+msgstr "Selecciona"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Màquines trobades: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "S'està carregant la llista de màquines..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Cerca avançada..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Desactivat"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Capacitat il·limitada"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Velocitat de CD:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Velocitat de DVD:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Velocitat de HD/BD:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Dispositiu d'apagada per programari (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Precisa"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Precisió"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Aquestes opcions només les necessiten programes que depenen d'un comportament molt concret del maquinari. Poden reduir molt el rendiment."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Segueix els punters d'instrucció i de dades de la FPU"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Executa els 8088, 8086, V20 i V30 en els nuclis antics del 86Box, en lloc dels XTCE, exactes al cicle. Més ràpid i menys precís."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Utilitza els nuclis 8088/8086/V20/V30 antics"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Com funciona el temporitzador d'intervals programable (PIT) emulat.\nAlguns programes en llegeixen els comptadors per obtenir temps precisos.\n\nAutomàtica: tria la modalitat recomanada per a la màquina seleccionada.\nPrecisa: avança els comptadors a cada pols, com el xip real, però és més lenta.\nRàpida: només actualitza els comptadors quan cal, cosa que pot fer fallar programes sensibles als temps."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Tradueix el codi del convidat a codi de l'amfitrió en blocs, en lloc d'interpretar-lo instrucció a instrucció. Molt més ràpid, i necessari per als processadors més ràpids."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Executa aquests processadors en l'intèrpret més ràpid que s'utilitza per al 486, en lloc del seu propi, més precís. No té efecte amb el recompilador dinàmic activat."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Emula amb exactitud l'aritmètica de 80 bits, l'arrodoniment i les excepcions de la FPU, en lloc de l'aproximació de 64 bits, més ràpida però menys precisa."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Manté actualitzats en el codi recompilat els últims punters d'instrucció i d'operand de la FPU, tal com els desen FNSTENV i FNSAVE. Alguns gestors d'excepcions de la FPU i programes de diagnòstic els necessiten."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Fa que els punts d'interrupció definits als registres de depuració (DR0 a DR7) s'activin als processadors 486 i posteriors. Només ho necessiten els depuradors i els programes que en depenen."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "La capçalera de la imatge de disc no és vàlida o la mida de sector no és compatible."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Tipus de cinta:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4147,13 +4149,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Mòdem"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Targeta sèrie"
 
 msgid "USB card"
 msgstr ""
@@ -4162,10 +4164,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Desconegut"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Reenviament de ports…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4183,7 +4185,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Continua"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4679,3 +4681,1391 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Les Beige Guest Tools estan desactivades en aquesta màquina.\n\nActiveu-les primer a Configuració > Integració i després instal·leu-les."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Canvia la drecera"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "No s'ha trobat cap opció"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Mostra el tauler del Roland Sound Canvas quan s'iniciï el sintetitzador"
+
+msgid "Same as the VM Manager"
+msgstr "Igual que l'Administrador de MV"
+
+msgid "Shortcut"
+msgstr "Drecera"
+
+msgid "Find a setting"
+msgstr "Cerca una opció"
+
+msgid "Add a video card"
+msgstr "Afegeix una targeta de vídeo"
+
+msgid "Add a 3D or add-on card"
+msgstr "Afegeix una targeta 3D o complementària"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "El teclat USB no està connectat a cap port USB: seguirà desconnectat fins que el connecteu a la pàgina USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "El ratolí USB no està connectat a cap port USB: seguirà desconnectat fins que el connecteu a la pàgina USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "El comandament de joc USB %1 no està connectat a cap port USB: seguirà desconnectat fins que el connecteu a la pàgina USB."
+
+msgid "USB cards"
+msgstr "Targetes USB"
+
+msgid "Add a USB card"
+msgstr "Afegeix una targeta USB"
+
+msgid "Add a memory card"
+msgstr "Afegeix una targeta de memòria"
+
+msgid "Add a ROM card"
+msgstr "Afegeix una targeta ROM"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Aquesta placa base té la seva pròpia controladora USB; cada targeta hi suma dos ports més. El que es connecta a cada port es tria a sota."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Cada targeta té dos ports; el que s'hi connecta es tria a sota."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "El que està connectat a cada port USB quan s'inicia la màquina. El teclat, el ratolí i els comandaments de joc USB es trien a la pàgina Dispositius de entrada; els dispositius de l'amfitrió es connecten des del menú USB amb la màquina en execució."
+
+msgid "USB ports"
+msgstr "Ports USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Aquesta màquina no té controladora USB: trieu una placa base amb USB o instal·leu una targeta USB a dalt."
+
+msgid "Add a sound card"
+msgstr "Afegeix una targeta de so"
+
+msgid "Add a hard disk controller"
+msgstr "Afegeix una controladora de disc dur"
+
+msgid "Add a SCSI controller"
+msgstr "Afegeix una controladora SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Afegeix una controladora de CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Tots els ports USB de la màquina virtual estan en ús o assignats. Desconnecteu abans un dispositiu des del menú USB, o allibereu un port o afegiu un concentrador USB a Configuració > USB."
+
+msgid "Add existing"
+msgstr "Afegeix una existent"
+
+msgid "What do you want to add?"
+msgstr "Què voleu afegir?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "La carpeta d'una màquina, amb els seus discs i la configuració"
+
+msgid "The folder with the machine's %1"
+msgstr "La carpeta que conté el %1 de la màquina"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Només una configuració, per a una màquina nova"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Afegeix una màquina existent: trieu-ne la carpeta"
+
+msgid "Configuration"
+msgstr "Configuració"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Enganxeu aquí el contingut del fitxer de configuració o carregueu el fitxer."
+
+msgid "Name and location"
+msgstr "Nom i ubicació"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Poseu un nom a la màquina i trieu on es desa"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Poseu un nom a la màquina. La seva carpeta tindrà aquest nom."
+
+msgid "Location:"
+msgstr "Ubicació:"
+
+msgid "Please enter a name"
+msgstr "Introduïu un nom"
+
+msgid "The name cannot contain certain characters"
+msgstr "El nom conté caràcters no permesos"
+
+msgid "There is a machine with this name already"
+msgstr "Ja hi ha una màquina amb aquest nom"
+
+msgid "Please choose a folder for the machine"
+msgstr "Trieu una carpeta per a la màquina"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "La màquina tindrà una carpeta pròpia dins de la indicada a dalt"
+
+msgid "Ready"
+msgstr "A punt"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Tot seguit s'obrirà la configuració de la màquina nova per triar-ne el maquinari."
+
+msgid "Overview"
+msgstr "Resum"
+
+msgid "Hardware"
+msgstr "Maquinari"
+
+msgid "Notes"
+msgstr "Notes"
+
+msgid "Log"
+msgstr "Registre"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Notes sobre aquesta màquina: per a què serveix, què hi ha instal·lat, què cal recordar…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Encara res: els inicis, les aturades i els canvis d'estat d'aquesta màquina apareixen aquí mentre l'administrador és obert."
+
+msgid "Reset"
+msgstr "Reinicia"
+
+msgid "Shut down"
+msgstr "Apaga"
+
+msgid "More actions"
+msgstr "Més accions"
+
+msgid "Drives"
+msgstr "Unitats"
+
+msgid "Components"
+msgstr "Components"
+
+msgid "Slots"
+msgstr "Slots"
+
+msgid "No machines yet"
+msgstr "Encara no hi ha màquines"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Creeu-ne una amb Nova màquina o poseu carpetes de màquines a %1"
+
+msgid "%1, since %2"
+msgstr "%1, des de les %2"
+
+msgid "Never"
+msgstr "Mai"
+
+msgid "Uptime"
+msgstr "Temps engegada"
+
+msgid "Last run"
+msgstr "Última execució"
+
+msgid "Memory"
+msgstr "Memòria"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Unitat de CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Disquetera %1:"
+
+msgid "Floppy drive"
+msgstr "Disquetera"
+
+msgid "Removable disk"
+msgstr "Disc extraïble"
+
+msgid "MO drive"
+msgstr "Unitat MO"
+
+msgid "Tape drive"
+msgstr "Unitat de cinta"
+
+msgid "MD DATA drive"
+msgstr "Unitat MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Chipset: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Monitoratge"
+
+msgid "Video capture"
+msgstr "Captura de vídeo"
+
+msgid "MIDI out"
+msgstr "Sortida MIDI"
+
+msgid "%1 in all"
+msgstr "%1 en total"
+
+msgid "Floppy"
+msgstr "Disquet"
+
+msgid "Bridge"
+msgstr "Pont"
+
+msgid "Card"
+msgstr "Targeta"
+
+msgid "I/O"
+msgstr "E/S"
+
+msgid "Empty"
+msgstr "Buit"
+
+msgid "Off: a video card is fitted"
+msgstr "Desactivat: hi ha una targeta de vídeo instal·lada"
+
+msgid "Off: a sound card is fitted"
+msgstr "Desactivat: hi ha una targeta de so instal·lada"
+
+msgid "Off: a network card is fitted"
+msgstr "Desactivat: hi ha una targeta de xarxa instal·lada"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "La placa base ha canviat des de l'última execució de la màquina: inicieu-la un cop per veure en quin slot és cada targeta."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Inicieu la màquina un cop per veure en quin slot és cada targeta."
+
+msgid "As of the machine's last start, %1."
+msgstr "Dades de l'últim inici de la màquina, %1."
+
+msgid "Starting"
+msgstr "S'està iniciant"
+
+msgid "Powered off"
+msgstr "Apagada"
+
+msgid "Process ID %1"
+msgstr "ID del procés %1"
+
+msgid "Resume"
+msgstr "Reprèn"
+
+msgid "Show window"
+msgstr "Mostra la finestra"
+
+msgid "Active"
+msgstr "Actives"
+
+msgid "&Add existing…"
+msgstr "&Afegeix una existent…"
+
+msgid "Show &window"
+msgstr "&Mostra la finestra"
+
+msgid "All"
+msgstr "Totes"
+
+msgid "Show every machine"
+msgstr "Mostra totes les màquines"
+
+msgid "Show only machines with this processor family"
+msgstr "Mostra només les màquines amb aquesta família de processadors"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "No hi ha cap %1 a %2: aquesta carpeta no és una màquina."
+
+msgid "That machine is already in the list."
+msgstr "Aquesta màquina ja és a la llista."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "La màquina es copiarà a la carpeta de màquines:\n%1\n\nL'original es queda on és."
+
+msgid "The machine could not be copied."
+msgstr "No s'ha pogut copiar la màquina."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Cerca màquines, CPU, targetes…"
+
+msgid "%1 beside %2"
+msgstr "%1 al costat de %2"
+
+msgid "&Machine"
+msgstr "&Màquina"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Afegeix una carpeta de màquina d'una altra ubicació"
+
+msgid "Search (Ctrl+F)"
+msgstr "Cerca (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "CPU de l'amfitrió %1%"
+
+msgid "Settings opened"
+msgstr "Configuració oberta"
+
+msgid "Machine started"
+msgstr "Màquina iniciada"
+
+msgid "The process ended with exit code %1"
+msgstr "El procés ha acabat amb el codi de sortida %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Màquina desconeguda"
+
+msgid "Unknown CPU"
+msgstr "CPU desconeguda"
+
+msgid "Screenshot taken"
+msgstr "Captura de pantalla feta"
+
+msgid "Waiting for the screen…"
+msgstr "S'està esperant la pantalla…"
+
+msgid "Live · %1"
+msgstr "En directe · %1"
+
+msgid "Live"
+msgstr "En directe"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Per començar, <a href=\"#newmachine\">creeu una màquina nova</a> o <a href=\"#addexisting\">afegiu-ne una d'existent</a>."
+
+msgid "Use a custom icon:"
+msgstr "Utilitza una icona personalitzada:"
+
+msgid "Images"
+msgstr "Imatges"
+
+msgid "Could not open the icon file."
+msgstr "No s'ha pogut obrir el fitxer de la icona."
+
+msgid "%1s"
+msgstr "%1s"
+
+msgid "%1m"
+msgstr "%1m"
+
+msgid "%1h %2m"
+msgstr "%1h %2m"
+
+msgid "%1d %2h"
+msgstr "%1d %2h"
+
+msgid "Never run"
+msgstr "Mai executada"
+
+msgid "Today, %1"
+msgstr "Avui, %1"
+
+msgid "Yesterday"
+msgstr "Ahir"
+
+msgid "Pausing"
+msgstr "Pausa"
+
+msgid "Confirmations"
+msgstr "Confirmacions"
+
+msgid "Files"
+msgstr "Fitxers"
+
+msgid "Startup"
+msgstr "Inici"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Si no està marcat, el Beige inicia directament la màquina emulada en lloc d'obrir l'Administrador de MV. Té efecte la pròxima vegada que s'iniciï el Beige."
+
+msgid "Use the VM Manager"
+msgstr "Utilitza l'Administrador de MV"
+
+msgid "Keep multimedia keys from the host"
+msgstr "No passis les tecles multimèdia a l'amfitrió"
+
+msgid "Change…"
+msgstr "Canvia…"
+
+msgid "Machines folder:"
+msgstr "Carpeta de màquines:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Utilitza el disseny clàssic de l'Administrador de MV (té efecte en el pròxim inici)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "L'aspecte de l'Administrador de MV anterior al disseny Workbench. Té efecte la pròxima vegada que s'iniciï l'Administrador de MV."
+
+msgid "Test again"
+msgstr "Torna a provar"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Torna a mesurar la velocitat d'aquest ordinador (uns dos segons)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Velocitat estimada: hauria de mantenir el 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Velocitat estimada: pot baixar del 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Velocitat estimada: és poc probable que mantingui el 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Velocitat estimada: s'està provant aquest ordinador..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Velocitat estimada: la prova ha fallat"
+
+msgid "Estimated speed: no estimate"
+msgstr "Velocitat estimada: sense estimació"
+
+msgid "Computer"
+msgstr "Ordinador"
+
+msgid "Connections"
+msgstr "Connexions"
+
+msgid "Other cards"
+msgstr "Altres targetes"
+
+msgid "Modems"
+msgstr "Mòdems"
+
+msgid "Integration"
+msgstr "Integració"
+
+msgid "Onboard"
+msgstr "Integrat"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n màquina"
+msgstr[1] "%n màquines"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n processador"
+msgstr[1] "%n processadors"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n targeta instal·lada"
+msgstr[1] "%n targetes instal·lades"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "fa %n dia"
+msgstr[1] "fa %n dies"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "n'hi cap %n més"
+msgstr[1] "n'hi caben %n més"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Aquest fitxer és per a \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Aquest fitxer no és per a \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Assignat per PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "No aplicable (PnP desactivat)"
+
+msgid "Not applicable (machine group)"
+msgstr "No aplicable (grup de màquines)"
+
+msgid "&Key Generator..."
+msgstr "&Generador de claus..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Programa el xip U9 de la placa i la clau Abyss per a un número de sèrie i un país"
+
+msgid "TouchMaster keys:"
+msgstr "Claus TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Propietats del disc dur"
+
+msgid "Floppy drive properties"
+msgstr "Propietats de la disquetera"
+
+msgid "CD-ROM drive properties"
+msgstr "Propietats de la unitat de CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Propietats de la unitat de disc extraïble"
+
+msgid "Tape drive properties"
+msgstr "Propietats de la unitat de cinta"
+
+msgid "Magneto-optical drive properties"
+msgstr "Propietats de la unitat magnetoòptica"
+
+msgid "MD DATA drive properties"
+msgstr "Propietats de la unitat MD DATA"
+
+msgid "&Properties"
+msgstr "&Propietats"
+
+msgid "&Add…"
+msgstr "&Afegeix…"
+
+msgid "&Add"
+msgstr "&Afegeix"
+
+msgid "No free channels"
+msgstr "Sense canals lliures"
+
+msgid "No drives"
+msgstr "Sense unitats"
+
+msgid "Sparse"
+msgstr "Dispersa"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Crea la imatge a l'instant; només ocupa espai al disc a mesura que s'hi escriuen dades. Necessita un sistema de fitxers compatible amb fitxers dispersos."
+
+msgid "Preallocated"
+msgstr "Preassignada"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Reserva ara tot l'espai al disc, sense escriure'l. Si el sistema de fitxers no ho permet, la imatge s'omple amb zeros."
+
+msgid "Write the whole image with zeros."
+msgstr "Omple tota la imatge amb zeros."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Imatge QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Imatge QCOW2 diferencial (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Imatge QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Imatge QCOW2 diferencial"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Aquesta imatge no desa la seva geometria, de manera que els cilindres, caps i sectors de dalt són una estimació a partir de la mida. Si el disc no arrenca, introduïu els valors amb què es va crear."
+
+msgid "Allocation:"
+msgstr "Assignació:"
+
+msgid "Cluster size:"
+msgstr "Mida del clúster:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "No s'ha trobat la imatge pare"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "No s'ha trobat la imatge pare d'aquesta imatge QCOW2:\n%1\n\nVoleu localitzar-la?"
+
+msgid "Select the parent image"
+msgstr "Escolliu la imatge pare"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Una imatge QCOW2 diferencial necessita una imatge pare QCOW2, VHD o en brut."
+
+msgid "Could not change the parent image."
+msgstr "No s'ha pogut canviar la imatge pare."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Dispositiu de blocs detectat: %1\nMida: %2 MB\nGeometria (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Imatges QCOW2, VHD i en brut"
+
+msgid "Unsupported parent image"
+msgstr "Imatge pare no compatible"
+
+msgid "Failed to read the parent image."
+msgstr "Error en llegir la imatge pare."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "No es pot llegir la imatge pare d'aquesta imatge de disc."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Les imatges amb sectors de 256 bytes només estan disponibles en màquines PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "La PC-9801-27 utilitza sectors de 256 bytes als discs durs SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "La creació d'imatges en aquesta interfície utilitza sectors de 512 bytes"
+
+msgid "Sector size:"
+msgstr "Mida de sector:"
+
+msgid "Sector size in bytes"
+msgstr "Mida de sector en bytes"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (integrat)"
+
+msgid "Onboard %1"
+msgstr "%1 integrat"
+
+msgid "%1: no free channels"
+msgstr "%1: sense canals lliures"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: canals %2 en ús"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Controladora integrada"
+
+msgid "Parallel port"
+msgstr "Port paral·lel"
+
+msgid "No controller"
+msgstr "Sense controladora"
+
+msgid "Triggers (combined)"
+msgstr "Gallets (combinats)"
+
+msgid "GamePad model"
+msgstr "Model del GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Els slots 3 i 4 s'encadenen darrere dels slots 1 i 2. Un GamePad-I no permet encadenar-hi cap altre comandament."
+
+msgid "Processors:"
+msgstr "Processadors:"
+
+msgid "Removable disk type:"
+msgstr "Tipus de disc extraïble:"
+
+msgid "MO type:"
+msgstr "Tipus de MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Targetes EGA i VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Nucli nou (recomanat)"
+
+msgid "&Old core"
+msgstr "Nucli &antic"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Els canvis tenen efecte en la pròxima reiniciació completa. Les targetes que encara no s'han passat al nucli nou utilitzen sempre l'antic."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "La variable d'entorn %1 està definida: s'utilitza el nucli antic, es triï el que es triï aquí."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "La variable d'entorn %1 està definida: s'utilitza el nucli nou, es triï el que es triï aquí."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "La icona del piano de la barra d'estat mostra el tauler en qualsevol moment."
+
+msgid "Clear"
+msgstr "Esborra"
+
+msgid "Icon order"
+msgstr "Ordre de les icones"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "L'ordre de les icones a la part inferior esquerra de la finestra; de dalt a baix aquí equival a d'esquerra a dreta allà. Arrossegueu un grup o utilitzeu els botons per moure'l."
+
+msgid "Move &up"
+msgstr "Mou cap am&unt"
+
+msgid "Move &down"
+msgstr "Mou cap a&vall"
+
+msgid "De&fault order"
+msgstr "&Ordre per defecte"
+
+msgid "IDE Conflict"
+msgstr "Conflicte IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Aquestes controladores IDE necessiten canals que ja té un altre dispositiu i no funcionaran:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Voleu desar la configuració igualment?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Vídeo 3:"
+
+msgid "Video #4:"
+msgstr "Vídeo 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Targeta acceleradora de finestres PC-98"
+
+msgid "unlimited read"
+msgstr "lectura il·limitada"
+
+msgid "read"
+msgstr "lectura"
+
+msgid "%1x read"
+msgstr "lectura a %1x"
+
+msgid "Model: %1"
+msgstr "Model: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Afegeix una disquetera nova"
+
+msgid "Media"
+msgstr "Suport"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Afegeix una unitat de CD-ROM nova"
+
+msgid "Data file: %1"
+msgstr "Fitxer de dades: %1"
+
+msgid "Parent: %1"
+msgstr "Imatge pare: %1"
+
+msgid "Host disk"
+msgstr "Disc de l'amfitrió"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Camí del fitxer: %1"
+
+msgid "Speed: %1"
+msgstr "Velocitat: %1"
+
+msgid "Image format: %1"
+msgstr "Format d'imatge: %1"
+
+msgid "Size"
+msgstr "Mida"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Escriptures segures (QCOW2): ordena cada escriptura al disc de l'amfitrió; més lent"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Manté la imatge coherent si l'amfitrió falla o es queda sense corrent, i fa que els buidatges de memòria cau del convidat esperin fins que les dades siguin al disc de l'amfitrió."
+
+msgid "&Add new…"
+msgstr "&Afegeix-ne un de nou…"
+
+msgid "Add &existing…"
+msgstr "Afegeix-ne un d'&existent…"
+
+msgid "GamePad configuration"
+msgstr "Configuració del GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "El GamePad-I del slot %1 no permet encadenar-hi cap altre comandament. El comandament del slot %2 no estarà disponible."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "CPU al mateix nucli de CPU de l'amfitrió (lent)"
+
+msgid "Separate threads, in turns"
+msgstr "Fils separats, per torns"
+
+msgid "At the same time, barrier every period"
+msgstr "Alhora, amb barrera a cada període"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPU en diversos nuclis de l'amfitrió (80 µs - ràpid)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPU en diversos nuclis de l'amfitrió (160 µs - més ràpid)"
+
+msgid " per hour"
+msgstr " per hora"
+
+msgid "Underclocked"
+msgstr "Underclock"
+
+msgid "Overclocked"
+msgstr "Overclock"
+
+msgid "Engineering Sample"
+msgstr "Mostra d'enginyeria"
+
+msgid "Custom BIOS:"
+msgstr "BIOS personalitzada:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Cap (la BIOS pròpia de la placa)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Un fitxer d'imatge de BIOS que s'utilitza en lloc de la BIOS pròpia de la placa a partir de la pròxima reiniciació completa. El conjunt de ROM no es modifica."
+
+msgid "Browse..."
+msgstr "Navega..."
+
+msgid "Choose a BIOS image"
+msgstr "Trieu una imatge de BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Imatges de BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Tots els fitxers (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (per defecte); %2 seleccionable a Configura"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Fitxer personalitzat %1 (BIOS pròpia de la placa: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "No es pot llegir el fitxer: s'utilitzarà la BIOS pròpia de la placa."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "El fitxer ha de tenir entre 1 byte i 1 MB: s'utilitzarà la BIOS pròpia de la placa."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. No es coneix la mida de la BIOS de la placa."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, la mida de la BIOS de la placa."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, més petita que la BIOS de %2 de la placa: es repeteix per omplir l'àrea de la BIOS. Pot ser que no sigui una BIOS per a aquesta placa."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, més gran que la BIOS de %2 de la placa: l'àrea de la BIOS s'amplia a %3. Pot ser que no sigui una BIOS per a aquesta placa."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Els notifica el chipset; el contingut de la memòria no canvia."
+
+msgid "Correctable error rate:"
+msgstr "Taxa d'errors corregibles:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Les plaques amb més d'un sòcol de processador poden funcionar amb dos o més processadors Intel Pentium, Pentium MMX o de la família P6, fins al màxim de la placa. Diversos processadors requereixen el recompilador dinàmic; en un sol nucli de l'amfitrió, cadascun funciona a prop d'1/N de la velocitat d'un de sol."
+
+msgid "Processor threads:"
+msgstr "Fils dels processadors:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Com s'executen els processadors a l'amfitrió. Mateix nucli de l'amfitrió: fan torns en un sol nucli (el mode més provat, i les execucions es repeteixen exactament). Diversos nuclis de l'amfitrió: tots funcionen alhora, cadascun al seu propi nucli, molt més ràpid; un es pot avançar fins a 80 µs o 160 µs als altres abans d'esperar. 160 µs és el més ràpid; 80 µs manté més propers els rellotges dels processadors."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Errata 81 del Pentium: LOCK CMPXCHG8B amb un operand de registre penja la màquina fins que es reinicia, tret que el sistema operatiu ho eviti"
+
+msgid "Pentium F00F erratum"
+msgstr "Errata F00F del Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "El coprocessador de coma flotant Weitek al sòcol del costat del 386DX, mapat en memòria a C0000000h; els programes l'utilitzen juntament amb un 387 o en lloc seu"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Coprocessador Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Data i hora"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Línia: truca a %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Línia: truca a l'amfitrió TCP/IP que el convidat marca com a número"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Línia: xarxa telefònica (Beige ISP) a %1"
+
+msgid "number %1"
+msgstr "número %1"
+
+msgid "the exchange gives the number"
+msgstr "la central assigna el número"
+
+msgid "Line: not connected"
+msgstr "Línia: no connectada"
+
+msgid "reports %1 bps"
+msgstr "indica %1 bps"
+
+msgid "speaker on"
+msgstr "altaveu activat"
+
+msgid "speaker off"
+msgstr "altaveu desactivat"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Mòdems en ports COM (mòdems externs)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Mòdem intern (targeta ISA)"
+
+msgid "Now"
+msgstr "Ara"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Cap (COM%1 està desactivat a Ports)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (un altre dispositiu, triat a Ports)"
+
+msgid "on hook"
+msgstr "en repòs"
+
+msgid "dialling, ringing or training"
+msgstr "marcant, trucant o negociant la connexió"
+
+msgid "online (carrier up)"
+msgstr "en línia (portadora activa)"
+
+msgid "in a voice call"
+msgstr "en una trucada de veu"
+
+msgid "the handset's call"
+msgstr "trucada del telèfon"
+
+msgid "unknown"
+msgstr "desconegut"
+
+msgid "line to %1:%2"
+msgstr "línia a %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "línia a qualsevol amfitrió TCP/IP marcat"
+
+msgid "telephone network, number %1"
+msgstr "xarxa telefònica, número %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "xarxa telefònica, no registrat (s'està executant el Beige ISP a %1?)"
+
+msgid "no line"
+msgstr "sense línia"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "No hi ha cap mòdem en funcionament (la màquina està apagada o no en té cap)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Subxarxa /24 personalitzada per a aquest adaptador SLiRP; aquí només s'indiquen els tres primers octets. Deixeu-ho buit per utilitzar la predeterminada."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Si se selecciona \"Cap\", la targeta de xarxa no s'utilitza."
+
+msgid "Select TFTP folder"
+msgstr "Selecciona la carpeta TFTP"
+
+msgid "Select boot file"
+msgstr "Selecciona el fitxer d'arrencada"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "No es permeten els prefixos de bucle invers (127.0.0.0/8), classe D/E (224.0.0.0/3) ni d'aquesta xarxa (0.0.0.0/24)."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Aquest prefix és fora dels intervals privats (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  L'accés a Internet es pot veure afectat."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Rep IPv4 i ARP com a 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Subxarxa:"
+
+msgid "TFTP folder:"
+msgstr "Carpeta TFTP:"
+
+msgid "Boot file:"
+msgstr "Fitxer d'arrencada:"
+
+msgid "Card %1:"
+msgstr "Targeta %1:"
+
+msgid "Devices"
+msgstr "Dispositius"
+
+msgid "Memory expansion cards"
+msgstr "Targetes d'expansió de memòria"
+
+msgid "ROM cards"
+msgstr "Targetes ROM"
+
+msgid "Video capture card:"
+msgstr "Targeta de captura de vídeo:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: el punter del convidat segueix el de l'amfitrió sense capturar-lo, es comparteixen el porta-retalls i els fitxers, i es poden arrossegar fitxers cap a dins i cap a fora. Instal·leu l'agent al convidat amb Eines > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "E/S arcade"
+
+msgid "Capture"
+msgstr "Captura"
+
+msgid "Group"
+msgstr "Grup"
+
+msgid "Location"
+msgstr "Ubicació"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "ROM images"
+msgstr "Imatges de ROM"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Fins a quatre targetes; els slots PCI lliures d'aquesta placa es coneixen un cop s'ha executat."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Una targeta controladora USB és una targeta PCI, i aquesta màquina no té slots PCI. Per instal·lar-ne una, trieu una màquina amb slots PCI a la pàgina Màquina."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Aquesta compilació no té pas directe d'USB, de manera que no es poden connectar dispositius de l'amfitrió."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "La targeta USB 1.1 (UHCI) admet dispositius de velocitat completa i baixa; la targeta USB 2.0 (EHCI amb un UHCI acompanyant) els admet tots. Totes dues tenen dos ports. Els dispositius USB de l'amfitrió es connecten des del menú USB; un dispositiu connectat a la màquina virtual es desconnecta de l'amfitrió."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Una targeta de captura de vídeo és una targeta PCI o ISA de 16 bits, i aquesta màquina no té cap d'aquests slots."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Un xip de captura de TV Brooktree Bt848/849 o Conexant Fusion 878A, com a les targetes Hauppauge WinTV i ATI TV Wonder, sense sintonitzador. A Configura es tria què rep l'entrada de vídeo: barres de color o un fitxer YUYV en brut."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Targeta d'E/S funworld Photo Play / I.G.O. (8255): sis monedes, quatre bitllets i els dos botons de la porta. A Configura es defineix l'adreça d'E/S."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Targeta d'E/S Merit Megatouch XL (CRT-500 Zeus): quatre monedes, Operator Setup, Calibrate, la clau de seguretat, el còdec CS4231A i la finestra de la ROM U12. A Configura es trien el bolcat de la clau, la ROM de la targeta, la RAM amb bateria i els interruptors DIP."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Targeta d'E/S Merit Megatouch MAXX (Millennium): quatre monedes, Operator Setup, Calibrate, la clau de seguretat i els slots PC Card. A Configura es trien el bolcat de la clau i els interruptors DIP."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Targeta d'E/S Midway Dolphin (TouchMaster II), ISA a D0000h, IRQ 5: tres monedes, TEST, Calibrate i els xips de seguretat U9 i Abyss (desats com a dolphin_u9.nvr / dolphin_abyss.nvr; en blanc si no existeixen). A Configura es defineixen els interruptors DIP i si la clau Abyss està instal·lada."
+
+msgid "No arcade I/O board."
+msgstr "Sense targeta d'E/S arcade."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Les targetes d'E/S arcade són targetes ISA, i aquesta màquina no té slots ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Per instal·lar-ne una, trieu una màquina amb slots ISA a la pàgina Màquina."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Configura no està disponible perquè no hi ha cap targeta instal·lada."
+
+msgid "Select a board above, then configure it."
+msgstr "Seleccioneu una targeta a dalt i després configureu-la."
+
+msgid "This board has no settings to configure."
+msgstr "Aquesta targeta no té opcions per configurar."
+
+msgid "Configure the %1."
+msgstr "Configura: %1."
+
+msgid "Unknown device"
+msgstr "Dispositiu desconegut"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "La targeta ISA a la qual una màquina recreativa connecta els moneders i els botons de l'operador. Cada màquina en té com a màxim una. Quan està instal·lada, els seus controls apareixen a la barra d'eines i al menú I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Targeta d'E/S arcade:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Un mòdem intern en una targeta ISA: un port COM propi, Plug and Play o configurat amb ponts a l'adreça d'un port COM."
+
+msgid "Internal modem:"
+msgstr "Mòdem intern:"
+
+msgid "USB controller:"
+msgstr "Controladora USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Integració del ratolí sense captura i porta-retalls compartit, amb l'agent Beige Guest Tools en execució al convidat"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "No s'ha trobat cap dispositiu. Assegureu-vos que VT-d o IOMMU estigui activat al vostre sistema."
+
+msgid "Custom ROM:"
+msgstr "ROM personalitzada:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Afegeix una unitat magnetoòptica nova"
+
+msgid "Add a new removable disk drive"
+msgstr "Afegeix una unitat de disc extraïble nova"
+
+msgid "Add a new tape drive"
+msgstr "Afegeix una unitat de cinta nova"
+
+msgid "Add a new MD DATA drive"
+msgstr "Afegeix una unitat MD DATA nova"
+
+msgid "MD DATA drives"
+msgstr "Unitats MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Una controladora PC Card (PCMCIA) compatible amb la Intel 82365SL, com les dels portàtils i les targetes adaptadores PC Card:\nla Cirrus Logic CL-PD6722, una targeta ISA als ports 3E0h-3E1h amb dos sòcols, o\nla Intel 82092AA, una targeta PCI amb dos o quatre sòcols, o\nla Cirrus Logic CL-PD6729, una targeta PCI amb dos sòcols, o\nla Vadem VG-469, una targeta ISA als ports 3E0h-3E1h o 3E2h-3E3h amb dos sòcols.\nEls Card Services i Socket Services del DOS, el Windows 95/98 i el Linux (i82365, i82092) les detecten."
+
+msgid "PC Card controller:"
+msgstr "Controladora PC Card:"
+
+msgid "Card:"
+msgstr "Targeta:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Les controladores PC Card són targetes ISA i PCI, i aquesta màquina no té cap d'aquests slots."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Per instal·lar-ne una, trieu una màquina amb slots ISA o PCI a la pàgina Màquina."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Aquesta controladora PC Card és una targeta PCI, i aquesta màquina no té slots PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Aquesta controladora PC Card és una targeta ISA, i aquesta màquina no té slots ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Trieu una altra controladora a dalt o una altra màquina a la pàgina Màquina."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Els sòcols no estan disponibles mentre no hi hagi cap controladora instal·lada."
+
+msgid "Choose one above to fit it."
+msgstr "Trieu-ne una a dalt per instal·lar-la."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Configura no està disponible perquè el sòcol és buit.\nSeleccioneu abans una targeta."
+
+msgid "This card has no settings to configure."
+msgstr "Aquesta targeta no té opcions per configurar."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Es configura a la categoria Mòdems (Configura)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Els comandaments de joc també es poden connectar, moure o treure aquí amb la màquina en execució, sense reiniciar-la."
+
+msgid "Port %1:"
+msgstr "Port %1:"
+
+msgid "Hub port %1:"
+msgstr "Port %1 del concentrador:"
+
+msgid "USB keyboard"
+msgstr "Teclat USB"
+
+msgid "USB mouse"
+msgstr "Ratolí USB"
+
+msgid "USB game controller %1"
+msgstr "Comandament de joc USB %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Concentrador USB 1.1 (4 ports)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Concentrador USB 2.0 (4 ports)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Dispositiu de l'amfitrió %1 (del menú USB)"
+
+msgid "Motherboard"
+msgstr "Placa base"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Placa base (segona controladora USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (targeta %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (més precís)"
+
+msgid "Legacy"
+msgstr "Antic"
+
+msgid "%1 (not detected)"
+msgstr "%1 (no detectat)"
+
+msgid "C/MS synth driver:"
+msgstr "Manejador de síntesi C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Part més lenta: el 3D a la %1, a prop del %2% de la velocitat normal a plena càrrega."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Dibuixar el seu 3D a la GPU de l'amfitrió (Vulkan), una opció de la targeta, hauria d'ajudar."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "Tot i així, els programes 2D i de DOS poden funcionar a velocitat normal."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Els programes que utilitzen SSE poden funcionar a prop del %1%. Els altres haurien de mantenir el 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Part més lenta: el processador, a prop del %1% de la velocitat normal a plena càrrega."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Els programes que no exigeixen el màxim de la màquina poden funcionar igualment al 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Una de les targetes 3D instal·lades no s'ha mesurat; el seu 3D no entra en l'estimació."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "El Vulkan no ha funcionat en aquest ordinador; es considera que el 3D es dibuixa a la CPU."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "La FPU SoftFloat és més lenta que aquesta estimació."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Aquesta és una estimació a partir d'una prova breu d'aquest ordinador el %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Els processadors anteriors al 386 no s'estimen."
+
+msgid "This computer's speed could not be measured."
+msgstr "No s'ha pogut mesurar la velocitat d'aquest ordinador."
+
+msgid "%1 FPU"
+msgstr "FPU %1"
+
+msgid "Status: %1"
+msgstr "Estat: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Imatge següent de disquet de la llista"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Imatge anterior de disquet de la llista"
+
+msgid "Next CD image of the playlist"
+msgstr "Imatge següent de CD de la llista"
+
+msgid "Previous CD image of the playlist"
+msgstr "Imatge anterior de CD de la llista"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Imatge següent de disc extraïble de la llista"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Imatge anterior de disc extraïble de la llista"
+
+msgid "Next MO image of the playlist"
+msgstr "Imatge següent de MO de la llista"
+
+msgid "Previous MO image of the playlist"
+msgstr "Imatge anterior de MO de la llista"
+
+msgid "Next tape image of the playlist"
+msgstr "Imatge següent de cinta de la llista"
+
+msgid "Previous tape image of the playlist"
+msgstr "Imatge anterior de cinta de la llista"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Imatge següent de MD DATA de la llista"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Imatge anterior de MD DATA de la llista"
+
+msgid "Next cassette image of the playlist"
+msgstr "Imatge següent de casset de la llista"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Imatge anterior de casset de la llista"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Imatge següent de cartutx de la llista"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Imatge anterior de cartutx de la llista"
+
+msgid "Status bar"
+msgstr "Barra d'estat"
+
+msgid "Dynamic recompiler is active"
+msgstr "El recompilador dinàmic està actiu"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "El recompilador dinàmic està inactiu"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Cartutxos"
+
+msgid "PC Card slots"
+msgstr "Slots PC Card"
+
+msgid "Board LEDs"
+msgstr "LED de la placa"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Aquesta placa té %n slot PCI"
+msgstr[1] "Aquesta placa té %n slots PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n d'ells lliure per a targetes USB (segons l'últim inici de la màquina)."
+msgstr[1] "%n d'ells lliures per a targetes USB (segons l'últim inici de la màquina)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Desactiva la duplicació de píxels i línies"
+
+msgid "Socket %1"
+msgstr "Sòcol %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (l'amfitrió remostrejarà)"

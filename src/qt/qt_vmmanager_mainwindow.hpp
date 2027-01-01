@@ -54,6 +54,7 @@ private:
     QAction       *actionSearch;
     class QPushButton *newMachineButton = nullptr;
     void           buildToolBar();
+    void           setToolBarTexts();
     void           styleToolBar();
     void           updateHostLoad();
     void           updateStatusFolder();

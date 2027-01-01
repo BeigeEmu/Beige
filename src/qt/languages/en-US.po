@@ -388,3 +388,38 @@ msgstr ""
 
 msgid "Parallel port"
 msgstr ""
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n machine"
+msgstr[1] "%n machines"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n processor"
+msgstr[1] "%n processors"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n card fitted"
+msgstr[1] "%n cards fitted"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n day ago"
+msgstr[1] "%n days ago"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "%n more fits"
+msgstr[1] "%n more fit"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "This board has %n PCI slot"
+msgstr[1] "This board has %n PCI slots"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n of them free for USB cards (as the machine was last started)."
+msgstr[1] "%n of them free for USB cards (as the machine was last started)."

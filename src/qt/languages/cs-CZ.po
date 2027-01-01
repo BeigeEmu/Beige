@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "Povolit grafický adaptér IBM PS/55"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Grafický adaptér PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -541,13 +541,13 @@ msgid "Keyboard:"
 msgstr "Klávesnice:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Opakování kláves:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Určuje, zda se držené klávesy opakují tak, jak je opakuje emulovaná klávesnice v emulovaném čase, nebo tak, jak je posílá opakování kláves hostitele."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Emulovaná klávesnice"
 
 msgid "Keyboard"
 msgstr "Klávesnice"
@@ -1225,7 +1225,7 @@ msgid "Internal device"
 msgstr "Integrované zařízení"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "Myš NEC PC-9872"
 
 msgid "&File"
 msgstr "&Soubor"
@@ -1293,7 +1293,7 @@ msgid "%1 Device Configuration"
 msgstr "Nastavení zařízení %1"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Pokročilé"
 
 msgid "Compatibility"
 msgstr ""
@@ -3719,13 +3719,13 @@ msgid "Dark"
 msgstr "Tmavé"
 
 msgid "Style:"
-msgstr ""
+msgstr "Styl:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Nativní Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Klasické Windows"
 
 msgid "Force interpretation"
 msgstr "Vynutit interpretaci"
@@ -3767,13 +3767,13 @@ msgid "System Default"
 msgstr "Výchozí nastavení systému"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Převzorkování:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "nejrychlejší, nejnižší kvalita"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "nejpomalejší, nejlepší kvalita"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Obraz nebo složku \"%s\" nelze otevřít."
@@ -4058,217 +4058,217 @@ msgstr ""
 "ověření."
 
 msgid "Built-in"
-msgstr ""
+msgstr "Integrovaný"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Rozšířené hledání"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Název nebo alias"
 
 msgid "Name:"
-msgstr ""
+msgstr "Název:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Čipová sada:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Libovolné"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Podporuje alespoň:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Zaškrtnuto: musí mít. Vyplněno: může mít. Prázdné: nesmí mít."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Porty PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "Boční modul PCjr"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Lokální sběrnice OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Integrovaná zařízení"
 
 msgid "Video"
-msgstr ""
+msgstr "Grafika"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Správa napájení a APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Interní zařízení"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Zvuk:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Síť:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Typ počítače"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Čipová sada"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Integrovaná grafika"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Integrovaný zvuk"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Integrovaná síť"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "Integrované SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "Vybrat"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Nalezené počítače: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Načítání seznamu počítačů..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Rozšířené hledání..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Zakázáno"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Neomezená kapacita"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Rychlost CD:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Rychlost DVD:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Rychlost HD/BD:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Zařízení pro softwarové vypnutí (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Přesný"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Přesnost"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Tato nastavení potřebuje pouze software závislý na velmi specifickém chování hardwaru. Mohou výrazně snížit výkon."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Sledovat ukazatele instrukcí a dat koprocesoru"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Spouští 8088, 8086, V20 a V30 na starších jádrech z 86Box místo jader XTCE s přesností na cyklus. Rychlejší a méně přesné."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Použít starší jádra 8088/8086/V20/V30"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Jak funguje emulovaný programovatelný intervalový časovač (PIT).\nNěkterý software čte jeho čítače kvůli přesnému časování.\n\nAutomatický: zvolí doporučený režim pro vybraný počítač.\nPřesný: posouvá čítače při každém taktu jako skutečný čip, ale je pomalejší.\nRychlý: aktualizuje čítače pouze na vyžádání, což může narušit software citlivý na časování."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Překládá kód hostovaného systému na kód hostitele po blocích, místo aby ho interpretoval instrukci po instrukci. Mnohem rychlejší a nutný pro nejrychlejší procesory."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Spouští tyto procesory na rychlejším interpreteru používaném pro 486 místo jejich vlastního, přesnějšího. Je-li zapnutý dynamický překladač, nemá žádný vliv."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Přesně emuluje 80bitovou aritmetiku, zaokrouhlování a výjimky koprocesoru místo rychlejší, ale méně přesné 64bitové aproximace."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Udržuje v překládaném kódu aktuální ukazatele na poslední instrukci a operand koprocesoru, jak je ukládají FNSTENV a FNSAVE. Potřebují je některé obsluhy výjimek koprocesoru a diagnostické programy."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Zajistí, že zarážky nastavené v ladicích registrech (DR0 až DR7) fungují na procesorech 486 a novějších. Potřebují to pouze ladicí programy a software, který na nich závisí."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Neplatná hlavička obrazu disku nebo nepodporovaná velikost sektoru."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Typ pásky:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4313,13 +4313,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Sériová karta"
 
 msgid "USB card"
 msgstr ""
@@ -4328,10 +4328,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Neznámé"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Přesměrování portů…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4349,7 +4349,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Pokračovat"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4845,3 +4845,1398 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Nástroje Beige Guest Tools jsou pro tento počítač vypnuté.\n\nNejprve je zapněte v části Nastavení > Integrace a poté je nainstalujte."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Změnit zkratku"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Nenalezeno žádné nastavení"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Zobrazit panel Roland Sound Canvas při spuštění syntezátoru"
+
+msgid "Same as the VM Manager"
+msgstr "Stejné jako správce virtuálních počítačů"
+
+msgid "Shortcut"
+msgstr "Zkratka"
+
+msgid "Find a setting"
+msgstr "Najít nastavení"
+
+msgid "Add a video card"
+msgstr "Přidat grafickou kartu"
+
+msgid "Add a 3D or add-on card"
+msgstr "Přidat 3D nebo přídavnou kartu"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Klávesnice USB není připojena k portu USB: zůstane odpojená, dokud ji nepřipojíte na stránce USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Myš USB není připojena k portu USB: zůstane odpojená, dokud ji nepřipojíte na stránce USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Herní ovladač USB %1 není připojen k portu USB: zůstane odpojený, dokud ho nepřipojíte na stránce USB."
+
+msgid "USB cards"
+msgstr "Karty USB"
+
+msgid "Add a USB card"
+msgstr "Přidat kartu USB"
+
+msgid "Add a memory card"
+msgstr "Přidat kartu pro rozšíření paměti"
+
+msgid "Add a ROM card"
+msgstr "Přidat kartu s pamětí ROM"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Tato základní deska má vlastní řadič USB; každá karta k němu přidá další dva porty. Co je k jednotlivým portům připojeno, se volí níže."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Každá karta má dva porty; co je k nim připojeno, se volí níže."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Co je připojeno k jednotlivým portům USB při spuštění počítače. Klávesnice, myš a herní ovladače USB se volí na stránce Vstupní zařízení; zařízení hostitele se připojují z nabídky USB za běhu počítače."
+
+msgid "USB ports"
+msgstr "Porty USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Tento počítač nemá řadič USB: zvolte základní desku s USB nebo výše přidejte kartu USB."
+
+msgid "Add a sound card"
+msgstr "Přidat zvukovou kartu"
+
+msgid "Add a hard disk controller"
+msgstr "Přidat řadič pevných disků"
+
+msgid "Add a SCSI controller"
+msgstr "Přidat řadič SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Přidat řadič jednotky CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Všechny porty USB virtuálního počítače jsou obsazené nebo přiřazené. Nejprve odpojte některé zařízení v nabídce USB, nebo v části Nastavení > USB uvolněte port či přidejte hub USB."
+
+msgid "Add existing"
+msgstr "Přidat existující"
+
+msgid "What do you want to add?"
+msgstr "Co chcete přidat?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Složku počítače s jeho disky a nastavením"
+
+msgid "The folder with the machine's %1"
+msgstr "Složka, ve které je soubor %1 počítače"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Pouze konfiguraci pro nový počítač"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Přidat existující počítač: vyberte jeho složku"
+
+msgid "Configuration"
+msgstr "Konfigurace"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Vložte sem obsah konfiguračního souboru nebo soubor načtěte."
+
+msgid "Name and location"
+msgstr "Název a umístění"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Pojmenujte počítač a zvolte, kde bude uložen"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Pojmenujte počítač. Stejný název dostane i jeho složka."
+
+msgid "Location:"
+msgstr "Umístění:"
+
+msgid "Please enter a name"
+msgstr "Zadejte název"
+
+msgid "The name cannot contain certain characters"
+msgstr "Název nesmí obsahovat některé znaky"
+
+msgid "There is a machine with this name already"
+msgstr "Počítač s tímto názvem již existuje"
+
+msgid "Please choose a folder for the machine"
+msgstr "Vyberte složku pro počítač"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Počítač dostane ve výše uvedené složce svou vlastní složku"
+
+msgid "Ready"
+msgstr "Připraveno"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Dále se otevře nastavení nového počítače, kde zvolíte jeho hardware."
+
+msgid "Overview"
+msgstr "Přehled"
+
+msgid "Hardware"
+msgstr "Hardware"
+
+msgid "Notes"
+msgstr "Poznámky"
+
+msgid "Log"
+msgstr "Protokol"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Poznámky k tomuto počítači: k čemu slouží, co je nainstalováno, co si zapamatovat…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Zatím nic: dokud je správce spuštěný, zobrazují se zde spuštění, zastavení a změny stavu tohoto počítače."
+
+msgid "Reset"
+msgstr "Resetovat"
+
+msgid "Shut down"
+msgstr "Vypnout systém"
+
+msgid "More actions"
+msgstr "Další akce"
+
+msgid "Drives"
+msgstr "Jednotky"
+
+msgid "Components"
+msgstr "Komponenty"
+
+msgid "Slots"
+msgstr "Sloty"
+
+msgid "No machines yet"
+msgstr "Zatím žádné počítače"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Vytvořte počítač pomocí volby Nový počítač nebo vložte složky počítačů do %1"
+
+msgid "%1, since %2"
+msgstr "%1, od %2"
+
+msgid "Never"
+msgstr "Nikdy"
+
+msgid "Uptime"
+msgstr "Doba běhu"
+
+msgid "Last run"
+msgstr "Poslední spuštění"
+
+msgid "Memory"
+msgstr "Paměť"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Jednotka CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Disketová jednotka %1:"
+
+msgid "Floppy drive"
+msgstr "Disketová jednotka"
+
+msgid "Removable disk"
+msgstr "Vyměnitelný disk"
+
+msgid "MO drive"
+msgstr "Magnetooptická jednotka"
+
+msgid "Tape drive"
+msgstr "Pásková jednotka"
+
+msgid "MD DATA drive"
+msgstr "Jednotka MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Čipová sada: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Monitorování"
+
+msgid "Video capture"
+msgstr "Záznam videa"
+
+msgid "MIDI out"
+msgstr "Výstup MIDI"
+
+msgid "%1 in all"
+msgstr "celkem %1"
+
+msgid "Floppy"
+msgstr "Diskety"
+
+msgid "Bridge"
+msgstr "Můstek"
+
+msgid "Card"
+msgstr "Karta"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Prázdný"
+
+msgid "Off: a video card is fitted"
+msgstr "Vypnuto: je osazena grafická karta"
+
+msgid "Off: a sound card is fitted"
+msgstr "Vypnuto: je osazena zvuková karta"
+
+msgid "Off: a network card is fitted"
+msgstr "Vypnuto: je osazena síťová karta"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Od posledního spuštění počítače se změnila základní deska: jednou ho spusťte, aby bylo vidět, ve kterém slotu je která karta."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Jednou počítač spusťte, aby bylo vidět, ve kterém slotu je která karta."
+
+msgid "As of the machine's last start, %1."
+msgstr "Stav při posledním spuštění počítače, %1."
+
+msgid "Starting"
+msgstr "Spouštění"
+
+msgid "Powered off"
+msgstr "Vypnuto"
+
+msgid "Process ID %1"
+msgstr "ID procesu %1"
+
+msgid "Resume"
+msgstr "Obnovit"
+
+msgid "Show window"
+msgstr "Zobrazit okno"
+
+msgid "Active"
+msgstr "Aktivní"
+
+msgid "&Add existing…"
+msgstr "Přid&at existující…"
+
+msgid "Show &window"
+msgstr "Zobrazit &okno"
+
+msgid "All"
+msgstr "Všechny"
+
+msgid "Show every machine"
+msgstr "Zobrazit všechny počítače"
+
+msgid "Show only machines with this processor family"
+msgstr "Zobrazit pouze počítače s touto řadou procesorů"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Ve složce %2 není soubor %1: nejde o složku počítače."
+
+msgid "That machine is already in the list."
+msgstr "Tento počítač již v seznamu je."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Počítač bude zkopírován do složky počítačů:\n%1\n\nOriginál zůstane na svém místě."
+
+msgid "The machine could not be copied."
+msgstr "Počítač se nepodařilo zkopírovat."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Hledat počítače, procesory, karty…"
+
+msgid "%1 beside %2"
+msgstr "%1 vedle %2"
+
+msgid "&Machine"
+msgstr "&Počítač"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Přidat složku počítače odjinud"
+
+msgid "Search (Ctrl+F)"
+msgstr "Hledat (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Procesor hostitele: %1 %"
+
+msgid "Settings opened"
+msgstr "Otevřeno nastavení"
+
+msgid "Machine started"
+msgstr "Počítač spuštěn"
+
+msgid "The process ended with exit code %1"
+msgstr "Proces skončil s kódem ukončení %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Neznámý počítač"
+
+msgid "Unknown CPU"
+msgstr "Neznámý procesor"
+
+msgid "Screenshot taken"
+msgstr "Pořízen snímek obrazovky"
+
+msgid "Waiting for the screen…"
+msgstr "Čekání na obraz…"
+
+msgid "Live · %1"
+msgstr "Živě · %1"
+
+msgid "Live"
+msgstr "Živě"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Začněte tím, že <a href=\"#newmachine\">vytvoříte nový počítač</a> nebo <a href=\"#addexisting\">přidáte existující</a>."
+
+msgid "Use a custom icon:"
+msgstr "Použít vlastní ikonu:"
+
+msgid "Images"
+msgstr "Obrázky"
+
+msgid "Could not open the icon file."
+msgstr "Soubor s ikonou nelze otevřít."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 h %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 h"
+
+msgid "Never run"
+msgstr "Dosud nespuštěno"
+
+msgid "Today, %1"
+msgstr "Dnes, %1"
+
+msgid "Yesterday"
+msgstr "Včera"
+
+msgid "Pausing"
+msgstr "Pozastavování"
+
+msgid "Confirmations"
+msgstr "Potvrzování"
+
+msgid "Files"
+msgstr "Soubory"
+
+msgid "Startup"
+msgstr "Spuštění"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Není-li zaškrtnuto, Beige místo otevření správce virtuálních počítačů rovnou spustí emulovaný počítač. Projeví se při příštím spuštění programu Beige."
+
+msgid "Use the VM Manager"
+msgstr "Používat správce virtuálních počítačů"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Nepředávat multimediální klávesy hostiteli"
+
+msgid "Change…"
+msgstr "Změnit…"
+
+msgid "Machines folder:"
+msgstr "Složka počítačů:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Použít klasický vzhled správce virtuálních počítačů (projeví se při příštím spuštění)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Vzhled správce virtuálních počítačů před zavedením vzhledu Workbench. Projeví se při příštím spuštění správce."
+
+msgid "Test again"
+msgstr "Otestovat znovu"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Znovu změřit rychlost tohoto počítače (asi dvě sekundy)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Odhadovaná rychlost: měla by se udržet na 100 %"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Odhadovaná rychlost: může klesnout pod 100 %"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Odhadovaná rychlost: na 100 % se pravděpodobně neudrží"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Odhadovaná rychlost: probíhá test tohoto počítače..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Odhadovaná rychlost: test se nezdařil"
+
+msgid "Estimated speed: no estimate"
+msgstr "Odhadovaná rychlost: bez odhadu"
+
+msgid "Computer"
+msgstr "Sestava"
+
+msgid "Connections"
+msgstr "Připojení"
+
+msgid "Other cards"
+msgstr "Další karty"
+
+msgid "Modems"
+msgstr "Modemy"
+
+msgid "Integration"
+msgstr "Integrace"
+
+msgid "Onboard"
+msgstr "Integrováno"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n počítač"
+msgstr[1] "%n počítače"
+msgstr[2] "%n počítačů"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n procesor"
+msgstr[1] "%n procesory"
+msgstr[2] "%n procesorů"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n osazená karta"
+msgstr[1] "%n osazené karty"
+msgstr[2] "%n osazených karet"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "před %n dnem"
+msgstr[1] "před %n dny"
+msgstr[2] "před %n dny"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "vejde se ještě %n"
+msgstr[1] "vejdou se ještě %n"
+msgstr[2] "vejde se ještě %n"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Tento soubor je určen pro \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Tento soubor není určen pro \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Přiděleno PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Neplatí (PnP vypnuto)"
+
+msgid "Not applicable (machine group)"
+msgstr "Neplatí (skupina počítačů)"
+
+msgid "&Key Generator..."
+msgstr "&Generátor klíčů..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Naprogramovat čip U9 desky a klíč Abyss pro sériové číslo a zemi"
+
+msgid "TouchMaster keys:"
+msgstr "Klíče TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Vlastnosti pevného disku"
+
+msgid "Floppy drive properties"
+msgstr "Vlastnosti disketové jednotky"
+
+msgid "CD-ROM drive properties"
+msgstr "Vlastnosti jednotky CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Vlastnosti jednotky vyměnitelných disků"
+
+msgid "Tape drive properties"
+msgstr "Vlastnosti páskové jednotky"
+
+msgid "Magneto-optical drive properties"
+msgstr "Vlastnosti magnetooptické jednotky"
+
+msgid "MD DATA drive properties"
+msgstr "Vlastnosti jednotky MD DATA"
+
+msgid "&Properties"
+msgstr "&Vlastnosti"
+
+msgid "&Add…"
+msgstr "Přid&at…"
+
+msgid "&Add"
+msgstr "Přid&at"
+
+msgid "No free channels"
+msgstr "Žádné volné kanály"
+
+msgid "No drives"
+msgstr "Žádné jednotky"
+
+msgid "Sparse"
+msgstr "Řídký"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Vytvoří obraz okamžitě; místo na disku zabírá až s tím, jak se do něj zapisují data. Vyžaduje souborový systém s podporou řídkých souborů."
+
+msgid "Preallocated"
+msgstr "Předem alokovaný"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Ihned vyhradí veškeré místo na disku, aniž by do něj zapisoval. Pokud to souborový systém neumí, obraz se zaplní nulami."
+
+msgid "Write the whole image with zeros."
+msgstr "Zaplní celý obraz nulami."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Obraz QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Rozdílový obraz QCOW2 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Obraz QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Rozdílový obraz QCOW2"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Tento obraz neobsahuje údaj o své geometrii, takže cylindry, hlavy a sektory výše jsou odhadnuty z jeho velikosti. Pokud se disk nespustí, zadejte hodnoty, se kterými byl vytvořen."
+
+msgid "Allocation:"
+msgstr "Alokace:"
+
+msgid "Cluster size:"
+msgstr "Velikost clusteru:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Nadřazený obraz nenalezen"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Nadřazený obraz tohoto obrazu QCOW2 nebyl nalezen:\n%1\n\nChcete ho vyhledat?"
+
+msgid "Select the parent image"
+msgstr "Vyberte nadřazený obraz"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Rozdílový obraz QCOW2 potřebuje nadřazený obraz QCOW2, VHD nebo surový obraz."
+
+msgid "Could not change the parent image."
+msgstr "Nadřazený obraz se nepodařilo změnit."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Detekované blokové zařízení: %1\nVelikost: %2 MB\nGeometrie (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Obrazy QCOW2, VHD a surové obrazy"
+
+msgid "Unsupported parent image"
+msgstr "Nepodporovaný nadřazený obraz"
+
+msgid "Failed to read the parent image."
+msgstr "Čtení nadřazeného obrazu se nezdařilo."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Nadřazený obraz tohoto obrazu disku nelze přečíst."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Obrazy s 256bajtovými sektory jsou k dispozici pouze pro počítače PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 používá pro pevné disky SASI 256bajtové sektory"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Obrazy vytvářené pro toto rozhraní mají 512bajtové sektory"
+
+msgid "Sector size:"
+msgstr "Velikost sektoru:"
+
+msgid "Sector size in bytes"
+msgstr "Velikost sektoru v bajtech"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (integrovaný)"
+
+msgid "Onboard %1"
+msgstr "Integrovaný %1"
+
+msgid "%1: no free channels"
+msgstr "%1: žádné volné kanály"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: obsazené kanály: %2"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Integrovaný řadič"
+
+msgid "Parallel port"
+msgstr "Paralelní port"
+
+msgid "No controller"
+msgstr "Žádný řadič"
+
+msgid "Triggers (combined)"
+msgstr "Spouště (společně)"
+
+msgid "GamePad model"
+msgstr "Model GamePadu"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Sloty 3 a 4 jsou zřetězeny za sloty 1 a 2. Ke GamePadu-I nelze připojit zřetězený ovladač."
+
+msgid "Processors:"
+msgstr "Procesory:"
+
+msgid "Removable disk type:"
+msgstr "Typ vyměnitelného disku:"
+
+msgid "MO type:"
+msgstr "Typ MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Karty EGA a VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Nové jádro (doporučeno)"
+
+msgid "&Old core"
+msgstr "&Staré jádro"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Změna se projeví při příštím resetování. Karty, které ještě nebyly převedeny na nové jádro, používají vždy staré."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Je nastavena proměnná prostředí %1: použije se staré jádro bez ohledu na zdejší volbu."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Je nastavena proměnná prostředí %1: použije se nové jádro bez ohledu na zdejší volbu."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Ikona piana na stavovém řádku umožňuje panel kdykoli zobrazit."
+
+msgid "Clear"
+msgstr "Vymazat"
+
+msgid "Icon order"
+msgstr "Pořadí ikon"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Pořadí ikon vlevo dole v okně; shora dolů zde znamená zleva doprava tam. Skupinu přesunete přetažením nebo pomocí tlačítek."
+
+msgid "Move &up"
+msgstr "Přesunout &nahoru"
+
+msgid "Move &down"
+msgstr "Přesunout &dolů"
+
+msgid "De&fault order"
+msgstr "&Výchozí pořadí"
+
+msgid "IDE Conflict"
+msgstr "Konflikt IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Tyto řadiče IDE potřebují kanály, které již používá jiné zařízení, a nebudou fungovat:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Chcete konfiguraci přesto uložit?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Grafický adaptér 3:"
+
+msgid "Video #4:"
+msgstr "Grafický adaptér 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 Window Accelerator Board"
+
+msgid "unlimited read"
+msgstr "neomezené čtení"
+
+msgid "read"
+msgstr "čtení"
+
+msgid "%1x read"
+msgstr "čtení %1x"
+
+msgid "Model: %1"
+msgstr "Model: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Přidat novou disketovou jednotku"
+
+msgid "Media"
+msgstr "Médium"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Přidat novou jednotku CD-ROM"
+
+msgid "Data file: %1"
+msgstr "Datový soubor: %1"
+
+msgid "Parent: %1"
+msgstr "Nadřazený: %1"
+
+msgid "Host disk"
+msgstr "Disk hostitele"
+
+msgid "%1 RPM"
+msgstr "%1 ot./min"
+
+msgid "File path: %1"
+msgstr "Cesta k souboru: %1"
+
+msgid "Speed: %1"
+msgstr "Rychlost: %1"
+
+msgid "Image format: %1"
+msgstr "Formát obrazu: %1"
+
+msgid "Size"
+msgstr "Velikost"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Bezpečné zápisy (QCOW2): dodržet pořadí každého zápisu na disk hostitele; pomalejší"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Udržuje obraz konzistentní při pádu hostitele nebo výpadku napájení a zajišťuje, že vyprázdnění mezipaměti hostovaným systémem počká, až budou jeho data na disku hostitele."
+
+msgid "&Add new…"
+msgstr "Přidat &nový…"
+
+msgid "Add &existing…"
+msgstr "Přidat &existující…"
+
+msgid "GamePad configuration"
+msgstr "Nastavení GamePadu"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Ke GamePadu-I ve slotu %1 nelze připojit zřetězený ovladač. Ovladač ve slotu %2 nebude k dispozici."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "Procesory na stejném jádru hostitele (pomalé)"
+
+msgid "Separate threads, in turns"
+msgstr "Samostatná vlákna, střídavě"
+
+msgid "At the same time, barrier every period"
+msgstr "Současně, s bariérou v každé periodě"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "Procesory na více jádrech hostitele (80 µs - rychlé)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "Procesory na více jádrech hostitele (160 µs - rychlejší)"
+
+msgid " per hour"
+msgstr " za hodinu"
+
+msgid "Underclocked"
+msgstr "Podtaktovaný"
+
+msgid "Overclocked"
+msgstr "Přetaktovaný"
+
+msgid "Engineering Sample"
+msgstr "Inženýrský vzorek"
+
+msgid "Custom BIOS:"
+msgstr "Vlastní BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Žádný (původní BIOS desky)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Soubor s obrazem BIOSu, který se od příštího resetování použije místo BIOSu desky. Sada ROM se nemění."
+
+msgid "Browse..."
+msgstr "Procházet..."
+
+msgid "Choose a BIOS image"
+msgstr "Vyberte obraz BIOSu"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Obrazy BIOSu (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Všechny soubory (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (výchozí); na výběr po stisku Nastavit: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Vlastní soubor %1 (původní BIOS desky: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Soubor nelze přečíst: použije se původní BIOS desky."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Soubor musí mít velikost od 1 bajtu do 1 MB: použije se původní BIOS desky."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Velikost BIOSu desky není známa."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, stejně jako BIOS desky."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, méně než BIOS desky (%2): obsah se opakuje, aby vyplnil oblast BIOSu. Nemusí jít o BIOS pro tuto desku."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, více než BIOS desky (%2): oblast BIOSu se zvětší na %3. Nemusí jít o BIOS pro tuto desku."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Hlásí je čipová sada; obsah paměti se nemění."
+
+msgid "Correctable error rate:"
+msgstr "Četnost opravitelných chyb:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Desky s více než jednou paticí procesoru mohou používat dva nebo více procesorů Intel Pentium, Pentium MMX nebo řady P6, až do počtu podporovaného deskou. Více procesorů vyžaduje dynamický překladač; na jednom jádru hostitele běží každý přibližně 1/N rychlosti jednoho."
+
+msgid "Processor threads:"
+msgstr "Vlákna procesorů:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Jak procesory běží na hostiteli. Stejné jádro hostitele: střídají se na jednom jádru (nejlépe otestované a běhy se přesně opakují). Více jader hostitele: všechny běží současně, každý na vlastním jádru hostitele, mnohem rychleji; jeden může předběhnout ostatní až o 80 µs nebo 160 µs, než na ně počká. 160 µs je nejrychlejší, 80 µs udržuje hodiny procesorů blíže u sebe."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Chyba Pentia č. 81: LOCK CMPXCHG8B s registrovým operandem zablokuje počítač až do resetu, pokud ji operační systém neobchází"
+
+msgid "Pentium F00F erratum"
+msgstr "Chyba F00F procesoru Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Matematický koprocesor Weitek v patici vedle 386DX, mapovaný do paměti na adrese C0000000h; programy ho používají vedle 387 nebo místo něj"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Koprocesor Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Čas a datum"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Linka: volá na %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Linka: volá na hostitele TCP/IP, kterého hostovaný systém vytočí jako číslo"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Linka: telefonní síť (Beige ISP) na adrese %1"
+
+msgid "number %1"
+msgstr "číslo %1"
+
+msgid "the exchange gives the number"
+msgstr "číslo přidělí ústředna"
+
+msgid "Line: not connected"
+msgstr "Linka: nepřipojena"
+
+msgid "reports %1 bps"
+msgstr "hlásí %1 b/s"
+
+msgid "speaker on"
+msgstr "reproduktor zapnutý"
+
+msgid "speaker off"
+msgstr "reproduktor vypnutý"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modemy na portech COM (externí modemy)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Interní modem (karta ISA)"
+
+msgid "Now"
+msgstr "Nyní"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Žádný (COM%1 je vypnutý na stránce Porty)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (jiné zařízení, zvolené na stránce Porty)"
+
+msgid "on hook"
+msgstr "zavěšeno"
+
+msgid "dialling, ringing or training"
+msgstr "vytáčení, vyzvánění nebo navazování spojení"
+
+msgid "online (carrier up)"
+msgstr "online (nosná přítomna)"
+
+msgid "in a voice call"
+msgstr "probíhá hlasový hovor"
+
+msgid "the handset's call"
+msgstr "hovor ze sluchátka"
+
+msgid "unknown"
+msgstr "neznámý"
+
+msgid "line to %1:%2"
+msgstr "linka na %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "linka na libovolného vytočeného hostitele TCP/IP"
+
+msgid "telephone network, number %1"
+msgstr "telefonní síť, číslo %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "telefonní síť, neregistrováno (běží Beige ISP na adrese %1?)"
+
+msgid "no line"
+msgstr "bez linky"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Žádný modem neběží (počítač je vypnutý nebo žádný nemá)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Vlastní podsíť /24 pro tento adaptér SLiRP, zadávají se pouze první tři oktety. Chcete-li použít výchozí, ponechte prázdné."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Je-li vybráno \"Žádné\", síťová karta se nepoužije."
+
+msgid "Select TFTP folder"
+msgstr "Vyberte složku TFTP"
+
+msgid "Select boot file"
+msgstr "Vyberte zaváděcí soubor"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Předpony zpětné smyčky (127.0.0.0/8), tříd D/E (224.0.0.0/3) a této sítě (0.0.0.0/24) nejsou povoleny."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Tato předpona je mimo privátní rozsahy (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Přístup k internetu může být omezen."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Přijímat IPv4 a ARP jako 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Podsíť:"
+
+msgid "TFTP folder:"
+msgstr "Složka TFTP:"
+
+msgid "Boot file:"
+msgstr "Zaváděcí soubor:"
+
+msgid "Card %1:"
+msgstr "Karta %1:"
+
+msgid "Devices"
+msgstr "Zařízení"
+
+msgid "Memory expansion cards"
+msgstr "Karty pro rozšíření paměti"
+
+msgid "ROM cards"
+msgstr "Karty s pamětí ROM"
+
+msgid "Video capture card:"
+msgstr "Karta pro záznam videa:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: ukazatel v hostovaném systému sleduje ukazatel hostitele bez zachycení myši, schránka a soubory jsou sdílené a soubory lze přetahovat dovnitř i ven. Agenta nainstalujte do hostovaného systému pomocí nabídky Nástroje > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "I/O automatů"
+
+msgid "Capture"
+msgstr "Záznam"
+
+msgid "Group"
+msgstr "Skupina"
+
+msgid "Location"
+msgstr "Umístění"
+
+msgid "Name"
+msgstr "Název"
+
+msgid "ROM images"
+msgstr "Obrazy ROM"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Až čtyři karty; kolik slotů PCI má tato deska volných, bude známo po jejím prvním spuštění."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Karta s řadičem USB je karta PCI a tento počítač nemá slot PCI. Chcete-li ji osadit, zvolte na stránce Počítač počítač se sloty PCI."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Toto sestavení nepodporuje předávání USB, takže zařízení hostitele nelze připojit."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Karta USB 1.1 (UHCI) přijímá zařízení s plnou a nízkou rychlostí; karta USB 2.0 (EHCI s doprovodným UHCI) přijímá všechna. Obě mají dva porty. Zařízení USB hostitele se připojují z nabídky USB; zařízení připojené k virtuálnímu počítači se od hostitele odpojí."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Karta pro záznam videa je karta PCI nebo 16bitová karta ISA a tento počítač nemá ani jeden z těchto slotů."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Čip pro záznam TV Brooktree Bt848/849 nebo Conexant Fusion 878A, jako na kartách Hauppauge WinTV a ATI TV Wonder, bez tuneru. Tlačítkem Nastavit zvolíte, co vidí jeho obrazový vstup: barevné pruhy nebo surový soubor YUYV."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Karta I/O funworld Photo Play / I.G.O. (8255): šest vstupů mincí, čtyři bankovky a dvě dveřní tlačítka. Tlačítkem Nastavit určíte její adresu I/O."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Deska I/O Merit Megatouch XL (CRT-500 Zeus): čtyři vstupy mincí, Operator Setup, Calibrate, bezpečnostní klíč, kodek CS4231A a okno ROM U12. Tlačítkem Nastavit zvolíte výpis klíče, ROM desky, zálohovanou paměť RAM a přepínače DIP."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Deska I/O Merit Megatouch MAXX (Millennium): čtyři vstupy mincí, Operator Setup, Calibrate, bezpečnostní klíč a sloty PC Card. Tlačítkem Nastavit zvolíte výpis klíče a přepínače DIP."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Deska I/O Midway Dolphin (TouchMaster II), ISA na adrese D0000h, IRQ 5: tři vstupy mincí, TEST, Calibrate a bezpečnostní čipy U9 a Abyss (uložené jako dolphin_u9.nvr / dolphin_abyss.nvr; prázdné, pokud chybí). Tlačítkem Nastavit určíte přepínače DIP a to, zda je klíč Abyss osazen."
+
+msgid "No arcade I/O board."
+msgstr "Žádná deska I/O automatu."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Desky I/O automatů jsou karty ISA a tento počítač nemá slot ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Chcete-li ji osadit, zvolte na stránce Počítač počítač se sloty ISA."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Nastavení není dostupné, protože není osazena žádná deska."
+
+msgid "Select a board above, then configure it."
+msgstr "Vyberte desku výše a poté ji nastavte."
+
+msgid "This board has no settings to configure."
+msgstr "Tato deska nemá žádná nastavení."
+
+msgid "Configure the %1."
+msgstr "Nastavit: %1."
+
+msgid "Unknown device"
+msgstr "Neznámé zařízení"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Karta ISA, ke které jsou v mincovním automatu připojeny mincovníky a tlačítka obsluhy. Počítač může mít nejvýše jednu. Je-li osazena, její ovládací prvky se zobrazí na panelu nástrojů a v nabídce I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Deska I/O automatu:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Interní modem na kartě ISA: vlastní port COM, Plug and Play nebo nastavený propojkami na adresu portu COM."
+
+msgid "Internal modem:"
+msgstr "Interní modem:"
+
+msgid "USB controller:"
+msgstr "Řadič USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Integrace myši bez zachycení a sdílená schránka, když v hostovaném systému běží agent Beige Guest Tools"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Nebyla nalezena žádná zařízení. Ověřte, že je v systému zapnuto VT-d nebo IOMMU."
+
+msgid "Custom ROM:"
+msgstr "Vlastní ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Přidat novou magnetooptickou jednotku"
+
+msgid "Add a new removable disk drive"
+msgstr "Přidat novou jednotku vyměnitelných disků"
+
+msgid "Add a new tape drive"
+msgstr "Přidat novou páskovou jednotku"
+
+msgid "Add a new MD DATA drive"
+msgstr "Přidat novou jednotku MD DATA"
+
+msgid "MD DATA drives"
+msgstr "Jednotky MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Řadič PC Card (PCMCIA) kompatibilní s Intel 82365SL, jaký se nachází v noteboocích a na kartách s adaptérem PC Card:\nCirrus Logic CL-PD6722, karta ISA na portech 3E0h-3E1h se dvěma sloty, nebo\nIntel 82092AA, karta PCI se dvěma nebo čtyřmi sloty, nebo\nCirrus Logic CL-PD6729, karta PCI se dvěma sloty, nebo\nVadem VG-469, karta ISA na portech 3E0h-3E1h nebo 3E2h-3E3h se dvěma sloty.\nRozpoznají je služby karet a slotů systému DOS, Windows 95/98 a Linux (i82365, i82092)."
+
+msgid "PC Card controller:"
+msgstr "Řadič PC Card:"
+
+msgid "Card:"
+msgstr "Karta:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Řadiče PC Card jsou karty ISA a PCI a tento počítač nemá ani jeden z těchto slotů."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Chcete-li ho osadit, zvolte na stránce Počítač počítač se sloty ISA nebo PCI."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Tento řadič PC Card je karta PCI a tento počítač nemá slot PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Tento řadič PC Card je karta ISA a tento počítač nemá slot ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Zvolte výše jiný řadič nebo jiný počítač na stránce Počítač."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Sloty PC Card nejsou dostupné, dokud není osazen řadič."
+
+msgid "Choose one above to fit it."
+msgstr "Řadič osadíte tak, že ho vyberete výše."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Nastavení není dostupné, protože slot je prázdný.\nNejprve vyberte kartu."
+
+msgid "This card has no settings to configure."
+msgstr "Tato karta nemá žádná nastavení."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Nastavuje se v kategorii Modemy (Nastavit)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Herní ovladače zde lze také připojovat, přesouvat nebo odebírat za běhu, bez resetu."
+
+msgid "Port %1:"
+msgstr "Port %1:"
+
+msgid "Hub port %1:"
+msgstr "Port hubu %1:"
+
+msgid "USB keyboard"
+msgstr "Klávesnice USB"
+
+msgid "USB mouse"
+msgstr "Myš USB"
+
+msgid "USB game controller %1"
+msgstr "Herní ovladač USB %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Hub USB 1.1 (4 porty)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Hub USB 2.0 (4 porty)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Zařízení hostitele %1 (z nabídky USB)"
+
+msgid "Motherboard"
+msgstr "Základní deska"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Základní deska (druhý řadič USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (karta %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (přesnější)"
+
+msgid "Legacy"
+msgstr "Starší"
+
+msgid "%1 (not detected)"
+msgstr "%1 (nezjištěno)"
+
+msgid "C/MS synth driver:"
+msgstr "Ovladač syntezátoru C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Nejpomalejší část: 3D na %1, asi %2 % plné rychlosti při plném zatížení."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Pomoci by mělo vykreslování 3D na GPU hostitele (Vulkan), které je volbou karty."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "Programy 2D a programy pro DOS mohou i tak běžet plnou rychlostí."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Programy využívající SSE mohou běžet asi na %1 %. Ostatní by se měly udržet na 100 %."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Nejpomalejší část: procesor, asi %1 % plné rychlosti při plném zatížení."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Programy, které počítač plně nezatěžují, mohou i tak běžet na 100 %."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Některá z osazených 3D karet nebyla změřena; její 3D není součástí odhadu."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan na tomto počítači nefungoval; předpokládá se, že 3D vykresluje procesor."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "Koprocesor SoftFloat je pomalejší než tento odhad."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Jde o odhad z krátkého testu tohoto počítače ze dne %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Pro procesory starší než 386 se odhad neprovádí."
+
+msgid "This computer's speed could not be measured."
+msgstr "Rychlost tohoto počítače se nepodařilo změřit."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Stav: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Další obraz diskety ze seznamu"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Předchozí obraz diskety ze seznamu"
+
+msgid "Next CD image of the playlist"
+msgstr "Další obraz CD ze seznamu"
+
+msgid "Previous CD image of the playlist"
+msgstr "Předchozí obraz CD ze seznamu"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Další obraz vyměnitelného disku ze seznamu"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Předchozí obraz vyměnitelného disku ze seznamu"
+
+msgid "Next MO image of the playlist"
+msgstr "Další obraz MO ze seznamu"
+
+msgid "Previous MO image of the playlist"
+msgstr "Předchozí obraz MO ze seznamu"
+
+msgid "Next tape image of the playlist"
+msgstr "Další obraz pásky ze seznamu"
+
+msgid "Previous tape image of the playlist"
+msgstr "Předchozí obraz pásky ze seznamu"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Další obraz MD DATA ze seznamu"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Předchozí obraz MD DATA ze seznamu"
+
+msgid "Next cassette image of the playlist"
+msgstr "Další obraz kazety ze seznamu"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Předchozí obraz kazety ze seznamu"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Další obraz cartridge ze seznamu"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Předchozí obraz cartridge ze seznamu"
+
+msgid "Status bar"
+msgstr "Stavový řádek"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dynamický překladač je aktivní"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dynamický překladač je neaktivní"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Cartridge"
+
+msgid "PC Card slots"
+msgstr "Sloty PC Card"
+
+msgid "Board LEDs"
+msgstr "Diody LED desky"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Tato deska má %n slot PCI"
+msgstr[1] "Tato deska má %n sloty PCI"
+msgstr[2] "Tato deska má %n slotů PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n z nich je volný pro karty USB (podle posledního spuštění počítače)."
+msgstr[1] "%n z nich jsou volné pro karty USB (podle posledního spuštění počítače)."
+msgstr[2] "%n z nich je volných pro karty USB (podle posledního spuštění počítače)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Vypnout zdvojování pixelů a řádků"
+
+msgid "Socket %1"
+msgstr "Slot %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (převzorkuje hostitel)"

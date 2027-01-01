@@ -648,7 +648,12 @@ VMManagerDetails::updateFacts()
 
     using N = VMManager::Display::Name;
 
-    const auto addFact = [this](const QString &name, const QString &val, const QStringList &subs, bool last = false) {
+    /* One column for the names, as wide as the longest in this language */
+    int nameWidth = 96;
+    for (const QString &name : { tr("Uptime"), tr("Last run"), tr("Processor"), tr("Memory"), tr("Video"), tr("Sound"), tr("Network") })
+        nameWidth = qMax(nameWidth, fontMetrics().horizontalAdvance(name) + 2);
+
+    const auto addFact = [this, nameWidth](const QString &name, const QString &val, const QStringList &subs, bool last = false) {
         auto *row = new QWidget;
         auto *g   = new QGridLayout(row);
         g->setContentsMargins(0, 8, 0, 8);
@@ -656,7 +661,7 @@ VMManagerDetails::updateFacts()
         g->setVerticalSpacing(2);
         auto *l = new QLabel(name);
         setMuted(l);
-        l->setFixedWidth(qMax(96, l->fontMetrics().horizontalAdvance(name)));
+        l->setFixedWidth(nameWidth);
         g->addWidget(l, 0, 0, Qt::AlignTop);
         auto *v = label(val);
         v->setWordWrap(true);
@@ -818,7 +823,11 @@ VMManagerDetails::updateHardware()
         }
     }
 
-    const auto addComponent = [this](const QString &name, const QString &val, const QStringList &subs) {
+    int nameWidth = 112;
+    for (const QString &name : { tr("Motherboard"), tr("Monitoring"), tr("Processor"), tr("Memory"), tr("Video capture"), tr("MIDI out"), tr("Hard disks") })
+        nameWidth = qBound(nameWidth, fontMetrics().horizontalAdvance(name), 150);
+
+    const auto addComponent = [this, nameWidth](const QString &name, const QString &val, const QStringList &subs) {
         if (val.isEmpty())
             return;
         auto *row = new QWidget;
@@ -828,7 +837,8 @@ VMManagerDetails::updateHardware()
         g->setVerticalSpacing(1);
         auto *l = new QLabel(name);
         setMuted(l, 0.92);
-        l->setFixedWidth(112);
+        l->setFixedWidth(nameWidth);
+        l->setWordWrap(true);
         l->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         g->addWidget(l, 0, 0, 2, 1, Qt::AlignTop);
         auto *v = label(val);
@@ -863,7 +873,7 @@ VMManagerDetails::updateHardware()
         addComponent(tr("Super I/O"), superIo.join("\n"), {});
     if (!monitors.isEmpty())
         addComponent(tr("Monitoring"), monitors.join("\n"), {});
-    addComponent(tr("Processor"), value(N::CPU), { sysconfig->cpuCount > 1 ? tr("%1 processors").arg(sysconfig->cpuCount) : QString() });
+    addComponent(tr("Processor"), value(N::CPU), { sysconfig->cpuCount > 1 ? tr("%n processor(s)", "", sysconfig->cpuCount) : QString() });
     addComponent(tr("Memory"), value(N::Memory), {});
     auto video = parts(value(N::Video));
     if (!value(N::Voodoo).isEmpty())
@@ -1057,7 +1067,7 @@ VMManagerDetails::updateHardware()
         if (!r.empty && (r.bus != "Onboard"))
             fitted++;
     }
-    slotsSummary->setText((fitted == 1) ? tr("1 card fitted") : tr("%1 cards fitted").arg(fitted));
+    slotsSummary->setText(tr("%n card(s) fitted", "", fitted));
 
     if (stale)
         slotsNote->setText(tr("The board changed since the machine last ran: start it once to see which slot each card is in."));

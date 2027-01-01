@@ -529,7 +529,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 Display Adapter Graphics"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2 Graphics"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -541,13 +541,13 @@ msgid "Keyboard:"
 msgstr "Toetsenbord:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Toetsherhaling:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Of ingedrukte toetsen worden herhaald zoals het geëmuleerde toetsenbord dat doet, in geëmuleerde tijd, of zoals de toetsherhaling van de host ze verstuurt."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Geëmuleerd toetsenbord"
 
 msgid "Keyboard"
 msgstr "Toetsenbord"
@@ -1200,7 +1200,7 @@ msgid "Internal device"
 msgstr "Intern apparaat"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "NEC PC-9872-muis"
 
 msgid "&File"
 msgstr "&Bestand"
@@ -1251,7 +1251,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 Apparaatconfiguratie"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Geavanceerd"
 
 msgid "Compatibility"
 msgstr ""
@@ -3617,13 +3617,13 @@ msgid "Dark"
 msgstr "Donker"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stijl:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windows Native"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windows Klassiek"
 
 msgid "Force interpretation"
 msgstr "Interpretatie afdwingen"
@@ -3665,13 +3665,13 @@ msgid "System Default"
 msgstr "Systeemstandaard"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Resampler:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "snelst, laagste kwaliteit"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "traagst, beste kwaliteit"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Het bestand of de map „%s“ kan niet worden geopend."
@@ -3956,217 +3956,217 @@ msgstr ""
 "Beige."
 
 msgid "Built-in"
-msgstr ""
+msgstr "Ingebouwd"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Geavanceerd zoeken"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Naam of alias"
 
 msgid "Name:"
-msgstr ""
+msgstr "Naam:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Chipset:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Alle"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Ondersteunt minstens:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Aangevinkt: moet aanwezig zijn. Gevuld: mag aanwezig zijn. Leeg: mag niet aanwezig zijn."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2-poorten"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr-sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTi local bus"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Ingebouwde apparaten"
 
 msgid "Video"
-msgstr ""
+msgstr "Video"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Energiebeheer en APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Interne apparaten"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Geluid:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Netwerk:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Machinetype"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Chipset"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Ingebouwde video"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Ingebouwd geluid"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Ingebouwd netwerk"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "Ingebouwde SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "Selecteren"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Gevonden machines: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "De machinelijst wordt geladen..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Geavanceerd zoeken..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Uitgeschakeld"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Onbeperkte capaciteit"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "CD-snelheid:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "DVD-snelheid:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "HD/BD-snelheid:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Apparaat voor uitschakelen via software (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Nauwkeurig"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Nauwkeurigheid"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Deze instellingen zijn alleen nodig voor software die van heel specifiek hardwaregedrag afhankelijk is. Ze kunnen de prestaties sterk verminderen."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "Instructie- en gegevenspointers van de FPU bijhouden"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "Draait de 8088, 8086, V20 en V30 op de oudere 86Box-kernen in plaats van de cyclusexacte XTCE-kernen. Sneller en minder nauwkeurig."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Gebruik de oude 8088/8086/V20/V30-kernen"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Hoe de geëmuleerde programmeerbare intervaltimer (PIT) werkt.\nSommige software leest de tellers ervan voor nauwkeurige timing.\n\nAuto: kiest de aanbevolen modus voor de geselecteerde machine.\nNauwkeurig: werkt de tellers bij elke tik bij, net als de echte chip, maar is langzamer.\nSnel: werkt de tellers alleen bij wanneer dat nodig is, wat tijdgevoelige software kan verstoren."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Vertaalt gastcode in blokken naar hostcode in plaats van deze instructie voor instructie te interpreteren. Veel sneller, en vereist voor de snelste processoren."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Draait deze processoren op de snellere interpreter van de 486 in plaats van op hun eigen, nauwkeurigere interpreter. Heeft geen effect zolang de dynamische recompiler aan staat."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "Emuleert de 80-bits berekeningen, afronding en uitzonderingen van de FPU exact, in plaats van met de snellere maar minder precieze 64-bits benadering."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "Houdt de pointers van de FPU naar de laatste instructie en operand, zoals opgeslagen door FNSTENV en FNSAVE, actueel in gehercompileerde code. Sommige FPU-uitzonderingsroutines en diagnoseprogramma's hebben ze nodig."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Laat breekpunten in de debugregisters (DR0 tot en met DR7) werken op 486 en latere processoren. Alleen nodig voor debuggers en software die ervan afhankelijk is."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Ongeldige header van de schijfimage of niet-ondersteunde sectorgrootte."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Tapetype:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4211,13 +4211,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Seriële kaart"
 
 msgid "USB card"
 msgstr ""
@@ -4226,10 +4226,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Onbekend"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Poorten doorsturen…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4247,7 +4247,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Hervatten"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4760,52 +4760,1389 @@ msgid "&Properties…"
 msgstr ""
 
 msgid "CD-ROM drive properties"
-msgstr ""
+msgstr "Eigenschappen van CD-ROM-station"
 
 msgid "Floppy drive properties"
-msgstr ""
+msgstr "Eigenschappen van floppystation"
 
 msgid "Hard disk properties"
-msgstr ""
+msgstr "Eigenschappen van harde schijf"
 
 msgid "MD DATA drive properties"
-msgstr ""
+msgstr "Eigenschappen van MD DATA-station"
 
 msgid "Magneto-optical drive properties"
-msgstr ""
+msgstr "Eigenschappen van magneto-optisch station"
 
 msgid "Removable disk drive properties"
-msgstr ""
+msgstr "Eigenschappen van station voor verwisselbare schijven"
 
 msgid "Tape drive properties"
-msgstr ""
+msgstr "Eigenschappen van tapestation"
 
 msgid "FDC %1"
-msgstr ""
+msgstr "FDC %1"
 
 msgid "Add a new CD-ROM drive"
-msgstr ""
+msgstr "Nieuw CD-ROM-station toevoegen"
 
 msgid "Add a new MD DATA drive"
-msgstr ""
+msgstr "Nieuw MD DATA-station toevoegen"
 
 msgid "Add a new floppy drive"
-msgstr ""
+msgstr "Nieuw floppystation toevoegen"
 
 msgid "Add a new magneto-optical drive"
-msgstr ""
+msgstr "Nieuw magneto-optisch station toevoegen"
 
 msgid "Add a new removable disk drive"
-msgstr ""
+msgstr "Nieuw station voor verwisselbare schijven toevoegen"
 
 msgid "Add a new tape drive"
-msgstr ""
+msgstr "Nieuw tapestation toevoegen"
 
 msgid "No drives"
-msgstr ""
+msgstr "Geen stations"
 
 msgid "No free channels"
-msgstr ""
+msgstr "Geen vrije kanalen"
 
 msgid "Parallel port"
-msgstr ""
+msgstr "Parallelle poort"
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools staan uit voor deze machine.\n\nZet ze eerst aan in Instellingen > Integratie en installeer ze daarna."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Sneltoets wijzigen"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Geen instelling gevonden"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Toon het Roland Sound Canvas-paneel wanneer de synthesizer start"
+
+msgid "Same as the VM Manager"
+msgstr "Zelfde als VM-beheerder"
+
+msgid "Shortcut"
+msgstr "Sneltoets"
+
+msgid "Find a setting"
+msgstr "Instelling zoeken"
+
+msgid "Add a video card"
+msgstr "Videokaart toevoegen"
+
+msgid "Add a 3D or add-on card"
+msgstr "3D- of uitbreidingskaart toevoegen"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Het USB-toetsenbord is niet op een USB-poort aangesloten: het blijft losgekoppeld totdat je het op de pagina USB aansluit."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "De USB-muis is niet op een USB-poort aangesloten: deze blijft losgekoppeld totdat je hem op de pagina USB aansluit."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-gamecontroller %1 is niet op een USB-poort aangesloten: deze blijft losgekoppeld totdat je hem op de pagina USB aansluit."
+
+msgid "USB cards"
+msgstr "USB-kaarten"
+
+msgid "Add a USB card"
+msgstr "USB-kaart toevoegen"
+
+msgid "Add a memory card"
+msgstr "Geheugenkaart toevoegen"
+
+msgid "Add a ROM card"
+msgstr "ROM-kaart toevoegen"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Dit moederbord heeft een eigen USB-controller; elke kaart voegt daar twee poorten aan toe. Hieronder kies je wat er op elke poort is aangesloten."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Elke kaart heeft twee poorten; hieronder kies je wat erop is aangesloten."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Wat er op elke USB-poort is aangesloten wanneer de machine start. USB-toetsenbord, -muis en -gamecontrollers kies je op de pagina Invoerapparaten; apparaten van de host verbind je via het USB-menu terwijl de machine draait."
+
+msgid "USB ports"
+msgstr "USB-poorten"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Deze machine heeft geen USB-controller: kies een moederbord met USB of plaats hierboven een USB-kaart."
+
+msgid "Add a sound card"
+msgstr "Geluidskaart toevoegen"
+
+msgid "Add a hard disk controller"
+msgstr "Harde schijfcontroller toevoegen"
+
+msgid "Add a SCSI controller"
+msgstr "SCSI-controller toevoegen"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROM-controller toevoegen"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Alle USB-poorten van de virtuele machine zijn in gebruik of toegewezen. Koppel eerst een apparaat los via het USB-menu, of maak een poort vrij of voeg een USB-hub toe in Instellingen > USB."
+
+msgid "Add existing"
+msgstr "Bestaande toevoegen"
+
+msgid "What do you want to add?"
+msgstr "Wat wil je toevoegen?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "De map van een machine, met de schijven en instellingen"
+
+msgid "The folder with the machine's %1"
+msgstr "De map met het bestand %1 van de machine"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Alleen een configuratie, voor een nieuwe machine"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Bestaande machine toevoegen: kies de map"
+
+msgid "Configuration"
+msgstr "Configuratie"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Plak hier de inhoud van het configuratiebestand of laad het bestand."
+
+msgid "Name and location"
+msgstr "Naam en locatie"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Geef de machine een naam en kies waar deze wordt bewaard"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Geef de machine een naam. De map krijgt dezelfde naam."
+
+msgid "Location:"
+msgstr "Locatie:"
+
+msgid "Please enter a name"
+msgstr "Voer een naam in"
+
+msgid "The name cannot contain certain characters"
+msgstr "De naam bevat tekens die niet zijn toegestaan"
+
+msgid "There is a machine with this name already"
+msgstr "Er is al een machine met deze naam"
+
+msgid "Please choose a folder for the machine"
+msgstr "Kies een map voor de machine"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "De machine krijgt een eigen map in de map hierboven"
+
+msgid "Ready"
+msgstr "Klaar"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Hierna worden de instellingen van de nieuwe machine geopend om de hardware te kiezen."
+
+msgid "Overview"
+msgstr "Overzicht"
+
+msgid "Hardware"
+msgstr "Hardware"
+
+msgid "Notes"
+msgstr "Notities"
+
+msgid "Log"
+msgstr "Logboek"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Notities over deze machine: waarvoor ze dient, wat erop staat, wat je moet onthouden…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Nog niets: hier zie je wanneer deze machine start, stopt of van status verandert zolang de beheerder draait."
+
+msgid "Reset"
+msgstr "Reset"
+
+msgid "Shut down"
+msgstr "Afsluiten"
+
+msgid "More actions"
+msgstr "Meer acties"
+
+msgid "Drives"
+msgstr "Stations"
+
+msgid "Components"
+msgstr "Onderdelen"
+
+msgid "Slots"
+msgstr "Slots"
+
+msgid "No machines yet"
+msgstr "Nog geen machines"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Maak er een met Nieuwe machine of plaats machinemappen in %1"
+
+msgid "%1, since %2"
+msgstr "%1, sinds %2"
+
+msgid "Never"
+msgstr "Nooit"
+
+msgid "Uptime"
+msgstr "Uptime"
+
+msgid "Last run"
+msgstr "Laatst gebruikt"
+
+msgid "Memory"
+msgstr "Geheugen"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD-station"
+
+msgid "Floppy drive %1:"
+msgstr "Floppystation %1:"
+
+msgid "Floppy drive"
+msgstr "Floppystation"
+
+msgid "Removable disk"
+msgstr "Verwisselbare schijf"
+
+msgid "MO drive"
+msgstr "MO-station"
+
+msgid "Tape drive"
+msgstr "Tapestation"
+
+msgid "MD DATA drive"
+msgstr "MD DATA-station"
+
+msgid "Chipset: %1"
+msgstr "Chipset: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Bewaking"
+
+msgid "Video capture"
+msgstr "Video-opname"
+
+msgid "MIDI out"
+msgstr "MIDI uit"
+
+msgid "%1 in all"
+msgstr "%1 in totaal"
+
+msgid "Floppy"
+msgstr "Floppy"
+
+msgid "Bridge"
+msgstr "Bridge"
+
+msgid "Card"
+msgstr "Kaart"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "Leeg"
+
+msgid "Off: a video card is fitted"
+msgstr "Uit: er is een videokaart geplaatst"
+
+msgid "Off: a sound card is fitted"
+msgstr "Uit: er is een geluidskaart geplaatst"
+
+msgid "Off: a network card is fitted"
+msgstr "Uit: er is een netwerkkaart geplaatst"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Het moederbord is gewijzigd sinds de machine voor het laatst draaide: start de machine één keer om te zien in welk slot elke kaart zit."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Start de machine één keer om te zien in welk slot elke kaart zit."
+
+msgid "As of the machine's last start, %1."
+msgstr "Stand bij de laatste start van de machine: %1."
+
+msgid "Starting"
+msgstr "Wordt gestart"
+
+msgid "Powered off"
+msgstr "Uitgeschakeld"
+
+msgid "Process ID %1"
+msgstr "Proces-ID %1"
+
+msgid "Resume"
+msgstr "Hervatten"
+
+msgid "Show window"
+msgstr "Venster tonen"
+
+msgid "Active"
+msgstr "Actief"
+
+msgid "&Add existing…"
+msgstr "&Bestaande toevoegen…"
+
+msgid "Show &window"
+msgstr "&Venster tonen"
+
+msgid "All"
+msgstr "Alle"
+
+msgid "Show every machine"
+msgstr "Alle machines tonen"
+
+msgid "Show only machines with this processor family"
+msgstr "Alleen machines met deze processorfamilie tonen"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "Er is geen %1 in %2: die map is geen machine."
+
+msgid "That machine is already in the list."
+msgstr "Die machine staat al in de lijst."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "De machine wordt gekopieerd naar de machinemap:\n%1\n\nHet origineel blijft op zijn plaats."
+
+msgid "The machine could not be copied."
+msgstr "De machine kon niet worden gekopieerd."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Zoek machines, CPU's, kaarten…"
+
+msgid "%1 beside %2"
+msgstr "%1 naast %2"
+
+msgid "&Machine"
+msgstr "&Machine"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Een machinemap van elders toevoegen"
+
+msgid "Search (Ctrl+F)"
+msgstr "Zoeken (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Host-CPU %1%"
+
+msgid "Settings opened"
+msgstr "Instellingen geopend"
+
+msgid "Machine started"
+msgstr "Machine gestart"
+
+msgid "The process ended with exit code %1"
+msgstr "Het proces is beëindigd met exitcode %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Onbekende machine"
+
+msgid "Unknown CPU"
+msgstr "Onbekende CPU"
+
+msgid "Screenshot taken"
+msgstr "Schermafbeelding gemaakt"
+
+msgid "Waiting for the screen…"
+msgstr "Wachten op het scherm…"
+
+msgid "Live · %1"
+msgstr "Live · %1"
+
+msgid "Live"
+msgstr "Live"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "<a href=\"#newmachine\">Maak een nieuwe machine</a> of <a href=\"#addexisting\">voeg een bestaande toe</a> om te beginnen."
+
+msgid "Use a custom icon:"
+msgstr "Gebruik een eigen icoon:"
+
+msgid "Images"
+msgstr "Afbeeldingen"
+
+msgid "Could not open the icon file."
+msgstr "Kan het icoonbestand niet openen."
+
+msgid "%1s"
+msgstr "%1 s"
+
+msgid "%1m"
+msgstr "%1 min"
+
+msgid "%1h %2m"
+msgstr "%1 u %2 min"
+
+msgid "%1d %2h"
+msgstr "%1 d %2 u"
+
+msgid "Never run"
+msgstr "Nooit gestart"
+
+msgid "Today, %1"
+msgstr "Vandaag, %1"
+
+msgid "Yesterday"
+msgstr "Gisteren"
+
+msgid "Pausing"
+msgstr "Pauzeren"
+
+msgid "Confirmations"
+msgstr "Bevestigingen"
+
+msgid "Files"
+msgstr "Bestanden"
+
+msgid "Startup"
+msgstr "Opstarten"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Indien uitgeschakeld, start Beige de geëmuleerde machine direct in plaats van de VM-beheerder te openen. Wordt van kracht wanneer Beige de volgende keer wordt gestart."
+
+msgid "Use the VM Manager"
+msgstr "Gebruik de VM-beheerder"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Multimediatoetsen niet doorgeven aan de host"
+
+msgid "Change…"
+msgstr "Wijzigen…"
+
+msgid "Machines folder:"
+msgstr "Machinemap:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Gebruik het klassieke ontwerp van de VM-beheerder (van kracht bij de volgende start)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Het uiterlijk van de VM-beheerder van vóór het Workbench-ontwerp. Wordt van kracht wanneer de VM-beheerder de volgende keer wordt gestart."
+
+msgid "Test again"
+msgstr "Opnieuw testen"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Meet de snelheid van deze computer opnieuw (ongeveer twee seconden)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Geschatte snelheid: zou 100% moeten halen"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Geschatte snelheid: kan onder 100% zakken"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Geschatte snelheid: haalt waarschijnlijk geen 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Geschatte snelheid: deze computer wordt getest..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Geschatte snelheid: de test is mislukt"
+
+msgid "Estimated speed: no estimate"
+msgstr "Geschatte snelheid: geen schatting"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Connections"
+msgstr "Verbindingen"
+
+msgid "Other cards"
+msgstr "Andere kaarten"
+
+msgid "Modems"
+msgstr "Modems"
+
+msgid "Integration"
+msgstr "Integratie"
+
+msgid "Onboard"
+msgstr "Ingebouwd"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n machine"
+msgstr[1] "%n machines"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n processor"
+msgstr[1] "%n processoren"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n kaart geplaatst"
+msgstr[1] "%n kaarten geplaatst"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n dag geleden"
+msgstr[1] "%n dagen geleden"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "plaats voor nog %n"
+msgstr[1] "plaats voor nog %n"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Dit bestand is voor \"%1\"."
+
+msgid "This file is not for \"%1\"."
+msgstr "Dit bestand is niet voor \"%1\"."
+
+msgid "PnP assigned"
+msgstr "Toegewezen door PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Niet van toepassing (PnP uit)"
+
+msgid "Not applicable (machine group)"
+msgstr "Niet van toepassing (machinegroep)"
+
+msgid "&Key Generator..."
+msgstr "&Sleutelgenerator..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Programmeer de U9-chip en de Abyss-sleutel van de kaart voor een serienummer en land"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMaster-sleutels:"
+
+msgid "&Properties"
+msgstr "&Eigenschappen"
+
+msgid "&Add…"
+msgstr "&Toevoegen…"
+
+msgid "&Add"
+msgstr "&Toevoegen"
+
+msgid "Sparse"
+msgstr "Sparse"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Maakt de image direct aan; er wordt pas schijfruimte gebruikt als er gegevens worden geschreven. Vereist een bestandssysteem dat sparse bestanden ondersteunt."
+
+msgid "Preallocated"
+msgstr "Vooraf toegewezen"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Reserveert nu alle schijfruimte zonder die te beschrijven. Als het bestandssysteem dat niet kan, wordt de image met nullen gevuld."
+
+msgid "Write the whole image with zeros."
+msgstr "Vult de hele image met nullen."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2-image (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Verschil-QCOW2-image (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2-image"
+
+msgid "Differencing QCOW2 image"
+msgstr "Verschil-QCOW2-image"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Deze image slaat zijn geometrie niet op, dus de cilinders, koppen en sectoren hierboven zijn geschat op basis van de grootte. Als de schijf niet start, voer dan de waarden in waarmee deze is gemaakt."
+
+msgid "Allocation:"
+msgstr "Toewijzing:"
+
+msgid "Cluster size:"
+msgstr "Clustergrootte:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Bovenliggende image niet gevonden"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "De bovenliggende image van deze QCOW2-image is niet gevonden:\n%1\n\nWil je deze zoeken?"
+
+msgid "Select the parent image"
+msgstr "Selecteer de bovenliggende image"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Een verschil-QCOW2-image heeft een QCOW2-, VHD- of ruwe image als bovenliggende image nodig."
+
+msgid "Could not change the parent image."
+msgstr "Kan de bovenliggende image niet wijzigen."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Gedetecteerd blokapparaat: %1\nGrootte: %2 MB\nGeometrie (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2-, VHD- en ruwe images"
+
+msgid "Unsupported parent image"
+msgstr "Niet-ondersteunde bovenliggende image"
+
+msgid "Failed to read the parent image."
+msgstr "Lezen van de bovenliggende image mislukt."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "De bovenliggende image van deze schijfimage kan niet worden gelezen."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Images met sectoren van 256 bytes worden alleen aangeboden op PC-98-machines"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 gebruikt sectoren van 256 bytes voor SASI-harde schijven"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Images op deze interface worden gemaakt met sectoren van 512 bytes"
+
+msgid "Sector size:"
+msgstr "Sectorgrootte:"
+
+msgid "Sector size in bytes"
+msgstr "Sectorgrootte in bytes"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (ingebouwd)"
+
+msgid "Onboard %1"
+msgstr "Ingebouwde %1"
+
+msgid "%1: no free channels"
+msgstr "%1: geen vrije kanalen"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: kanalen %2 in gebruik"
+
+msgid "Onboard controller"
+msgstr "Ingebouwde controller"
+
+msgid "No controller"
+msgstr "Geen controller"
+
+msgid "Triggers (combined)"
+msgstr "Triggers (gecombineerd)"
+
+msgid "GamePad model"
+msgstr "GamePad-model"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Slots 3 en 4 zijn doorgekoppeld achter slots 1 en 2. Op een GamePad-I kan geen tweede controller worden doorgekoppeld."
+
+msgid "Processors:"
+msgstr "Processoren:"
+
+msgid "Removable disk type:"
+msgstr "Type verwisselbare schijf:"
+
+msgid "MO type:"
+msgstr "MO-type:"
+
+msgid "EGA and VGA cards"
+msgstr "EGA- en VGA-kaarten"
+
+msgid "&New core (recommended)"
+msgstr "&Nieuwe kern (aanbevolen)"
+
+msgid "&Old core"
+msgstr "&Oude kern"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Een wijziging wordt van kracht bij de volgende harde reset. Kaarten die nog niet naar de nieuwe kern zijn overgezet, gebruiken altijd de oude."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "De omgevingsvariabele %1 is ingesteld: de oude kern wordt gebruikt, ongeacht de keuze hier."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "De omgevingsvariabele %1 is ingesteld: de nieuwe kern wordt gebruikt, ongeacht de keuze hier."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Het piano-icoon in de statusbalk toont het paneel op elk moment."
+
+msgid "Clear"
+msgstr "Wissen"
+
+msgid "Icon order"
+msgstr "Volgorde van iconen"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "De volgorde van de iconen linksonder in het venster; van boven naar beneden hier is daar van links naar rechts. Versleep een groep of gebruik de knoppen om deze te verplaatsen."
+
+msgid "Move &up"
+msgstr "Om&hoog"
+
+msgid "Move &down"
+msgstr "Om&laag"
+
+msgid "De&fault order"
+msgstr "&Standaardvolgorde"
+
+msgid "IDE Conflict"
+msgstr "IDE-conflict"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Deze IDE-controllers hebben kanalen nodig die al door een ander apparaat worden gebruikt en zullen niet werken:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Wil je de configuratie toch opslaan?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Video #3:"
+
+msgid "Video #4:"
+msgstr "Video #4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 Window Accelerator-kaart"
+
+msgid "unlimited read"
+msgstr "onbeperkt lezen"
+
+msgid "read"
+msgstr "lezen"
+
+msgid "%1x read"
+msgstr "%1x lezen"
+
+msgid "Model: %1"
+msgstr "Model: %1"
+
+msgid "Media"
+msgstr "Medium"
+
+msgid "Data file: %1"
+msgstr "Gegevensbestand: %1"
+
+msgid "Parent: %1"
+msgstr "Bovenliggend: %1"
+
+msgid "Host disk"
+msgstr "Schijf van de host"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Bestandspad: %1"
+
+msgid "Speed: %1"
+msgstr "Snelheid: %1"
+
+msgid "Image format: %1"
+msgstr "Imageformaat: %1"
+
+msgid "Size"
+msgstr "Grootte"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Veilig schrijven (QCOW2): houd de volgorde van alle schrijfacties op de hostschijf aan; langzamer"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Houdt de image consistent als de host crasht of de stroom uitvalt, en laat cache-flushes van de gast wachten tot de gegevens op de hostschijf staan."
+
+msgid "&Add new…"
+msgstr "&Nieuwe toevoegen…"
+
+msgid "Add &existing…"
+msgstr "&Bestaande toevoegen…"
+
+msgid "GamePad configuration"
+msgstr "GamePad-configuratie"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "Op de GamePad-I in slot %1 kan geen tweede controller worden doorgekoppeld. De controller in slot %2 is niet beschikbaar."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "CPU's op dezelfde CPU-kern van de host (langzaam)"
+
+msgid "Separate threads, in turns"
+msgstr "Aparte threads, om de beurt"
+
+msgid "At the same time, barrier every period"
+msgstr "Tegelijk, met barrière in elke periode"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPU's op meerdere kernen van de host (80 µs - snel)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPU's op meerdere kernen van de host (160 µs - sneller)"
+
+msgid " per hour"
+msgstr " per uur"
+
+msgid "Underclocked"
+msgstr "Ondergeklokt"
+
+msgid "Overclocked"
+msgstr "Overgeklokt"
+
+msgid "Engineering Sample"
+msgstr "Engineering Sample"
+
+msgid "Custom BIOS:"
+msgstr "Eigen BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Geen (het BIOS van het moederbord zelf)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Een BIOS-imagebestand dat vanaf de volgende harde reset wordt gebruikt in plaats van het BIOS van het moederbord. De ROM-set wordt niet gewijzigd."
+
+msgid "Browse..."
+msgstr "Bladeren..."
+
+msgid "Choose a BIOS image"
+msgstr "Kies een BIOS-image"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOS-images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Alle bestanden (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (standaard); %2 te kiezen via Configureren"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Eigen bestand %1 (BIOS van het moederbord: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Het bestand kan niet worden gelezen: het BIOS van het moederbord wordt gebruikt."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Het bestand moet 1 byte tot 1 MB groot zijn: het BIOS van het moederbord wordt gebruikt."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. De BIOS-grootte van het moederbord is niet bekend."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, even groot als het BIOS van het moederbord."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, kleiner dan het BIOS van het moederbord (%2): het wordt herhaald om het BIOS-gebied te vullen. Mogelijk is dit geen BIOS voor dit moederbord."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, groter dan het BIOS van het moederbord (%2): het BIOS-gebied wordt vergroot naar %3. Mogelijk is dit geen BIOS voor dit moederbord."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Gemeld door de chipset; de geheugeninhoud wordt niet gewijzigd."
+
+msgid "Correctable error rate:"
+msgstr "Aantal corrigeerbare fouten:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Moederborden met meer dan één processorsocket kunnen twee of meer Intel Pentium-, Pentium MMX- of P6-processoren gebruiken, tot het maximum van het moederbord. Meerdere processoren vereisen de dynamische recompiler; op één kern van de host draait elk op ongeveer 1/N van de snelheid van één processor."
+
+msgid "Processor threads:"
+msgstr "Processorthreads:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Hoe de processoren op de host draaien. Zelfde kern van de host: ze wisselen elkaar af op één kern (het best getest, en uitvoeringen herhalen zich exact). Meerdere kernen van de host: ze draaien allemaal tegelijk, elk op een eigen kern van de host, veel sneller; een processor mag tot 80 µs of 160 µs op de andere voorlopen voordat deze wacht. 160 µs is het snelst, 80 µs houdt de klokken van de processoren dichter bij elkaar."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pentium-erratum 81: LOCK CMPXCHG8B met een registeroperand laat de machine vastlopen tot een reset, tenzij het besturingssysteem dit omzeilt"
+
+msgid "Pentium F00F erratum"
+msgstr "Pentium F00F-erratum"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "De Weitek-drijvendekommacoprocessor in de socket naast de 386DX, in het geheugen op C0000000h; programma's gebruiken deze naast of in plaats van een 387"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167-coprocessor"
+
+msgid "Time && Date"
+msgstr "Tijd && datum"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Lijn: belt naar %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Lijn: belt naar de TCP/IP-host die de gast als nummer kiest"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Lijn: telefoonnet (Beige ISP) op %1"
+
+msgid "number %1"
+msgstr "nummer %1"
+
+msgid "the exchange gives the number"
+msgstr "de centrale geeft het nummer"
+
+msgid "Line: not connected"
+msgstr "Lijn: niet verbonden"
+
+msgid "reports %1 bps"
+msgstr "meldt %1 bps"
+
+msgid "speaker on"
+msgstr "luidspreker aan"
+
+msgid "speaker off"
+msgstr "luidspreker uit"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Modems op COM-poorten (externe modems)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Intern modem (ISA-kaart)"
+
+msgid "Now"
+msgstr "Nu"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Geen (COM%1 is uitgeschakeld in Poorten)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (ander apparaat, gekozen in Poorten)"
+
+msgid "on hook"
+msgstr "opgehangen"
+
+msgid "dialling, ringing or training"
+msgstr "kiest, gaat over of onderhandelt"
+
+msgid "online (carrier up)"
+msgstr "online (draaggolf aanwezig)"
+
+msgid "in a voice call"
+msgstr "in een spraakgesprek"
+
+msgid "the handset's call"
+msgstr "gesprek van de hoorn"
+
+msgid "unknown"
+msgstr "onbekend"
+
+msgid "line to %1:%2"
+msgstr "lijn naar %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "lijn naar elke gekozen TCP/IP-host"
+
+msgid "telephone network, number %1"
+msgstr "telefoonnet, nummer %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "telefoonnet, niet aangemeld (draait Beige ISP op %1?)"
+
+msgid "no line"
+msgstr "geen lijn"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Er is geen modem actief (de machine staat uit of heeft er geen)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Eigen /24-subnet voor deze SLiRP-adapter; hier geef je alleen de eerste drie octetten op. Laat leeg voor de standaardwaarde."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Als \"Geen\" is geselecteerd, wordt de netwerkkaart niet gebruikt."
+
+msgid "Select TFTP folder"
+msgstr "Selecteer TFTP-map"
+
+msgid "Select boot file"
+msgstr "Selecteer opstartbestand"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "De prefixen voor loopback (127.0.0.0/8), klasse D/E (224.0.0.0/3) en dit netwerk (0.0.0.0/24) zijn niet toegestaan."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Deze prefix valt buiten de privébereiken (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). De internettoegang kan hierdoor beperkt zijn."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "IPv4 en ARP ontvangen als 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Subnet:"
+
+msgid "TFTP folder:"
+msgstr "TFTP-map:"
+
+msgid "Boot file:"
+msgstr "Opstartbestand:"
+
+msgid "Card %1:"
+msgstr "Kaart %1:"
+
+msgid "Devices"
+msgstr "Apparaten"
+
+msgid "Memory expansion cards"
+msgstr "Geheugenuitbreidingskaarten"
+
+msgid "ROM cards"
+msgstr "ROM-kaarten"
+
+msgid "Video capture card:"
+msgstr "Video-opnamekaart:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: de aanwijzer van de gast volgt die van de host zonder deze vast te leggen, het klembord en bestanden worden gedeeld, en bestanden kunnen erin en eruit worden gesleept. Installeer de agent in de gast via Tools > Install Beige Guest Tools."
+
+msgid "Arcade IO"
+msgstr "Arcade-I/O"
+
+msgid "Capture"
+msgstr "Opname"
+
+msgid "Group"
+msgstr "Groep"
+
+msgid "Location"
+msgstr "Locatie"
+
+msgid "Name"
+msgstr "Naam"
+
+msgid "ROM images"
+msgstr "ROM-images"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "Maximaal vier kaarten; hoeveel PCI-slots op dit moederbord vrij zijn, is bekend zodra het eenmaal heeft gedraaid."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Een USB-controllerkaart is een PCI-kaart, en deze machine heeft geen PCI-slot. Kies op de pagina Machine een machine met PCI-slots om er een te plaatsen."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Deze build heeft geen USB-doorvoer, dus apparaten van de host kunnen niet worden verbonden."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "De USB 1.1-kaart (UHCI) accepteert full- en low-speed-apparaten; de USB 2.0-kaart (EHCI met bijbehorende UHCI) accepteert alle apparaten. Beide hebben twee poorten. USB-apparaten van de host verbind je via het USB-menu; een apparaat dat met de virtuele machine is verbonden, wordt losgekoppeld van de host."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Een video-opnamekaart is een PCI- of 16-bits ISA-kaart, en deze machine heeft geen van beide slots."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Een Brooktree Bt848/849- of Conexant Fusion 878A-tv-opnamechip, zoals op de Hauppauge WinTV- en ATI TV Wonder-kaarten, zonder tuner. Via Configureren kies je wat de video-ingang ziet: kleurenbalken of een ruw YUYV-bestand."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "funworld Photo Play / I.G.O. I/O-kaart (8255): zes munten, vier biljetten en de twee deurknoppen. Via Configureren stel je het I/O-adres in."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Merit Megatouch XL I/O-kaart (CRT-500 Zeus): vier munten, Operator Setup, Calibrate, de beveiligingssleutel, de CS4231A-codec en het U12-ROM-venster. Via Configureren kies je de sleuteldump, kaart-ROM, batterij-RAM en DIP-schakelaars."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Merit Megatouch MAXX I/O-kaart (Millennium): vier munten, Operator Setup, Calibrate, de beveiligingssleutel en de PC Card-slots. Via Configureren kies je de sleuteldump en DIP-schakelaars."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Midway Dolphin I/O-kaart (TouchMaster II), ISA op D0000h, IRQ 5: drie munten, TEST, Calibrate en de beveiligingschips U9 en Abyss (bewaard als dolphin_u9.nvr / dolphin_abyss.nvr; leeg als ze ontbreken). Via Configureren stel je de DIP-schakelaars in en of de Abyss-sleutel is geplaatst."
+
+msgid "No arcade I/O board."
+msgstr "Geen arcade-I/O-kaart."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "De arcade-I/O-kaarten zijn ISA-kaarten, en deze machine heeft geen ISA-slot."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Kies op de pagina Machine een machine met ISA-slots om er een te plaatsen."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Configureren is niet beschikbaar omdat er geen kaart is geplaatst."
+
+msgid "Select a board above, then configure it."
+msgstr "Selecteer hierboven een kaart en configureer deze daarna."
+
+msgid "This board has no settings to configure."
+msgstr "Deze kaart heeft geen instellingen om te configureren."
+
+msgid "Configure the %1."
+msgstr "Configureer de %1."
+
+msgid "Unknown device"
+msgstr "Onbekend apparaat"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "De ISA-kaart waarop de muntmechanismen en bedieningsknoppen van een muntautomaat zijn aangesloten. Een machine heeft er hoogstens één. Als de kaart is geplaatst, verschijnt de bediening in de werkbalk en in het menu I/O Board."
+
+msgid "Arcade I/O board:"
+msgstr "Arcade-I/O-kaart:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Een intern modem op een ISA-kaart: een eigen COM-poort, via Plug and Play of met jumpers ingesteld op het adres van een COM-poort."
+
+msgid "Internal modem:"
+msgstr "Intern modem:"
+
+msgid "USB controller:"
+msgstr "USB-controller:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Muisintegratie zonder vastleggen en een gedeeld klembord, als de agent van Beige Guest Tools in de gast draait"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Geen apparaten gevonden. Zorg ervoor dat VT-d of IOMMU is ingeschakeld op je systeem."
+
+msgid "Custom ROM:"
+msgstr "Eigen ROM:"
+
+msgid "MD DATA drives"
+msgstr "MD DATA-stations"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Een met de Intel 82365SL compatibele PC Card-controller (PCMCIA), zoals in laptops en op PC Card-adapterkaarten:\nde Cirrus Logic CL-PD6722, een ISA-kaart op poorten 3E0h-3E1h met twee sockets, of\nde Intel 82092AA, een PCI-kaart met twee of vier sockets, of\nde Cirrus Logic CL-PD6729, een PCI-kaart met twee sockets, of\nde Vadem VG-469, een ISA-kaart op poorten 3E0h-3E1h of 3E2h-3E3h met twee sockets.\nDOS card and socket services, Windows 95/98 en Linux (i82365, i82092) herkennen ze."
+
+msgid "PC Card controller:"
+msgstr "PC Card-controller:"
+
+msgid "Card:"
+msgstr "Kaart:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "De PC Card-controllers zijn ISA- en PCI-kaarten, en deze machine heeft geen van beide slots."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Kies op de pagina Machine een machine met ISA- of PCI-slots om er een te plaatsen."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Deze PC Card-controller is een PCI-kaart, en deze machine heeft geen PCI-slot."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Deze PC Card-controller is een ISA-kaart, en deze machine heeft geen ISA-slot."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Kies hierboven een andere controller of op de pagina Machine een andere machine."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "De sockets zijn niet beschikbaar zolang er geen controller is geplaatst."
+
+msgid "Choose one above to fit it."
+msgstr "Kies er hierboven een om deze te plaatsen."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Configureren is niet beschikbaar omdat de socket leeg is.\nSelecteer eerst een kaart."
+
+msgid "This card has no settings to configure."
+msgstr "Deze kaart heeft geen instellingen om te configureren."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Instellen in de categorie Modems (Configureren)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Gamecontrollers kunnen hier ook worden aangesloten, verplaatst of verwijderd terwijl de machine draait, zonder reset."
+
+msgid "Port %1:"
+msgstr "Poort %1:"
+
+msgid "Hub port %1:"
+msgstr "Hubpoort %1:"
+
+msgid "USB keyboard"
+msgstr "USB-toetsenbord"
+
+msgid "USB mouse"
+msgstr "USB-muis"
+
+msgid "USB game controller %1"
+msgstr "USB-gamecontroller %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1-hub (4 poorten)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0-hub (4 poorten)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Hostapparaat %1 (via het USB-menu)"
+
+msgid "Motherboard"
+msgstr "Moederbord"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Moederbord (tweede USB-controller)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (kaart %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (nauwkeuriger)"
+
+msgid "Legacy"
+msgstr "Oud"
+
+msgid "%1 (not detected)"
+msgstr "%1 (niet gedetecteerd)"
+
+msgid "C/MS synth driver:"
+msgstr "C/MS-synthesizer:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Langzaamste onderdeel: 3D op de %1, ongeveer %2% van de volle snelheid bij volle belasting."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Het zou moeten helpen om de 3D op de GPU van de host (Vulkan) te laten tekenen, een optie van de kaart."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D- en DOS-programma's kunnen nog steeds op volle snelheid draaien."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Programma's die SSE gebruiken, draaien mogelijk op ongeveer %1%. Andere zouden 100% moeten halen."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Langzaamste onderdeel: de processor, ongeveer %1% van de volle snelheid bij volle belasting."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Programma's die de machine niet volledig belasten, kunnen nog steeds op 100% draaien."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Een geplaatste 3D-kaart is niet gemeten; de 3D daarvan telt niet mee in de schatting."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan werkte niet op deze computer; er wordt van uitgegaan dat 3D op de CPU wordt getekend."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "De SoftFloat-FPU is langzamer dan deze schatting."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Dit is een schatting op basis van een korte test van deze computer op %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Voor processoren van vóór de 386 is er geen schatting."
+
+msgid "This computer's speed could not be measured."
+msgstr "De snelheid van deze computer kon niet worden gemeten."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Status: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Volgende floppy-image van de afspeellijst"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Vorige floppy-image van de afspeellijst"
+
+msgid "Next CD image of the playlist"
+msgstr "Volgende CD-image van de afspeellijst"
+
+msgid "Previous CD image of the playlist"
+msgstr "Vorige CD-image van de afspeellijst"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Volgende verwisselbare-schijfimage van de afspeellijst"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Vorige verwisselbare-schijfimage van de afspeellijst"
+
+msgid "Next MO image of the playlist"
+msgstr "Volgende MO-image van de afspeellijst"
+
+msgid "Previous MO image of the playlist"
+msgstr "Vorige MO-image van de afspeellijst"
+
+msgid "Next tape image of the playlist"
+msgstr "Volgende tape-image van de afspeellijst"
+
+msgid "Previous tape image of the playlist"
+msgstr "Vorige tape-image van de afspeellijst"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Volgende MD DATA-image van de afspeellijst"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Vorige MD DATA-image van de afspeellijst"
+
+msgid "Next cassette image of the playlist"
+msgstr "Volgende cassette-image van de afspeellijst"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Vorige cassette-image van de afspeellijst"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Volgende cartridge-image van de afspeellijst"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Vorige cartridge-image van de afspeellijst"
+
+msgid "Status bar"
+msgstr "Statusbalk"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dynamische recompiler is actief"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dynamische recompiler is niet actief"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Cartridges"
+
+msgid "PC Card slots"
+msgstr "PC Card-slots"
+
+msgid "Board LEDs"
+msgstr "Leds op het moederbord"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Dit moederbord heeft %n PCI-slot"
+msgstr[1] "Dit moederbord heeft %n PCI-slots"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "waarvan %n vrij voor USB-kaarten (bij de laatste start van de machine)."
+msgstr[1] "waarvan %n vrij voor USB-kaarten (bij de laatste start van de machine)."
+
+msgid "Disable pixel and line doubling"
+msgstr "Pixel- en lijnverdubbeling uitschakelen"
+
+msgid "Socket %1"
+msgstr "Socket %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (host past de samplefrequentie aan)"

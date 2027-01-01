@@ -457,34 +457,34 @@ msgid "Memory:"
 msgstr "Bellek (RAM):"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "Ana bilgisayarın saatiyle eşitle"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "Saat dilimi:"
 
 msgid "Local"
-msgstr ""
+msgstr "Yerel"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "Tarih:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "Ana bilgisayarla aynı"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "Yılı şu kadar kaydır:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(şu anda %1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "Her zaman şu yılı kullan:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "Tarihi eşitleme"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "286 ve 386 işlemcilerde 486 yorumlayıcısını kullan"
@@ -499,7 +499,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "Dinamik derleyicide blok bağlama"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "486 ve sonraki işlemcilerde hata ayıklama yazmaçları"
 
 msgid "CPU frame size"
 msgstr "İşlemci kare boyutu"
@@ -532,7 +532,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 Display Adapter Grafikleri"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2 Grafikleri"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -544,13 +544,13 @@ msgid "Keyboard:"
 msgstr "Klavye:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Tuş yineleme:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Basılı tutulan tuşların, emüle edilen klavyenin yaptığı gibi emüle edilen zamana göre mi, yoksa ana bilgisayarın tuş yinelemesinin gönderdiği şekilde mi yineleneceği."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Emüle edilen klavye"
 
 msgid "Keyboard"
 msgstr "Klavye"
@@ -706,10 +706,10 @@ msgid "Cassette"
 msgstr "Kaset"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "Turbo IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "IDE aktarım modunun hız sınırını kaldırır. Sabit disk ve CD-ROM sürücüsü zamanlamaları yine de uygulanır."
 
 msgid "Hard disks:"
 msgstr "Sabit diskler:"
@@ -1208,7 +1208,7 @@ msgid "Internal device"
 msgstr "Dahili aygıt"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "NEC PC-9872 fare"
 
 msgid "&File"
 msgstr "&Dosya"
@@ -1276,7 +1276,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 Aygıt Seçenekleri"
 
 msgid "Advanced"
-msgstr ""
+msgstr "Gelişmiş"
 
 msgid "Compatibility"
 msgstr ""
@@ -1552,33 +1552,33 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Sanal makineleri Geri Dönüşüm Kutusu'na gönder"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "Çalışan makineleri Discord durumumda göster"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "Gösterilen ayrıntılar:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "Makine adı ve donanım"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "Yalnızca donanım"
 
 msgid "No details"
-msgstr ""
+msgstr "Ayrıntı yok"
 
 msgid "Using %1"
-msgstr ""
+msgstr "%1 kullanıyor"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n makine aktif"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+%n tane daha)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3668,13 +3668,13 @@ msgid "Dark"
 msgstr "Koyu"
 
 msgid "Style:"
-msgstr ""
+msgstr "Stil:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Yerel Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Klasik Windows"
 
 msgid "Force interpretation"
 msgstr "Yorumlamaya zorla"
@@ -3716,13 +3716,13 @@ msgid "System Default"
 msgstr "Sistem Varsayılanı"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Yeniden örnekleyici:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "en hızlı, en düşük kalite"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "en yavaş, en iyi kalite"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "\"%s\" görüntü ya da klasörü açılamıyor."
@@ -3976,217 +3976,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Tümleşik"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Gelişmiş arama"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Ad veya takma ad"
 
 msgid "Name:"
-msgstr ""
+msgstr "Ad:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Yonga seti:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "Herhangi biri"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "En azından desteklemeli:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "İşaretli: bulunmalı. Dolu: bulunabilir. Boş: bulunmamalı."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8 bit)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16 bit)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2 bağlantı noktaları"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr yan modülü"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTi yerel veri yolu"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Tümleşik aygıtlar"
 
 msgid "Video"
-msgstr ""
+msgstr "Video"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Güç yönetimi ve APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Dahili aygıtlar"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Ses:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Ağ:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Makine tipi"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Yonga seti"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Tümleşik görüntü"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Tümleşik ses"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Tümleşik ağ"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "Tümleşik SCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "Seç"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Bulunan makineler: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Makine listesi yükleniyor..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "Gelişmiş arama..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Devre dışı"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Sınırsız kapasite"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "CD hızı:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "DVD hızı:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "HD/BD hızı:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Yazılımla başlatılan kapatma aygıtı (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "Hassas"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "Hassasiyet"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "Bu ayarlara yalnızca çok özel donanım davranışlarına bağlı yazılımlar ihtiyaç duyar. Performansı büyük ölçüde düşürebilirler."
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "FPU komut ve veri işaretçilerini izle"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "8088, 8086, V20 ve V30'u, döngü düzeyinde hassas XTCE çekirdekleri yerine eski 86Box çekirdeklerinde çalıştırır. Daha hızlı, ancak daha az hassastır."
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "Eski 8088/8086/V20/V30 çekirdeklerini kullan"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "Emüle edilen programlanabilir aralık zamanlayıcısının (PIT) çalışma şekli.\nBazı yazılımlar hassas zamanlama için sayaçlarını okur.\n\nOtomatik: Seçili makine için önerilen modu kullanır.\nHassas: Sayaçları gerçek yonga gibi her vuruşta ilerletir, ancak daha yavaştır.\nHızlı: Sayaçları yalnızca gerektiğinde günceller; bu, zamanlamaya duyarlı yazılımları bozabilir."
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "Konuk kodu, her seferinde tek komut yorumlamak yerine bloklar halinde ana bilgisayar koduna çevirir. Çok daha hızlıdır ve en hızlı işlemciler için gereklidir."
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "Bu işlemcileri kendi, daha hassas yorumlayıcıları yerine 486 için kullanılan daha hızlı yorumlayıcıda çalıştırır. Dinamik derleyici açıkken etkisi yoktur."
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "FPU'nun 80 bit aritmetiğini, yuvarlamasını ve istisnalarını, daha hızlı ama daha az hassas 64 bit yaklaşıklama yerine birebir emüle eder."
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "FPU'nun FNSTENV ve FNSAVE ile kaydedilen son komut ve işlenen işaretçilerini derlenen kodda güncel tutar. Bazı FPU istisna işleyicileri ve tanılama programları bunlara ihtiyaç duyar."
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "Hata ayıklama yazmaçlarında (DR0 - DR7) ayarlanan kesme noktalarının 486 ve sonraki işlemcilerde tetiklenmesini sağlar. Yalnızca hata ayıklayıcılar ve bunlara dayanan yazılımlar için gereklidir."
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "Geçersiz disk görüntüsü başlığı veya desteklenmeyen sektör boyutu."
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "Teyp türü:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4231,13 +4231,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "Modem"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "Seri kart"
 
 msgid "USB card"
 msgstr ""
@@ -4246,10 +4246,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "Bilinmeyen"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "Bağlantı noktası yönlendirme…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4267,7 +4267,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "&Devam et"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4763,3 +4763,1381 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Beige Guest Tools bu makine için kapalı.\n\nÖnce Ayarlar > Entegrasyon bölümünden açın, ardından yükleyin."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Kısayolu değiştir"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Ayar bulunamadı"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Synthesizer başladığında Roland Sound Canvas panelini göster"
+
+msgid "Same as the VM Manager"
+msgstr "Sanal Makine Yöneticisi ile aynı"
+
+msgid "Shortcut"
+msgstr "Kısayol"
+
+msgid "Find a setting"
+msgstr "Ayar bul"
+
+msgid "Add a video card"
+msgstr "Ekran kartı ekle"
+
+msgid "Add a 3D or add-on card"
+msgstr "3D kart veya ek kart ekle"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB klavye bir USB bağlantı noktasına bağlı değil: USB sayfasından bağlayana kadar takılı olmayacaktır."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB fare bir USB bağlantı noktasına bağlı değil: USB sayfasından bağlayana kadar takılı olmayacaktır."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "%1. USB oyun kolu bir USB bağlantı noktasına bağlı değil: USB sayfasından bağlayana kadar takılı olmayacaktır."
+
+msgid "USB cards"
+msgstr "USB kartları"
+
+msgid "Add a USB card"
+msgstr "USB kartı ekle"
+
+msgid "Add a memory card"
+msgstr "Bellek kartı ekle"
+
+msgid "Add a ROM card"
+msgstr "ROM kartı ekle"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Bu anakartın kendi USB denetleyicisi var; her kart buna iki bağlantı noktası daha ekler. Her bağlantı noktasına neyin takılı olduğu aşağıda seçilir."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Her kartta iki bağlantı noktası bulunur; bunlara neyin takılı olduğu aşağıda seçilir."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Makine başladığında her USB bağlantı noktasına neyin takılı olduğu. USB klavye, fare ve oyun kolları Giriş aygıtları sayfasında seçilir; ana bilgisayarın aygıtları ise makine çalışırken USB menüsünden bağlanır."
+
+msgid "USB ports"
+msgstr "USB bağlantı noktaları"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Bu makinede USB denetleyicisi yok: USB destekli bir anakart seçin veya yukarıdan bir USB kartı takın."
+
+msgid "Add a sound card"
+msgstr "Ses kartı ekle"
+
+msgid "Add a hard disk controller"
+msgstr "Sabit disk denetleyicisi ekle"
+
+msgid "Add a SCSI controller"
+msgstr "SCSI denetleyicisi ekle"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROM denetleyicisi ekle"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Sanal makinenin tüm USB bağlantı noktaları kullanımda veya atanmış durumda. Önce USB menüsünden bir aygıtın bağlantısını kesin ya da Ayarlar > USB bölümünde bir bağlantı noktasını boşaltın veya bir USB hub ekleyin."
+
+msgid "Add existing"
+msgstr "Var olanı ekle"
+
+msgid "What do you want to add?"
+msgstr "Ne eklemek istiyorsunuz?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Diskleri ve ayarlarıyla birlikte bir makinenin klasörü"
+
+msgid "The folder with the machine's %1"
+msgstr "Makinenin %1 dosyasının bulunduğu klasör"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Yeni bir makine için yalnızca yapılandırma"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Var olan bir makineyi ekle: klasörünü seçin"
+
+msgid "Configuration"
+msgstr "Yapılandırma"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Yapılandırma dosyasının içeriğini buraya yapıştırın veya dosyayı yükleyin."
+
+msgid "Name and location"
+msgstr "Ad ve konum"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Makineye bir ad verin ve nerede saklanacağını seçin"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Makineye bir ad verin. Klasörü de bu adı alır."
+
+msgid "Location:"
+msgstr "Konum:"
+
+msgid "Please enter a name"
+msgstr "Lütfen bir ad girin"
+
+msgid "The name cannot contain certain characters"
+msgstr "Ad, izin verilmeyen karakterler içeriyor"
+
+msgid "There is a machine with this name already"
+msgstr "Bu adda bir makine zaten var"
+
+msgid "Please choose a folder for the machine"
+msgstr "Lütfen makine için bir klasör seçin"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Makine için yukarıdaki klasörün içinde ayrı bir klasör oluşturulur"
+
+msgid "Ready"
+msgstr "Hazır"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Ardından, donanımını seçmeniz için yeni makinenin ayarları açılacak."
+
+msgid "Overview"
+msgstr "Genel bakış"
+
+msgid "Hardware"
+msgstr "Donanım"
+
+msgid "Notes"
+msgstr "Notlar"
+
+msgid "Log"
+msgstr "Günlük"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Bu makineyle ilgili notlar: ne için kullanıldığı, neyin yüklü olduğu, unutulmaması gerekenler…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Henüz bir şey yok: yönetici çalıştığı sürece bu makinenin başlatılmaları, durdurulmaları ve durum değişiklikleri burada görünür."
+
+msgid "Reset"
+msgstr "Yeniden başlat"
+
+msgid "Shut down"
+msgstr "Kapat"
+
+msgid "More actions"
+msgstr "Diğer işlemler"
+
+msgid "Drives"
+msgstr "Sürücüler"
+
+msgid "Components"
+msgstr "Bileşenler"
+
+msgid "Slots"
+msgstr "Slotlar"
+
+msgid "No machines yet"
+msgstr "Henüz makine yok"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Yeni makine ile bir tane oluşturun veya makine klasörlerini şuraya koyun: %1"
+
+msgid "%1, since %2"
+msgstr "%1 (başlangıç: %2)"
+
+msgid "Never"
+msgstr "Hiçbir zaman"
+
+msgid "Uptime"
+msgstr "Çalışma süresi"
+
+msgid "Last run"
+msgstr "Son çalıştırma"
+
+msgid "Memory"
+msgstr "Bellek"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVD sürücüsü"
+
+msgid "Floppy drive %1:"
+msgstr "Disket sürücüsü %1:"
+
+msgid "Floppy drive"
+msgstr "Disket sürücüsü"
+
+msgid "Removable disk"
+msgstr "Çıkarılabilir disk"
+
+msgid "MO drive"
+msgstr "MO sürücüsü"
+
+msgid "Tape drive"
+msgstr "Teyp sürücüsü"
+
+msgid "MD DATA drive"
+msgstr "MD DATA sürücüsü"
+
+msgid "Chipset: %1"
+msgstr "Yonga seti: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "İzleme"
+
+msgid "Video capture"
+msgstr "Video yakalama"
+
+msgid "MIDI out"
+msgstr "MIDI çıkışı"
+
+msgid "%1 in all"
+msgstr "Toplam %1"
+
+msgid "Floppy"
+msgstr "Disket"
+
+msgid "Bridge"
+msgstr "Köprü"
+
+msgid "Card"
+msgstr "Kart"
+
+msgid "I/O"
+msgstr "G/Ç"
+
+msgid "Empty"
+msgstr "Boş"
+
+msgid "Off: a video card is fitted"
+msgstr "Kapalı: bir ekran kartı takılı"
+
+msgid "Off: a sound card is fitted"
+msgstr "Kapalı: bir ses kartı takılı"
+
+msgid "Off: a network card is fitted"
+msgstr "Kapalı: bir ağ kartı takılı"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Makinenin son çalışmasından bu yana anakart değişti: her kartın hangi slotta olduğunu görmek için makineyi bir kez başlatın."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Her kartın hangi slotta olduğunu görmek için makineyi bir kez başlatın."
+
+msgid "As of the machine's last start, %1."
+msgstr "Makinenin son başlatıldığı andaki durum, %1."
+
+msgid "Starting"
+msgstr "Başlatılıyor"
+
+msgid "Powered off"
+msgstr "Kapalı"
+
+msgid "Process ID %1"
+msgstr "İşlem kimliği %1"
+
+msgid "Resume"
+msgstr "Sürdür"
+
+msgid "Show window"
+msgstr "Pencereyi göster"
+
+msgid "Active"
+msgstr "Aktif"
+
+msgid "&Add existing…"
+msgstr "&Var olanı ekle…"
+
+msgid "Show &window"
+msgstr "&Pencereyi göster"
+
+msgid "All"
+msgstr "Tümü"
+
+msgid "Show every machine"
+msgstr "Tüm makineleri göster"
+
+msgid "Show only machines with this processor family"
+msgstr "Yalnızca bu işlemci ailesine sahip makineleri göster"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2 içinde %1 yok: bu klasör bir makine değil."
+
+msgid "That machine is already in the list."
+msgstr "Bu makine zaten listede."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Makine, makineler klasörüne kopyalanacak:\n%1\n\nÖzgün kopya olduğu yerde kalır."
+
+msgid "The machine could not be copied."
+msgstr "Makine kopyalanamadı."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Makine, işlemci, kart ara…"
+
+msgid "%1 beside %2"
+msgstr "%1 (%2 ile aynı yerde)"
+
+msgid "&Machine"
+msgstr "&Makine"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Başka bir yerdeki makine klasörünü ekle"
+
+msgid "Search (Ctrl+F)"
+msgstr "Ara (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "Ana bilgisayar CPU'su: %1%"
+
+msgid "Settings opened"
+msgstr "Ayarlar açıldı"
+
+msgid "Machine started"
+msgstr "Makine başlatıldı"
+
+msgid "The process ended with exit code %1"
+msgstr "İşlem, %1 çıkış koduyla sona erdi"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Bilinmeyen makine"
+
+msgid "Unknown CPU"
+msgstr "Bilinmeyen işlemci"
+
+msgid "Screenshot taken"
+msgstr "Ekran görüntüsü alındı"
+
+msgid "Waiting for the screen…"
+msgstr "Ekran bekleniyor…"
+
+msgid "Live · %1"
+msgstr "Canlı · %1"
+
+msgid "Live"
+msgstr "Canlı"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Başlamak için <a href=\"#newmachine\">yeni bir makine oluşturun</a> veya <a href=\"#addexisting\">var olan bir makineyi ekleyin</a>."
+
+msgid "Use a custom icon:"
+msgstr "Özel simge kullan:"
+
+msgid "Images"
+msgstr "Resimler"
+
+msgid "Could not open the icon file."
+msgstr "Simge dosyası açılamadı."
+
+msgid "%1s"
+msgstr "%1 sn"
+
+msgid "%1m"
+msgstr "%1 dk"
+
+msgid "%1h %2m"
+msgstr "%1 sa %2 dk"
+
+msgid "%1d %2h"
+msgstr "%1 gün %2 sa"
+
+msgid "Never run"
+msgstr "Hiç çalıştırılmadı"
+
+msgid "Today, %1"
+msgstr "Bugün, %1"
+
+msgid "Yesterday"
+msgstr "Dün"
+
+msgid "Pausing"
+msgstr "Duraklatma"
+
+msgid "Confirmations"
+msgstr "Onaylar"
+
+msgid "Files"
+msgstr "Dosyalar"
+
+msgid "Startup"
+msgstr "Başlangıç"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "İşaretli olmadığında Beige, Sanal Makine Yöneticisi'ni açmak yerine doğrudan emüle edilen makineyi başlatır. Beige bir sonraki kez başlatıldığında geçerli olur."
+
+msgid "Use the VM Manager"
+msgstr "Sanal Makine Yöneticisi'ni kullan"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Multimedya tuşlarını ana bilgisayara iletme"
+
+msgid "Change…"
+msgstr "Değiştir…"
+
+msgid "Machines folder:"
+msgstr "Makineler klasörü:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Klasik Sanal Makine Yöneticisi tasarımını kullan (bir sonraki başlatmada geçerli olur)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Sanal Makine Yöneticisi'nin Workbench tasarımından önceki görünümü. Sanal Makine Yöneticisi bir sonraki kez başlatıldığında geçerli olur."
+
+msgid "Test again"
+msgstr "Yeniden test et"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Bu bilgisayarın hızını yeniden ölç (yaklaşık iki saniye)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Tahmini hız: %100'ü koruması beklenir"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Tahmini hız: %100'ün altına düşebilir"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Tahmini hız: %100'ü koruması pek olası değil"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Tahmini hız: bu bilgisayar test ediliyor..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Tahmini hız: test başarısız oldu"
+
+msgid "Estimated speed: no estimate"
+msgstr "Tahmini hız: tahmin yok"
+
+msgid "Computer"
+msgstr "Bilgisayar"
+
+msgid "Connections"
+msgstr "Bağlantılar"
+
+msgid "Other cards"
+msgstr "Diğer kartlar"
+
+msgid "Modems"
+msgstr "Modemler"
+
+msgid "Integration"
+msgstr "Entegrasyon"
+
+msgid "Onboard"
+msgstr "Tümleşik"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n makine"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n işlemci"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n kart takılı"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n gün önce"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "%n tane daha takılabilir"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Bu dosya \"%1\" için."
+
+msgid "This file is not for \"%1\"."
+msgstr "Bu dosya \"%1\" için değil."
+
+msgid "PnP assigned"
+msgstr "PnP tarafından atanır"
+
+msgid "Not applicable (PnP off)"
+msgstr "Geçerli değil (PnP kapalı)"
+
+msgid "Not applicable (machine group)"
+msgstr "Geçerli değil (makine grubu)"
+
+msgid "&Key Generator..."
+msgstr "&Anahtar oluşturucu..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Kartın U9 yongasını ve Abyss anahtarını bir seri numarası ve ülke için programla"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMaster anahtarları:"
+
+msgid "Hard disk properties"
+msgstr "Sabit disk özellikleri"
+
+msgid "Floppy drive properties"
+msgstr "Disket sürücüsü özellikleri"
+
+msgid "CD-ROM drive properties"
+msgstr "CD-ROM sürücüsü özellikleri"
+
+msgid "Removable disk drive properties"
+msgstr "Çıkarılabilir disk sürücüsü özellikleri"
+
+msgid "Tape drive properties"
+msgstr "Teyp sürücüsü özellikleri"
+
+msgid "Magneto-optical drive properties"
+msgstr "Manyeto-optik sürücü özellikleri"
+
+msgid "MD DATA drive properties"
+msgstr "MD DATA sürücüsü özellikleri"
+
+msgid "&Properties"
+msgstr "&Özellikler"
+
+msgid "&Add…"
+msgstr "&Ekle…"
+
+msgid "&Add"
+msgstr "&Ekle"
+
+msgid "No free channels"
+msgstr "Boş kanal yok"
+
+msgid "No drives"
+msgstr "Sürücü yok"
+
+msgid "Sparse"
+msgstr "Seyrek"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Görüntüyü anında oluşturur; yalnızca veri yazıldıkça disk alanı kaplar. Seyrek (sparse) dosyaları destekleyen bir dosya sistemi gerektirir."
+
+msgid "Preallocated"
+msgstr "Önceden ayrılmış"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Tüm disk alanını yazmadan şimdi ayırır. Dosya sisteminin bunu desteklemediği durumlarda görüntü sıfırlarla doldurulur."
+
+msgid "Write the whole image with zeros."
+msgstr "Görüntünün tamamını sıfırlarla doldurur."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2 görüntüsü (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Fark QCOW2 görüntüsü (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2 görüntüsü"
+
+msgid "Differencing QCOW2 image"
+msgstr "Fark QCOW2 görüntüsü"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Bu görüntü kendi geometrisini saklamıyor; bu nedenle yukarıdaki silindir, kafa ve sektör değerleri boyutundan tahmin edilmiştir. Disk başlamazsa oluşturulduğu değerleri girin."
+
+msgid "Allocation:"
+msgstr "Alan ayırma:"
+
+msgid "Cluster size:"
+msgstr "Küme boyutu:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "Ana görüntü bulunamadı"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Bu QCOW2 görüntüsünün ana görüntüsü bulunamadı:\n%1\n\nYerini göstermek istiyor musunuz?"
+
+msgid "Select the parent image"
+msgstr "Ana görüntüyü seçin"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Fark QCOW2 görüntüsü için QCOW2, VHD veya ham biçimde bir ana görüntü gerekir."
+
+msgid "Could not change the parent image."
+msgstr "Ana görüntü değiştirilemedi."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Blok aygıtı tespit edildi: %1\nBoyut: %2 MB\nGeometri (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2, VHD ve ham görüntüler"
+
+msgid "Unsupported parent image"
+msgstr "Desteklenmeyen ana görüntü"
+
+msgid "Failed to read the parent image."
+msgstr "Ana görüntü okunamadı."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Bu disk görüntüsünün ana görüntüsü okunamıyor."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "256 baytlık sektörlü görüntüler yalnızca PC-98 makinelerde sunulur"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27, SASI sabit diskler için 256 baytlık sektörler kullanır"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Bu arabirimde görüntü oluşturma 512 baytlık sektörler kullanır"
+
+msgid "Sector size:"
+msgstr "Sektör boyutu:"
+
+msgid "Sector size in bytes"
+msgstr "Bayt cinsinden sektör boyutu"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (Tümleşik)"
+
+msgid "Onboard %1"
+msgstr "Tümleşik %1"
+
+msgid "%1: no free channels"
+msgstr "%1: boş kanal yok"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: %2 kanalları kullanımda"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Tümleşik denetleyici"
+
+msgid "Parallel port"
+msgstr "Paralel bağlantı noktası"
+
+msgid "No controller"
+msgstr "Denetleyici yok"
+
+msgid "Triggers (combined)"
+msgstr "Tetikler (birleşik)"
+
+msgid "GamePad model"
+msgstr "GamePad modeli"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "3. ve 4. yuvalar, 1. ve 2. yuvaların arkasına zincirlenir. GamePad-I, zincirlenmiş bir oyun kolunu barındıramaz."
+
+msgid "Processors:"
+msgstr "İşlemciler:"
+
+msgid "Removable disk type:"
+msgstr "Çıkarılabilir disk türü:"
+
+msgid "MO type:"
+msgstr "MO türü:"
+
+msgid "EGA and VGA cards"
+msgstr "EGA ve VGA kartları"
+
+msgid "&New core (recommended)"
+msgstr "&Yeni çekirdek (önerilen)"
+
+msgid "&Old core"
+msgstr "&Eski çekirdek"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Değişiklik, makine bir sonraki kez yeniden başlamaya zorlandığında geçerli olur. Henüz yeni çekirdeğe taşınmamış kartlar her zaman eskisini kullanır."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "%1 ortam değişkeni ayarlı: burada ne seçilirse seçilsin eski çekirdek kullanılır."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "%1 ortam değişkeni ayarlı: burada ne seçilirse seçilsin yeni çekirdek kullanılır."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Durum çubuğundaki piyano simgesi paneli istediğiniz zaman gösterir."
+
+msgid "Clear"
+msgstr "Temizle"
+
+msgid "Icon order"
+msgstr "Simge sırası"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Pencerenin sol altındaki simgelerin sırası; burada yukarıdan aşağıya olan sıra orada soldan sağadır. Bir grubu taşımak için sürükleyin veya düğmeleri kullanın."
+
+msgid "Move &up"
+msgstr "Y&ukarı taşı"
+
+msgid "Move &down"
+msgstr "&Aşağı taşı"
+
+msgid "De&fault order"
+msgstr "&Varsayılan sıra"
+
+msgid "IDE Conflict"
+msgstr "IDE Çakışması"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Bu IDE denetleyicileri başka bir aygıtın zaten kullandığı kanallara ihtiyaç duyuyor ve çalışmayacak:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Yapılandırmayı yine de kaydetmek istiyor musunuz?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "3. Ekran Kartı:"
+
+msgid "Video #4:"
+msgstr "4. Ekran Kartı:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 Pencere Hızlandırıcı Kartı"
+
+msgid "unlimited read"
+msgstr "sınırsız okuma"
+
+msgid "read"
+msgstr "okuma"
+
+msgid "%1x read"
+msgstr "%1x okuma"
+
+msgid "Model: %1"
+msgstr "Model: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Yeni bir disket sürücüsü ekle"
+
+msgid "Media"
+msgstr "Ortam"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Yeni bir CD-ROM sürücüsü ekle"
+
+msgid "Data file: %1"
+msgstr "Veri dosyası: %1"
+
+msgid "Parent: %1"
+msgstr "Ana görüntü: %1"
+
+msgid "Host disk"
+msgstr "Ana bilgisayar diski"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "Dosya yolu: %1"
+
+msgid "Speed: %1"
+msgstr "Hız: %1"
+
+msgid "Image format: %1"
+msgstr "Görüntü biçimi: %1"
+
+msgid "Size"
+msgstr "Boyut"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Güvenli yazma (QCOW2): ana bilgisayarın diskine her yazmayı sıraya koy; daha yavaş"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Ana bilgisayar çökerse veya elektriği kesilirse görüntünün tutarlı kalmasını sağlar ve konuk sistemin önbellek boşaltmalarını, verileri ana bilgisayarın diskine ulaşana kadar bekletir."
+
+msgid "&Add new…"
+msgstr "&Yeni ekle…"
+
+msgid "Add &existing…"
+msgstr "&Var olanı ekle…"
+
+msgid "GamePad configuration"
+msgstr "GamePad seçenekleri"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "%1. yuvadaki GamePad-I, zincirlenmiş bir oyun kolunu barındıramaz. %2. yuvadaki oyun kolu kullanılamayacak."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "İşlemciler aynı ana bilgisayar çekirdeğinde (yavaş)"
+
+msgid "Separate threads, in turns"
+msgstr "Ayrı iş parçacıkları, sırayla"
+
+msgid "At the same time, barrier every period"
+msgstr "Aynı anda, her periyotta bariyerle"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "İşlemciler birden fazla ana bilgisayar çekirdeğinde (80 µs - hızlı)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "İşlemciler birden fazla ana bilgisayar çekirdeğinde (160 µs - daha hızlı)"
+
+msgid " per hour"
+msgstr " / saat"
+
+msgid "Underclocked"
+msgstr "Hız düşürülmüş"
+
+msgid "Overclocked"
+msgstr "Hız aşırtılmış"
+
+msgid "Engineering Sample"
+msgstr "Mühendislik örneği"
+
+msgid "Custom BIOS:"
+msgstr "Özel BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Hiçbiri (anakartın kendi BIOS'u)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Makine bir sonraki kez yeniden başlamaya zorlandığında anakartın kendi BIOS'u yerine kullanılacak BIOS görüntü dosyası. ROM seti değiştirilmez."
+
+msgid "Browse..."
+msgstr "Göz at..."
+
+msgid "Choose a BIOS image"
+msgstr "Bir BIOS görüntüsü seçin"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOS görüntüleri (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Tüm dosyalar (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (varsayılan); Ayarla bölümünden seçilebilir: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Özel dosya %1 (anakartın kendisininki: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Dosya okunamıyor: anakartın kendi BIOS'u kullanılacak."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Dosya 1 bayt ile 1 MB arasında olmalıdır: anakartın kendi BIOS'u kullanılacak."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Anakartın BIOS boyutu bilinmiyor."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, anakartın BIOS'uyla aynı boyutta."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, anakartın %2 boyutundaki BIOS'undan küçük: BIOS alanını doldurmak için yinelenir. Bu anakart için bir BIOS olmayabilir."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, anakartın %2 boyutundaki BIOS'undan büyük: BIOS alanı %3 boyutuna genişletilir. Bu anakart için bir BIOS olmayabilir."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Yonga seti tarafından bildirilir; bellek içeriği değiştirilmez."
+
+msgid "Correctable error rate:"
+msgstr "Düzeltilebilir hata oranı:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Birden fazla işlemci soketi olan anakartlar, anakartın izin verdiği sayıya kadar iki veya daha fazla Intel Pentium, Pentium MMX veya P6 ailesi işlemci çalıştırabilir. Birden fazla işlemci için dinamik derleyici gerekir; tek bir ana bilgisayar çekirdeğinde her biri, tek işlemcinin hızının yaklaşık 1/N'i kadar hızda çalışır."
+
+msgid "Processor threads:"
+msgstr "İşlemci iş parçacıkları:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "İşlemcilerin ana bilgisayarda nasıl çalıştığı. Aynı ana bilgisayar çekirdeği: tek bir çekirdekte sırayla çalışırlar (en çok test edilen yöntemdir ve çalıştırmalar birebir tekrarlanır). Birden fazla ana bilgisayar çekirdeği: hepsi aynı anda, her biri kendi çekirdeğinde çalışır, çok daha hızlıdır; biri beklemeden önce diğerlerinin 80 µs veya 160 µs kadar önüne geçebilir. 160 µs en hızlısıdır, 80 µs işlemcilerin saatlerini birbirine daha yakın tutar."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pentium 81 numaralı hatası: yazmaç işlenenli LOCK CMPXCHG8B, işletim sistemi önlem almadıkça makineyi yeniden başlatılana kadar kilitler"
+
+msgid "Pentium F00F erratum"
+msgstr "Pentium F00F hatası"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "386DX'in yanındaki sokette bulunan, C0000000h adresine bellek eşlemeli Weitek kayan nokta yardımcı işlemcisi; programlar onu bir 387 ile birlikte veya onun yerine kullanır"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167 yardımcı işlemcisi"
+
+msgid "Time && Date"
+msgstr "Saat && tarih"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Hat: %1:%2 adresini arar"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Hat: konuk sistemin numara olarak çevirdiği TCP/IP adresini arar"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Hat: %1 adresindeki telefon ağı (Beige ISP)"
+
+msgid "number %1"
+msgstr "numara %1"
+
+msgid "the exchange gives the number"
+msgstr "numarayı santral verir"
+
+msgid "Line: not connected"
+msgstr "Hat: bağlı değil"
+
+msgid "reports %1 bps"
+msgstr "%1 bps bildiriyor"
+
+msgid "speaker on"
+msgstr "hoparlör açık"
+
+msgid "speaker off"
+msgstr "hoparlör kapalı"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "COM bağlantı noktalarındaki modemler (harici modemler)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Dahili modem (ISA kartı)"
+
+msgid "Now"
+msgstr "Şu anda"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Hiçbiri (COM%1, Bağlantı noktaları sayfasında kapalı)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (Bağlantı noktaları sayfasında seçilen başka bir aygıt)"
+
+msgid "on hook"
+msgstr "hat kapalı"
+
+msgid "dialling, ringing or training"
+msgstr "çeviriyor, çalıyor veya el sıkışıyor"
+
+msgid "online (carrier up)"
+msgstr "çevrimiçi (taşıyıcı var)"
+
+msgid "in a voice call"
+msgstr "sesli görüşmede"
+
+msgid "the handset's call"
+msgstr "ahizenin görüşmesi"
+
+msgid "unknown"
+msgstr "bilinmiyor"
+
+msgid "line to %1:%2"
+msgstr "%1:%2 adresine hat"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "çevrilen herhangi bir TCP/IP adresine hat"
+
+msgid "telephone network, number %1"
+msgstr "telefon ağı, numara %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "telefon ağı, kayıtlı değil (Beige ISP %1 adresinde çalışıyor mu?)"
+
+msgid "no line"
+msgstr "hat yok"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Çalışan modem yok (makine kapalı veya modemi yok)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Bu SLiRP bağdaştırıcısı için özel /24 alt ağı; burada yalnızca ilk üç sekizli belirtilir. Varsayılan için boş bırakın."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "\"Hiçbiri\" seçildiğinde ağ kartı kullanılmaz."
+
+msgid "Select TFTP folder"
+msgstr "TFTP klasörünü seçin"
+
+msgid "Select boot file"
+msgstr "Önyükleme dosyasını seçin"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Geri döngü (127.0.0.0/8), D/E sınıfı (224.0.0.0/3) ve bu ağ (0.0.0.0/24) öneklerine izin verilmez."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Bu önek özel aralıkların (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) dışında.  İnternet erişimi aksayabilir."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "IPv4 ve ARP'yi 802.3 LLC/SNAP olarak al"
+
+msgid "Subnet:"
+msgstr "Alt ağ:"
+
+msgid "TFTP folder:"
+msgstr "TFTP klasörü:"
+
+msgid "Boot file:"
+msgstr "Önyükleme dosyası:"
+
+msgid "Card %1:"
+msgstr "Kart %1:"
+
+msgid "Devices"
+msgstr "Aygıtlar"
+
+msgid "Memory expansion cards"
+msgstr "Bellek genişletme kartları"
+
+msgid "ROM cards"
+msgstr "ROM kartları"
+
+msgid "Video capture card:"
+msgstr "Video yakalama kartı:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: konuk sistemin imleci, fare yakalanmadan ana bilgisayarınkini izler, pano ve dosyalar paylaşılır ve dosyalar içeri ve dışarı sürüklenebilir. Aracıyı konuk sisteme Araçlar > Install Beige Guest Tools ile yükleyin."
+
+msgid "Arcade IO"
+msgstr "Arcade G/Ç"
+
+msgid "Capture"
+msgstr "Yakalama"
+
+msgid "Group"
+msgstr "Grup"
+
+msgid "Location"
+msgstr "Konum"
+
+msgid "Name"
+msgstr "Ad"
+
+msgid "ROM images"
+msgstr "ROM görüntüleri"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "En fazla dört kart; bu anakartta kaç boş PCI slotu olduğu makine bir kez çalıştıktan sonra belli olur."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "USB denetleyici kartı bir PCI kartıdır ve bu makinede PCI slotu yok. Takabilmek için Makine sayfasında PCI slotu olan bir makine seçin."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "Bu yapıda USB geçişi (passthrough) yok, bu nedenle ana bilgisayardaki aygıtlar bağlanamaz."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "USB 1.1 kartı (UHCI) tam ve düşük hızlı aygıtları kabul eder; USB 2.0 kartı (UHCI eşlikçili EHCI) tüm aygıtları kabul eder. Her ikisinde de iki bağlantı noktası vardır. Ana bilgisayarın USB aygıtları USB menüsünden bağlanır; sanal makineye bağlanan bir aygıtın ana bilgisayarla bağlantısı kesilir."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Video yakalama kartı bir PCI veya 16 bit ISA kartıdır ve bu makinede bu slotların hiçbiri yok."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Hauppauge WinTV ve ATI TV Wonder kartlarında olduğu gibi, tuner içermeyen bir Brooktree Bt848/849 veya Conexant Fusion 878A TV yakalama yongası. Ayarla, video girişinin ne göreceğini belirler: renk çubukları veya ham bir YUYV dosyası."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "funworld Photo Play / I.G.O. G/Ç kartı (8255): altı madeni para girişi, dört banknot girişi ve iki kapı düğmesi. Ayarla, G/Ç adresini belirler."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Merit Megatouch XL G/Ç kartı (CRT-500 Zeus): dört madeni para girişi, Operator Setup, Calibrate, güvenlik anahtarı, CS4231A codec'i ve U12 ROM penceresi. Ayarla; anahtar dökümünü, kart ROM'unu, pilli RAM'i ve DIP anahtarlarını belirler."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Merit Megatouch MAXX G/Ç kartı (Millennium): dört madeni para girişi, Operator Setup, Calibrate, güvenlik anahtarı ve PC Card slotları. Ayarla, anahtar dökümünü ve DIP anahtarlarını belirler."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Midway Dolphin G/Ç kartı (TouchMaster II), D0000h adresinde ISA, IRQ 5: üç madeni para girişi, TEST, Calibrate ve U9 ile Abyss güvenlik yongaları (dolphin_u9.nvr / dolphin_abyss.nvr olarak saklanır; yoksa boştur). Ayarla, DIP anahtarlarını ve Abyss anahtarının takılı olup olmadığını belirler."
+
+msgid "No arcade I/O board."
+msgstr "Arcade G/Ç kartı yok."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Arcade G/Ç kartları ISA kartlarıdır ve bu makinede ISA slotu yok."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Takabilmek için Makine sayfasında ISA slotu olan bir makine seçin."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "Kart takılı olmadığından Ayarla kullanılamıyor."
+
+msgid "Select a board above, then configure it."
+msgstr "Yukarıdan bir kart seçin, ardından ayarlayın."
+
+msgid "This board has no settings to configure."
+msgstr "Bu kartın ayarlanacak bir seçeneği yok."
+
+msgid "Configure the %1."
+msgstr "Ayarla: %1."
+
+msgid "Unknown device"
+msgstr "Bilinmeyen aygıt"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Jetonlu bir kabinin para mekanizmalarını ve operatör düğmelerini bağladığı ISA kartı. Bir makinede en fazla bir tane bulunur. Takıldığında kontrolleri araç çubuğunda ve I/O Board menüsünde görünür."
+
+msgid "Arcade I/O board:"
+msgstr "Arcade G/Ç kartı:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "ISA kartı üzerinde dahili bir modem: kendi COM bağlantı noktası vardır; Plug and Play'dir veya atlama telleriyle bir COM bağlantı noktasının adresine ayarlanır."
+
+msgid "Internal modem:"
+msgstr "Dahili modem:"
+
+msgid "USB controller:"
+msgstr "USB denetleyicisi:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Konuk sistemde çalışan Beige Guest Tools aracısıyla, yakalama olmadan fare entegrasyonu ve paylaşılan pano"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Aygıt bulunamadı. Sisteminizde VT-d veya IOMMU'nun etkin olduğundan emin olun."
+
+msgid "Custom ROM:"
+msgstr "Özel ROM:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Yeni bir manyeto-optik sürücü ekle"
+
+msgid "Add a new removable disk drive"
+msgstr "Yeni bir çıkarılabilir disk sürücüsü ekle"
+
+msgid "Add a new tape drive"
+msgstr "Yeni bir teyp sürücüsü ekle"
+
+msgid "Add a new MD DATA drive"
+msgstr "Yeni bir MD DATA sürücüsü ekle"
+
+msgid "MD DATA drives"
+msgstr "MD DATA sürücüleri"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Dizüstü bilgisayarlarda ve PC Card adaptör kartlarında bulunan, Intel 82365SL uyumlu bir PC Card (PCMCIA) denetleyicisi:\nCirrus Logic CL-PD6722, 3E0h-3E1h bağlantı noktalarında iki yuvalı bir ISA kartı, veya\nIntel 82092AA, iki veya dört yuvalı bir PCI kartı, veya\nCirrus Logic CL-PD6729, iki yuvalı bir PCI kartı, veya\nVadem VG-469, 3E0h-3E1h veya 3E2h-3E3h bağlantı noktalarında iki yuvalı bir ISA kartı.\nDOS Card Services ve Socket Services, Windows 95/98 ve Linux (i82365, i82092) bunları bulur."
+
+msgid "PC Card controller:"
+msgstr "PC Card denetleyicisi:"
+
+msgid "Card:"
+msgstr "Kart:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "PC Card denetleyicileri ISA ve PCI kartlarıdır ve bu makinede bu slotların hiçbiri yok."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Takabilmek için Makine sayfasında ISA veya PCI slotu olan bir makine seçin."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Bu PC Card denetleyicisi bir PCI kartıdır ve bu makinede PCI slotu yok."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Bu PC Card denetleyicisi bir ISA kartıdır ve bu makinede ISA slotu yok."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Yukarıdan başka bir denetleyici veya Makine sayfasında başka bir makine seçin."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Denetleyici takılı değilken yuvalar kullanılamaz."
+
+msgid "Choose one above to fit it."
+msgstr "Takmak için yukarıdan birini seçin."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "Yuva boş olduğundan Ayarla kullanılamıyor.\nÖnce bir kart seçin."
+
+msgid "This card has no settings to configure."
+msgstr "Bu kartın ayarlanacak bir seçeneği yok."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Modemler kategorisinde ayarlanır (Ayarla)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Oyun kolları makine çalışırken de, yeniden başlatmaya gerek kalmadan buradan takılabilir, taşınabilir veya çıkarılabilir."
+
+msgid "Port %1:"
+msgstr "Bağlantı noktası %1:"
+
+msgid "Hub port %1:"
+msgstr "Hub bağlantı noktası %1:"
+
+msgid "USB keyboard"
+msgstr "USB klavye"
+
+msgid "USB mouse"
+msgstr "USB fare"
+
+msgid "USB game controller %1"
+msgstr "%1. USB oyun kolu"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1 hub (4 bağlantı noktası)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0 hub (4 bağlantı noktası)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Ana bilgisayar aygıtı %1 (USB menüsünden)"
+
+msgid "Motherboard"
+msgstr "Anakart"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Anakart (ikinci USB denetleyicisi)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (kart %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (daha hassas)"
+
+msgid "Legacy"
+msgstr "Eski"
+
+msgid "%1 (not detected)"
+msgstr "%1 (algılanmadı)"
+
+msgid "C/MS synth driver:"
+msgstr "C/MS synthesizer sürücüsü:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "En yavaş kısım: %1 üzerindeki 3D, tam yük altında tam hızın yaklaşık %2% kadarı."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "3D'nin, kartın bir seçeneği olan ana bilgisayar GPU'sunda (Vulkan) çizilmesi yardımcı olabilir."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D ve DOS programları yine de tam hızda çalışabilir."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "SSE kullanan programlar yaklaşık %1% hızda çalışabilir. Diğerlerinin tam hızı koruması beklenir."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "En yavaş kısım: işlemci, tam yük altında tam hızın yaklaşık %1% kadarı."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Makineyi tam olarak yüklemeyen programlar yine de tam hızda çalışabilir."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Takılı bir 3D kart ölçülmedi; 3D'si tahmine dahil değil."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan bu bilgisayarda çalışmadı; 3D'nin işlemcide çizildiği varsayılıyor."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "SoftFloat FPU bu tahminden daha yavaştır."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Bu, bu bilgisayarda %1 tarihinde yapılan kısa bir teste dayalı bir tahmindir."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "386 öncesi işlemciler için tahmin yapılmaz."
+
+msgid "This computer's speed could not be measured."
+msgstr "Bu bilgisayarın hızı ölçülemedi."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Durum: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Oynatma listesindeki sonraki disket görüntüsü"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Oynatma listesindeki önceki disket görüntüsü"
+
+msgid "Next CD image of the playlist"
+msgstr "Oynatma listesindeki sonraki CD görüntüsü"
+
+msgid "Previous CD image of the playlist"
+msgstr "Oynatma listesindeki önceki CD görüntüsü"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Oynatma listesindeki sonraki çıkarılabilir disk görüntüsü"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Oynatma listesindeki önceki çıkarılabilir disk görüntüsü"
+
+msgid "Next MO image of the playlist"
+msgstr "Oynatma listesindeki sonraki MO görüntüsü"
+
+msgid "Previous MO image of the playlist"
+msgstr "Oynatma listesindeki önceki MO görüntüsü"
+
+msgid "Next tape image of the playlist"
+msgstr "Oynatma listesindeki sonraki teyp görüntüsü"
+
+msgid "Previous tape image of the playlist"
+msgstr "Oynatma listesindeki önceki teyp görüntüsü"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Oynatma listesindeki sonraki MD DATA görüntüsü"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Oynatma listesindeki önceki MD DATA görüntüsü"
+
+msgid "Next cassette image of the playlist"
+msgstr "Oynatma listesindeki sonraki kaset görüntüsü"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Oynatma listesindeki önceki kaset görüntüsü"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Oynatma listesindeki sonraki kartuş görüntüsü"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Oynatma listesindeki önceki kartuş görüntüsü"
+
+msgid "Status bar"
+msgstr "Durum çubuğu"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dinamik derleyici etkin"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dinamik derleyici etkin değil"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Kartuşlar"
+
+msgid "PC Card slots"
+msgstr "PC Card slotları"
+
+msgid "Board LEDs"
+msgstr "Anakart LED'leri"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "Bu anakartta %n PCI slotu var"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "bunların %n tanesi USB kartları için boş (makinenin son başlatıldığı andaki duruma göre)."
+
+msgid "Socket %1"
+msgstr "Yuva %1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (ana bilgisayar yeniden örnekler)"

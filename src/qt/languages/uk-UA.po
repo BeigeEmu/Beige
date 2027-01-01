@@ -534,7 +534,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55 Display Adapter Graphics"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "Графіка PowerVR PCX1/PCX2"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -546,13 +546,13 @@ msgid "Keyboard:"
 msgstr "Клавіатура:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "Повтор клавіш:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "Чи повторюються утримувані клавіші так, як це робить емульована клавіатура, за емульованим часом, або так, як їх надсилає повтор клавіш хоста."
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "Емульована клавіатура"
 
 msgid "Keyboard"
 msgstr "Клавіатура"
@@ -1556,7 +1556,7 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "Видалити віртуальні машини у кошик"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
 msgstr "Показати працюючі машини в моєму статусі Discord"
@@ -1584,7 +1584,9 @@ msgstr[2] "%n машин активні"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (+ ще %n)"
+msgstr[1] " (+ ще %n)"
+msgstr[2] " (+ ще %n)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3633,13 +3635,13 @@ msgid "Dark"
 msgstr "Темний"
 
 msgid "Style:"
-msgstr ""
+msgstr "Стиль:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Системний Windows"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Класичний Windows"
 
 msgid "Force interpretation"
 msgstr "Примусове тлумачення"
@@ -3681,13 +3683,13 @@ msgid "System Default"
 msgstr "Системний за замовчуванням"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "Передискретизатор:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "найшвидший, найнижча якість"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "найповільніший, найкраща якість"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Неможливо відкрити файл або папку «%s»."
@@ -3965,124 +3967,124 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "Вбудований"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "Розширений пошук"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "Назва або псевдонім"
 
 msgid "Name:"
-msgstr ""
+msgstr "Назва:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "Чипсет:"
 
 msgid " MB"
-msgstr ""
+msgstr " МБ"
 
 msgid "Any"
-msgstr ""
+msgstr "Будь-який"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "Підтримує щонайменше:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "Позначка: має бути. Заливка: може бути. Порожньо: не має бути."
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8-бітна)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16-бітна)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "Порти PS/2"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjr sidecar"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "Локальна шина OPTi"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "Пристрої на платі"
 
 msgid "Video"
-msgstr ""
+msgstr "Відео"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "Керування живленням та APIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "Внутрішні пристрої"
 
 msgid "Sound:"
-msgstr ""
+msgstr "Звук:"
 
 msgid "Network:"
-msgstr ""
+msgstr "Мережа:"
 
 msgid "Socket %1"
 msgstr "Слот %1"
@@ -4091,31 +4093,31 @@ msgid "Socket %1: %2"
 msgstr "Слот %1: %2"
 
 msgid "Machine type"
-msgstr ""
+msgstr "Тип машини"
 
 msgid "Chipset"
-msgstr ""
+msgstr "Чипсет"
 
 msgid "On-board video"
-msgstr ""
+msgstr "Відео на платі"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "Звук на платі"
 
 msgid "On-board network"
-msgstr ""
+msgstr "Мережа на платі"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "SCSI на платі"
 
 msgid "Select"
-msgstr ""
+msgstr "Вибрати"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "Знайдено машин: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "Завантаження списку машин..."
 
 msgid "Advanced Search..."
 msgstr ""
@@ -4123,22 +4125,22 @@ msgstr ""
 "Для підготовки пристроїв PCI до прокидання у Beige потрібна автентифікація."
 
 msgid "Disabled"
-msgstr ""
+msgstr "Вимкнено"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "Необмежена ємність"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "Швидкість CD:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "Швидкість DVD:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "Швидкість HD/BD:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "Пристрій програмного вимкнення живлення (IBM 5140)"
 
 msgid "The contents don't fit on any medium the drive takes, or a file is 4 GB or larger."
 msgstr ""
@@ -4816,3 +4818,1392 @@ msgstr "A00 (японське)"
 #, fuzzy
 msgid "A02 (European)"
 msgstr "A02 (європейське)"
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "Гостьові доповнення Beige для цієї машини вимкнено.\n\nСпочатку увімкніть їх у розділі «Налаштування > Інтеграція», а потім установіть."
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "Змінити сполучення клавіш"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "Налаштувань не знайдено"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "Показувати панель Roland Sound Canvas під час запуску синтезатора"
+
+msgid "Same as the VM Manager"
+msgstr "Як у менеджері віртуальних машин"
+
+msgid "Shortcut"
+msgstr "Сполучення клавіш"
+
+msgid "Find a setting"
+msgstr "Знайти налаштування"
+
+msgid "Add a video card"
+msgstr "Додати відеокарту"
+
+msgid "Add a 3D or add-on card"
+msgstr "Додати 3D-карту або додаткову карту"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-клавіатуру не підключено до порту USB: вона залишатиметься відключеною, доки ви не підключите її на сторінці USB."
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USB-мишу не підключено до порту USB: вона залишатиметься відключеною, доки ви не підключите її на сторінці USB."
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "Ігровий USB-контролер %1 не підключено до порту USB: він залишатиметься відключеним, доки ви не підключите його на сторінці USB."
+
+msgid "USB cards"
+msgstr "Карти USB"
+
+msgid "Add a USB card"
+msgstr "Додати карту USB"
+
+msgid "Add a memory card"
+msgstr "Додати карту пам'яті"
+
+msgid "Add a ROM card"
+msgstr "Додати карту ПЗП"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "Ця материнська плата має власний контролер USB; кожна карта додає до нього ще два порти. Що підключено до кожного порту, вибирається нижче."
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "Кожна карта має два порти; що до них підключено, вибирається нижче."
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "Що підключено до кожного порту USB під час запуску машини. USB-клавіатура, миша та ігрові контролери вибираються на сторінці пристроїв введення; пристрої хоста підключаються через меню USB, коли машина працює."
+
+msgid "USB ports"
+msgstr "Порти USB"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "Ця машина не має контролера USB: виберіть материнську плату з USB або встановіть карту USB вище."
+
+msgid "Add a sound card"
+msgstr "Додати звукову карту"
+
+msgid "Add a hard disk controller"
+msgstr "Додати контролер жорстких дисків"
+
+msgid "Add a SCSI controller"
+msgstr "Додати контролер SCSI"
+
+msgid "Add a CD-ROM controller"
+msgstr "Додати контролер CD-ROM"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "Усі порти USB віртуальної машини зайняті або призначені. Спочатку відключіть пристрій через меню USB або звільніть порт чи додайте USB-концентратор у розділі «Налаштування > USB»."
+
+msgid "Add existing"
+msgstr "Додати наявну"
+
+msgid "What do you want to add?"
+msgstr "Що ви хочете додати?"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "Теку машини з її дисками та налаштуваннями"
+
+msgid "The folder with the machine's %1"
+msgstr "Тека, у якій міститься файл %1 машини"
+
+msgid "Only a configuration, for a new machine"
+msgstr "Лише конфігурацію для нової машини"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "Додавання наявної машини: виберіть її теку"
+
+msgid "Configuration"
+msgstr "Конфігурація"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "Вставте сюди вміст файлу конфігурації або завантажте файл."
+
+msgid "Name and location"
+msgstr "Назва та розташування"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "Назвіть машину та виберіть, де вона зберігатиметься"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "Назвіть машину. Її тека отримає таку саму назву."
+
+msgid "Location:"
+msgstr "Розташування:"
+
+msgid "Please enter a name"
+msgstr "Введіть назву"
+
+msgid "The name cannot contain certain characters"
+msgstr "Назва містить неприпустимі символи"
+
+msgid "There is a machine with this name already"
+msgstr "Машина з такою назвою вже існує"
+
+msgid "Please choose a folder for the machine"
+msgstr "Виберіть теку для машини"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "Для машини буде створено окрему теку всередині зазначеної вище"
+
+msgid "Ready"
+msgstr "Готово"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "Далі відкриються налаштування нової машини, де можна вибрати її обладнання."
+
+msgid "Overview"
+msgstr "Огляд"
+
+msgid "Hardware"
+msgstr "Обладнання"
+
+msgid "Notes"
+msgstr "Нотатки"
+
+msgid "Log"
+msgstr "Журнал"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "Нотатки про цю машину: для чого вона, що встановлено, що слід пам'ятати…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "Поки нічого немає: тут показуються запуски, зупинки та зміни стану цієї машини, поки працює менеджер."
+
+msgid "Reset"
+msgstr "Перезавантажити"
+
+msgid "Shut down"
+msgstr "Завершити роботу"
+
+msgid "More actions"
+msgstr "Інші дії"
+
+msgid "Drives"
+msgstr "Накопичувачі"
+
+msgid "Components"
+msgstr "Компоненти"
+
+msgid "Slots"
+msgstr "Слоти"
+
+msgid "No machines yet"
+msgstr "Машин поки немає"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "Створіть машину кнопкою «Нова машина» або помістіть теки машин до %1"
+
+msgid "%1, since %2"
+msgstr "%1, з %2"
+
+msgid "Never"
+msgstr "Ніколи"
+
+msgid "Uptime"
+msgstr "Час роботи"
+
+msgid "Last run"
+msgstr "Останній запуск"
+
+msgid "Memory"
+msgstr "Пам'ять"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "Привід CD/DVD"
+
+msgid "Floppy drive %1:"
+msgstr "Дисковод %1:"
+
+msgid "Floppy drive"
+msgstr "Дисковод гнучких дисків"
+
+msgid "Removable disk"
+msgstr "Знімний диск"
+
+msgid "MO drive"
+msgstr "Магнітооптичний дисковод"
+
+msgid "Tape drive"
+msgstr "Стрічковий накопичувач"
+
+msgid "MD DATA drive"
+msgstr "Дисковод MD DATA"
+
+msgid "Chipset: %1"
+msgstr "Чипсет: %1"
+
+msgid "Super I/O"
+msgstr "Super I/O"
+
+msgid "Monitoring"
+msgstr "Моніторинг"
+
+msgid "Video capture"
+msgstr "Відеозахоплення"
+
+msgid "MIDI out"
+msgstr "Вихід MIDI"
+
+msgid "%1 in all"
+msgstr "усього %1"
+
+msgid "Floppy"
+msgstr "Дисководи"
+
+msgid "Bridge"
+msgstr "Міст"
+
+msgid "Card"
+msgstr "Карта"
+
+msgid "I/O"
+msgstr "Ввід-вивід"
+
+msgid "Empty"
+msgstr "Порожньо"
+
+msgid "Off: a video card is fitted"
+msgstr "Вимкнено: встановлено відеокарту"
+
+msgid "Off: a sound card is fitted"
+msgstr "Вимкнено: встановлено звукову карту"
+
+msgid "Off: a network card is fitted"
+msgstr "Вимкнено: встановлено мережеву карту"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "Після останнього запуску машини плату було змінено: запустіть машину один раз, щоб побачити, у якому слоті розташована кожна карта."
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "Запустіть машину один раз, щоб побачити, у якому слоті розташована кожна карта."
+
+msgid "As of the machine's last start, %1."
+msgstr "Станом на останній запуск машини, %1."
+
+msgid "Starting"
+msgstr "Запускається"
+
+msgid "Powered off"
+msgstr "Вимкнено"
+
+msgid "Process ID %1"
+msgstr "ID процесу %1"
+
+msgid "Resume"
+msgstr "Продовжити"
+
+msgid "Show window"
+msgstr "Показати вікно"
+
+msgid "Active"
+msgstr "Активні"
+
+msgid "&Add existing…"
+msgstr "&Додати наявну…"
+
+msgid "Show &window"
+msgstr "Показати &вікно"
+
+msgid "All"
+msgstr "Усі"
+
+msgid "Show every machine"
+msgstr "Показати всі машини"
+
+msgid "Show only machines with this processor family"
+msgstr "Показати лише машини з цим сімейством процесорів"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "У теці %2 немає файлу %1: це не тека машини."
+
+msgid "That machine is already in the list."
+msgstr "Ця машина вже є у списку."
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "Машину буде скопійовано до теки машин:\n%1\n\nОригінал залишиться на своєму місці."
+
+msgid "The machine could not be copied."
+msgstr "Не вдалося скопіювати машину."
+
+msgid "Search machines, CPUs, cards…"
+msgstr "Пошук машин, процесорів, карт…"
+
+msgid "%1 beside %2"
+msgstr "%1 поруч із %2"
+
+msgid "&Machine"
+msgstr "&Машина"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "Додати теку машини з іншого місця"
+
+msgid "Search (Ctrl+F)"
+msgstr "Пошук (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "ЦП хоста %1%"
+
+msgid "Settings opened"
+msgstr "Відкрито налаштування"
+
+msgid "Machine started"
+msgstr "Машину запущено"
+
+msgid "The process ended with exit code %1"
+msgstr "Процес завершився з кодом %1"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PC Card"
+
+msgid "Unknown machine"
+msgstr "Невідома машина"
+
+msgid "Unknown CPU"
+msgstr "Невідомий процесор"
+
+msgid "Screenshot taken"
+msgstr "Зроблено скріншот"
+
+msgid "Waiting for the screen…"
+msgstr "Очікування зображення екрана…"
+
+msgid "Live · %1"
+msgstr "Наживо · %1"
+
+msgid "Live"
+msgstr "Наживо"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "Щоб почати, <a href=\"#newmachine\">створіть нову машину</a> або <a href=\"#addexisting\">додайте наявну</a>."
+
+msgid "Use a custom icon:"
+msgstr "Використовувати власний значок:"
+
+msgid "Images"
+msgstr "Зображення"
+
+msgid "Could not open the icon file."
+msgstr "Не вдалося відкрити файл значка."
+
+msgid "%1s"
+msgstr "%1 с"
+
+msgid "%1m"
+msgstr "%1 хв"
+
+msgid "%1h %2m"
+msgstr "%1 год %2 хв"
+
+msgid "%1d %2h"
+msgstr "%1 д %2 год"
+
+msgid "Never run"
+msgstr "Не запускалася"
+
+msgid "Today, %1"
+msgstr "Сьогодні, %1"
+
+msgid "Yesterday"
+msgstr "Учора"
+
+msgid "Pausing"
+msgstr "Призупинення"
+
+msgid "Confirmations"
+msgstr "Підтвердження"
+
+msgid "Files"
+msgstr "Файли"
+
+msgid "Startup"
+msgstr "Запуск"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "Якщо прапорець знято, Beige одразу запускає емульовану машину, не відкриваючи менеджер віртуальних машин. Набуває чинності під час наступного запуску Beige."
+
+msgid "Use the VM Manager"
+msgstr "Використовувати менеджер віртуальних машин"
+
+msgid "Keep multimedia keys from the host"
+msgstr "Не передавати мультимедійні клавіші хосту"
+
+msgid "Change…"
+msgstr "Змінити…"
+
+msgid "Machines folder:"
+msgstr "Тека машин:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "Використовувати класичний вигляд менеджера віртуальних машин (набуває чинності під час наступного запуску)"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Вигляд менеджера віртуальних машин до появи оформлення Workbench. Набуває чинності під час наступного запуску менеджера."
+
+msgid "Test again"
+msgstr "Перевірити знову"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "Знову виміряти швидкість цього комп'ютера (близько двох секунд)"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "Оцінка швидкості: має триматися на 100%"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "Оцінка швидкості: може падати нижче 100%"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "Оцінка швидкості: навряд чи втримається на 100%"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "Оцінка швидкості: перевірка цього комп'ютера..."
+
+msgid "Estimated speed: the test failed"
+msgstr "Оцінка швидкості: перевірка не вдалася"
+
+msgid "Estimated speed: no estimate"
+msgstr "Оцінка швидкості: немає даних"
+
+msgid "Computer"
+msgstr "Система"
+
+msgid "Connections"
+msgstr "Підключення"
+
+msgid "Other cards"
+msgstr "Інші карти"
+
+msgid "Modems"
+msgstr "Модеми"
+
+msgid "Integration"
+msgstr "Інтеграція"
+
+msgid "Onboard"
+msgstr "На платі"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n машина"
+msgstr[1] "%n машини"
+msgstr[2] "%n машин"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n процесор"
+msgstr[1] "%n процесори"
+msgstr[2] "%n процесорів"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "Встановлено %n карту"
+msgstr[1] "Встановлено %n карти"
+msgstr[2] "Встановлено %n карт"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n день тому"
+msgstr[1] "%n дні тому"
+msgstr[2] "%n днів тому"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "поміститься ще %n"
+msgstr[1] "помістяться ще %n"
+msgstr[2] "поміститься ще %n"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "Цей файл призначений для «%1»."
+
+msgid "This file is not for \"%1\"."
+msgstr "Цей файл не призначений для «%1»."
+
+msgid "PnP assigned"
+msgstr "Призначається PnP"
+
+msgid "Not applicable (PnP off)"
+msgstr "Не застосовується (PnP вимкнено)"
+
+msgid "Not applicable (machine group)"
+msgstr "Не застосовується (група машин)"
+
+msgid "&Key Generator..."
+msgstr "&Генератор ключів..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "Запрограмувати мікросхему U9 плати та ключ Abyss для серійного номера й країни"
+
+msgid "TouchMaster keys:"
+msgstr "Ключі TouchMaster:"
+
+msgid "Hard disk properties"
+msgstr "Властивості жорсткого диска"
+
+msgid "Floppy drive properties"
+msgstr "Властивості дисковода гнучких дисків"
+
+msgid "CD-ROM drive properties"
+msgstr "Властивості дисковода CD-ROM"
+
+msgid "Removable disk drive properties"
+msgstr "Властивості дисковода знімних дисків"
+
+msgid "Tape drive properties"
+msgstr "Властивості стрічкового накопичувача"
+
+msgid "Magneto-optical drive properties"
+msgstr "Властивості магнітооптичного дисковода"
+
+msgid "MD DATA drive properties"
+msgstr "Властивості дисковода MD DATA"
+
+msgid "&Properties"
+msgstr "&Властивості"
+
+msgid "&Add…"
+msgstr "&Додати…"
+
+msgid "&Add"
+msgstr "&Додати"
+
+msgid "No free channels"
+msgstr "Немає вільних каналів"
+
+msgid "No drives"
+msgstr "Немає дисководів"
+
+msgid "Sparse"
+msgstr "Розріджений"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "Створити образ миттєво; місце на диску займається лише в міру запису даних. Потрібна файлова система з підтримкою розріджених файлів."
+
+msgid "Preallocated"
+msgstr "З виділенням місця"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "Одразу зарезервувати все місце на диску, не записуючи його. Якщо файлова система цього не вміє, образ заповнюється нулями."
+
+msgid "Write the whole image with zeros."
+msgstr "Записати весь образ нулями."
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "Образ QCOW2 (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "Диференційований образ QCOW2 (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "Образ QCOW2"
+
+msgid "Differencing QCOW2 image"
+msgstr "Диференційований образ QCOW2"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "Цей образ не зберігає своєї геометрії, тому зазначені вище циліндри, головки та сектори — припущення, зроблене за розміром. Якщо диск не завантажується, введіть значення, з якими його було створено."
+
+msgid "Allocation:"
+msgstr "Виділення місця:"
+
+msgid "Cluster size:"
+msgstr "Розмір кластера:"
+
+msgid "%1 MiB"
+msgstr "%1 МіБ"
+
+msgid "%1 KiB"
+msgstr "%1 КіБ"
+
+msgid "Parent image not found"
+msgstr "Батьківський образ не знайдено"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "Батьківський образ цього образу QCOW2 не знайдено:\n%1\n\nВказати його розташування?"
+
+msgid "Select the parent image"
+msgstr "Виберіть батьківський образ"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "Для диференційованого образу QCOW2 потрібен батьківський образ QCOW2, VHD або RAW."
+
+msgid "Could not change the parent image."
+msgstr "Не вдалося змінити батьківський образ."
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "Виявлено блоковий пристрій: %1\nРозмір: %2 МБ\nГеометрія (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "Образи QCOW2, VHD і RAW"
+
+msgid "Unsupported parent image"
+msgstr "Непідтримуваний батьківський образ"
+
+msgid "Failed to read the parent image."
+msgstr "Не вдалося прочитати батьківський образ."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "Неможливо прочитати батьківський образ цього образу диска."
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "Образи із секторами по 256 байтів доступні лише на машинах PC-98"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27 використовує сектори по 256 байтів для жорстких дисків SASI"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "Для цього інтерфейсу образи створюються із секторами по 512 байтів"
+
+msgid "Sector size:"
+msgstr "Розмір сектора:"
+
+msgid "Sector size in bytes"
+msgstr "Розмір сектора в байтах"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 МБ, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (на платі)"
+
+msgid "Onboard %1"
+msgstr "%1 на платі"
+
+msgid "%1: no free channels"
+msgstr "%1: немає вільних каналів"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: зайняті канали %2"
+
+msgid "FDC %1"
+msgstr "FDC %1"
+
+msgid "Onboard controller"
+msgstr "Контролер на платі"
+
+msgid "Parallel port"
+msgstr "Паралельний порт"
+
+msgid "No controller"
+msgstr "Немає контролера"
+
+msgid "Triggers (combined)"
+msgstr "Тригери (суміщені)"
+
+msgid "GamePad model"
+msgstr "Модель GamePad"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "Слоти 3 і 4 підключаються ланцюжком через слоти 1 і 2. До GamePad-I не можна підключити контролер ланцюжком."
+
+msgid "Processors:"
+msgstr "Процесори:"
+
+msgid "Removable disk type:"
+msgstr "Тип знімного диска:"
+
+msgid "MO type:"
+msgstr "Тип MO:"
+
+msgid "EGA and VGA cards"
+msgstr "Карти EGA та VGA"
+
+msgid "&New core (recommended)"
+msgstr "&Нове ядро (рекомендовано)"
+
+msgid "&Old core"
+msgstr "&Старе ядро"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "Зміна набуває чинності під час наступного холодного перезавантаження. Карти, які ще не перенесено на нове ядро, завжди використовують старе."
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "Задано змінну середовища %1: незалежно від вибору тут використовується старе ядро."
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "Задано змінну середовища %1: незалежно від вибору тут використовується нове ядро."
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "Значок піаніно в рядку стану показує панель будь-коли."
+
+msgid "Clear"
+msgstr "Очистити"
+
+msgid "Icon order"
+msgstr "Порядок значків"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "Порядок значків у лівому нижньому куті вікна: згори вниз тут відповідає зліва направо там. Перетягніть групу або перемістіть її кнопками."
+
+msgid "Move &up"
+msgstr "В&гору"
+
+msgid "Move &down"
+msgstr "В&низ"
+
+msgid "De&fault order"
+msgstr "Порядок за &замовчуванням"
+
+msgid "IDE Conflict"
+msgstr "Конфлікт IDE"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "Цим контролерам IDE потрібні канали, які вже зайняті іншим пристроєм, тому вони не працюватимуть:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Усе одно зберегти конфігурацію?"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "Відео № 3:"
+
+msgid "Video #4:"
+msgstr "Відео № 4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "Плата віконного прискорювача PC-98"
+
+msgid "unlimited read"
+msgstr "необмежене читання"
+
+msgid "read"
+msgstr "читання"
+
+msgid "%1x read"
+msgstr "читання %1x"
+
+msgid "Model: %1"
+msgstr "Модель: %1"
+
+msgid "Add a new floppy drive"
+msgstr "Додати новий дисковод гнучких дисків"
+
+msgid "Media"
+msgstr "Носій"
+
+msgid "Add a new CD-ROM drive"
+msgstr "Додати новий дисковод CD-ROM"
+
+msgid "Data file: %1"
+msgstr "Файл даних: %1"
+
+msgid "Parent: %1"
+msgstr "Батьківський образ: %1"
+
+msgid "Host disk"
+msgstr "Диск хоста"
+
+msgid "%1 RPM"
+msgstr "%1 об/хв"
+
+msgid "File path: %1"
+msgstr "Шлях до файлу: %1"
+
+msgid "Speed: %1"
+msgstr "Швидкість: %1"
+
+msgid "Image format: %1"
+msgstr "Формат образу: %1"
+
+msgid "Size"
+msgstr "Розмір"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "Безпечний запис (QCOW2): упорядковувати кожен запис на диск хоста; повільніше"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "Зберігає цілісність образу в разі збою або вимкнення живлення хоста; скидання кешу в гостьовій системі чекає, доки її дані опиняться на диску хоста."
+
+msgid "&Add new…"
+msgstr "&Додати новий…"
+
+msgid "Add &existing…"
+msgstr "Додати &наявний…"
+
+msgid "GamePad configuration"
+msgstr "Конфігурація GamePad"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "До GamePad-I у слоті %1 не можна підключити контролер ланцюжком. Контролер у слоті %2 буде недоступний."
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "ЦП на одному ядрі ЦП хоста (повільно)"
+
+msgid "Separate threads, in turns"
+msgstr "Окремі потоки, по черзі"
+
+msgid "At the same time, barrier every period"
+msgstr "Одночасно, з бар'єром у кожному періоді"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "ЦП на кількох ядрах хоста (80 мкс — швидко)"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "ЦП на кількох ядрах хоста (160 мкс — ще швидше)"
+
+msgid " per hour"
+msgstr " на годину"
+
+msgid "Underclocked"
+msgstr "Знижена частота"
+
+msgid "Overclocked"
+msgstr "Розгін"
+
+msgid "Engineering Sample"
+msgstr "Інженерний зразок"
+
+msgid "Custom BIOS:"
+msgstr "Власний BIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "Немає (оригінальний BIOS плати)"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "Файл образу BIOS, який використовуватиметься замість оригінального BIOS плати з наступного холодного перезавантаження. Набір ПЗП не змінюється."
+
+msgid "Browse..."
+msgstr "Огляд..."
+
+msgid "Choose a BIOS image"
+msgstr "Виберіть образ BIOS"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "Образи BIOS (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;Усі файли (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1 (за замовчуванням); доступно через «Конфігурація»: %2"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "Власний файл %1 (оригінальний BIOS плати: %2)"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "Файл не читається: використовуватиметься оригінальний BIOS плати."
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "Розмір файлу має бути від 1 байта до 1 МБ: використовуватиметься оригінальний BIOS плати."
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1. Розмір BIOS плати невідомий."
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1, як і BIOS плати."
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1, менше за BIOS плати (%2): вміст повторюється, щоб заповнити область BIOS. Можливо, цей BIOS не для цієї плати."
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1, більше за BIOS плати (%2): область BIOS збільшується до %3. Можливо, цей BIOS не для цієї плати."
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Повідомляється чипсетом; вміст пам'яті не змінюється."
+
+msgid "Correctable error rate:"
+msgstr "Частота виправних помилок:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "Плати з кількома процесорними гніздами можуть працювати з двома або більше процесорами Intel Pentium, Pentium MMX чи сімейства P6, у межах кількості гнізд плати. Для кількох процесорів потрібен динамічний рекомпілятор; на одному ядрі хоста кожен працює приблизно на 1/N швидкості одного."
+
+msgid "Processor threads:"
+msgstr "Потоки процесорів:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "Як процесори працюють на хості. На одному ядрі хоста: по черзі на одному ядрі (найбільш перевірений варіант, запуски точно повторюються). На кількох ядрах хоста: усі працюють одночасно, кожен на своєму ядрі, набагато швидше; один може випередити інші на 80 або 160 мкс, після чого чекає. 160 мкс — найшвидший варіант, за 80 мкс годинники процесорів розходяться менше."
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Помилка 81 процесора Pentium: LOCK CMPXCHG8B з регістровим операндом підвішує машину до перезавантаження, якщо операційна система не обходить цю помилку"
+
+msgid "Pentium F00F erratum"
+msgstr "Помилка F00F процесора Pentium"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "Математичний співпроцесор Weitek у гнізді поруч із 386DX, відображений у пам'ять за адресою C0000000h; програми використовують його разом із 387 або замість нього"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Співпроцесор Weitek WTL 3167"
+
+msgid "Time && Date"
+msgstr "Час && дата"
+
+msgid "Line: dials out to %1:%2"
+msgstr "Лінія: з'єднання з %1:%2"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "Лінія: з'єднання з вузлом TCP/IP, який гостьова система набирає як номер"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "Лінія: телефонна мережа (Beige ISP) за адресою %1"
+
+msgid "number %1"
+msgstr "номер %1"
+
+msgid "the exchange gives the number"
+msgstr "номер призначає станція"
+
+msgid "Line: not connected"
+msgstr "Лінія: не підключено"
+
+msgid "reports %1 bps"
+msgstr "повідомляє %1 біт/с"
+
+msgid "speaker on"
+msgstr "динамік увімкнено"
+
+msgid "speaker off"
+msgstr "динамік вимкнено"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "Модеми на портах COM (зовнішні модеми)"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "Внутрішній модем (карта ISA)"
+
+msgid "Now"
+msgstr "Зараз"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "Немає (COM%1 вимкнено на сторінці «Порти»)"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1 (інший пристрій, вибраний на сторінці «Порти»)"
+
+msgid "on hook"
+msgstr "слухавку покладено"
+
+msgid "dialling, ringing or training"
+msgstr "набір номера, дзвінок або узгодження"
+
+msgid "online (carrier up)"
+msgstr "на зв'язку (є несуча)"
+
+msgid "in a voice call"
+msgstr "голосовий виклик"
+
+msgid "the handset's call"
+msgstr "виклик зі слухавки"
+
+msgid "unknown"
+msgstr "невідомо"
+
+msgid "line to %1:%2"
+msgstr "лінія до %1:%2"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "лінія до будь-якого набраного вузла TCP/IP"
+
+msgid "telephone network, number %1"
+msgstr "телефонна мережа, номер %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "телефонна мережа, не зареєстровано (чи запущено Beige ISP за адресою %1?)"
+
+msgid "no line"
+msgstr "немає лінії"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "Немає працюючих модемів (машину вимкнено або в ній немає модема)."
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "Власна підмережа /24 для цього адаптера SLiRP; тут зазначаються лише перші три октети. Залиште поле порожнім, щоб використати значення за замовчуванням."
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "Якщо вибрано «Немає», мережева карта не використовується."
+
+msgid "Select TFTP folder"
+msgstr "Виберіть теку TFTP"
+
+msgid "Select boot file"
+msgstr "Виберіть завантажувальний файл"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "Префікси loopback (127.0.0.0/8), класів D/E (224.0.0.0/3) і «цієї мережі» (0.0.0.0/24) не дозволені."
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "Цей префікс перебуває поза приватними діапазонами (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). Доступ до Інтернету може бути порушено."
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "Приймати IPv4 та ARP як 802.3 LLC/SNAP"
+
+msgid "Subnet:"
+msgstr "Підмережа:"
+
+msgid "TFTP folder:"
+msgstr "Тека TFTP:"
+
+msgid "Boot file:"
+msgstr "Завантажувальний файл:"
+
+msgid "Card %1:"
+msgstr "Карта %1:"
+
+msgid "Devices"
+msgstr "Пристрої"
+
+msgid "Memory expansion cards"
+msgstr "Карти розширення пам'яті"
+
+msgid "ROM cards"
+msgstr "Карти ПЗП"
+
+msgid "Video capture card:"
+msgstr "Карта відеозахоплення:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Гостьові доповнення Beige: вказівник гостьової системи рухається за вказівником хоста без захоплення, буфер обміну та файли спільні, файли можна перетягувати у вікно та з нього. Установіть агент у гостьовій системі через «Інструменти > Install Beige Guest Tools»."
+
+msgid "Arcade IO"
+msgstr "Аркадний ввід-вивід"
+
+msgid "Capture"
+msgstr "Захоплення"
+
+msgid "Group"
+msgstr "Група"
+
+msgid "Location"
+msgstr "Розташування"
+
+msgid "Name"
+msgstr "Назва"
+
+msgid "ROM images"
+msgstr "Образи ПЗП"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "До чотирьох карт; скільки слотів PCI вільно на цій платі, стане відомо після її запуску."
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "Карта контролера USB — це карта PCI, а ця машина не має слотів PCI. Щоб установити її, виберіть машину зі слотами PCI на сторінці «Комп'ютер»."
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "У цій збірці немає прокидання USB, тому підключити пристрої хоста не можна."
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "Карта USB 1.1 (UHCI) приймає повно- та низькошвидкісні пристрої; карта USB 2.0 (EHCI із супутнім UHCI) — будь-які. Обидві мають по два порти. USB-пристрої хоста підключаються через меню USB; пристрій, підключений до віртуальної машини, відключається від хоста."
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "Карта відеозахоплення — це карта PCI або 16-бітна карта ISA, а ця машина не має ні тих, ні інших слотів."
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Мікросхема ТВ-захоплення Brooktree Bt848/849 або Conexant Fusion 878A, як на платах Hauppauge WinTV та ATI TV Wonder, без тюнера. У «Конфігурація» вибирається, що надходить на її відеовхід: кольорові смуги або необроблений файл YUYV."
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "Плата вводу-виводу funworld Photo Play / I.G.O. (8255): шість каналів монет, чотири канали купюр і дві кнопки дверцят. У «Конфігурація» задається її адреса вводу-виводу."
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Плата вводу-виводу Merit Megatouch XL (CRT-500 Zeus): чотири канали монет, Operator Setup, Calibrate, ключ захисту, кодек CS4231A та вікно ПЗП U12. У «Конфігурація» вибираються дамп ключа, ПЗП плати, ОЗП з батареєю та DIP-перемикачі."
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Плата вводу-виводу Merit Megatouch MAXX (Millennium): чотири канали монет, Operator Setup, Calibrate, ключ захисту та слоти PC Card. У «Конфігурація» вибираються дамп ключа та DIP-перемикачі."
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Плата вводу-виводу Midway Dolphin (TouchMaster II), ISA за адресою D0000h, IRQ 5: три канали монет, TEST, Calibrate та захисні мікросхеми U9 і Abyss (зберігаються як dolphin_u9.nvr / dolphin_abyss.nvr; якщо файлів немає, вони порожні). У «Конфігурація» задаються DIP-перемикачі та наявність ключа Abyss."
+
+msgid "No arcade I/O board."
+msgstr "Немає аркадної плати вводу-виводу."
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "Аркадні плати вводу-виводу — це карти ISA, а ця машина не має слотів ISA."
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "Щоб установити її, виберіть машину зі слотами ISA на сторінці «Комп'ютер»."
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "«Конфігурація» недоступна, оскільки плату не встановлено."
+
+msgid "Select a board above, then configure it."
+msgstr "Виберіть плату вище, а потім налаштуйте її."
+
+msgid "This board has no settings to configure."
+msgstr "Ця плата не має налаштувань."
+
+msgid "Configure the %1."
+msgstr "Налаштувати %1."
+
+msgid "Unknown device"
+msgstr "Невідомий пристрій"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "Карта ISA, до якої в ігровому автоматі підключено монетоприймачі та кнопки оператора. У машині може бути не більше однієї. Коли її встановлено, її елементи керування з'являються на панелі інструментів і в меню «I/O Board»."
+
+msgid "Arcade I/O board:"
+msgstr "Аркадна плата вводу-виводу:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "Внутрішній модем на карті ISA: власний порт COM, Plug and Play або з адресою порту COM, заданою перемичками."
+
+msgid "Internal modem:"
+msgstr "Внутрішній модем:"
+
+msgid "USB controller:"
+msgstr "Контролер USB:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "Інтеграція миші без захоплення та спільний буфер обміну, коли в гостьовій системі працює агент гостьових доповнень Beige"
+
+msgid "Beige Guest Tools"
+msgstr "Гостьові доповнення Beige"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "Пристроїв не знайдено. Переконайтеся, що у вашій системі ввімкнено VT-d або IOMMU."
+
+msgid "Custom ROM:"
+msgstr "Власний ПЗП:"
+
+msgid "Add a new magneto-optical drive"
+msgstr "Додати новий магнітооптичний дисковод"
+
+msgid "Add a new removable disk drive"
+msgstr "Додати новий дисковод знімних дисків"
+
+msgid "Add a new tape drive"
+msgstr "Додати новий стрічковий накопичувач"
+
+msgid "Add a new MD DATA drive"
+msgstr "Додати новий дисковод MD DATA"
+
+msgid "MD DATA drives"
+msgstr "Дисководи MD DATA"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "Контролер PC Card (PCMCIA), сумісний з Intel 82365SL, як у ноутбуках і на картах-адаптерах PC Card:\nCirrus Logic CL-PD6722, карта ISA на портах 3E0h-3E1h із двома слотами, або\nIntel 82092AA, карта PCI з двома чи чотирма слотами, або\nCirrus Logic CL-PD6729, карта PCI з двома слотами, або\nVadem VG-469, карта ISA на портах 3E0h-3E1h чи 3E2h-3E3h із двома слотами.\nЇх знаходять служби карт і сокетів DOS, Windows 95/98 та Linux (i82365, i82092)."
+
+msgid "PC Card controller:"
+msgstr "Контролер PC Card:"
+
+msgid "Card:"
+msgstr "Карта:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "Контролери PC Card — це карти ISA та PCI, а ця машина не має ні тих, ні інших слотів."
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "Щоб установити контролер, виберіть машину зі слотами ISA або PCI на сторінці «Комп'ютер»."
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "Цей контролер PC Card — карта PCI, а ця машина не має слотів PCI."
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "Цей контролер PC Card — карта ISA, а ця машина не має слотів ISA."
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "Виберіть інший контролер вище або іншу машину на сторінці «Комп'ютер»."
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "Слоти недоступні, доки не встановлено контролер."
+
+msgid "Choose one above to fit it."
+msgstr "Щоб установити його, виберіть контролер вище."
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "«Конфігурація» недоступна, оскільки слот порожній.\nСпочатку виберіть карту."
+
+msgid "This card has no settings to configure."
+msgstr "Ця карта не має налаштувань."
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "Налаштовується в категорії «Модеми» (кнопка «Конфігурація»)."
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "Ігрові контролери можна підключати, переміщувати та відключати тут і під час роботи машини, без перезавантаження."
+
+msgid "Port %1:"
+msgstr "Порт %1:"
+
+msgid "Hub port %1:"
+msgstr "Порт концентратора %1:"
+
+msgid "USB keyboard"
+msgstr "USB-клавіатура"
+
+msgid "USB mouse"
+msgstr "USB-миша"
+
+msgid "USB game controller %1"
+msgstr "Ігровий USB-контролер %1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "Концентратор USB 1.1 (4 порти)"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "Концентратор USB 2.0 (4 порти)"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "Пристрій хоста %1 (з меню USB)"
+
+msgid "Motherboard"
+msgstr "Материнська плата"
+
+msgid "Motherboard (second USB controller)"
+msgstr "Материнська плата (другий контролер USB)"
+
+msgid "%1 (card %2)"
+msgstr "%1 (карта %2)"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound (точніший)"
+
+msgid "Legacy"
+msgstr "Застарілий"
+
+msgid "%1 (not detected)"
+msgstr "%1 (не виявлено)"
+
+msgid "C/MS synth driver:"
+msgstr "Драйвер синтезатора C/MS:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "Найповільніше місце: 3D на %1, близько %2% повної швидкості за повного навантаження."
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "Має допомогти відображення 3D на графічному процесорі хоста (Vulkan) — це параметр карти."
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2D-програми та програми DOS усе ж можуть працювати на повній швидкості."
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "Програми, що використовують SSE, можуть працювати приблизно на %1%. Решта мають триматися на 100%."
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "Найповільніше місце: процесор, близько %1% повної швидкості за повного навантаження."
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "Програми, які не навантажують машину повністю, усе ж можуть працювати на 100%."
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "Швидкість однієї зі встановлених 3D-карт не вимірювалася; її 3D не входить до оцінки."
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "Vulkan на цьому комп'ютері не запрацював; вважається, що 3D відображається на ЦП."
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "Із SoftFloat FPU швидкість нижча за цю оцінку."
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "Це оцінка за короткою перевіркою цього комп'ютера на %1."
+
+msgid "Processors before the 386 are not estimated."
+msgstr "Швидкість процесорів до 386 не оцінюється."
+
+msgid "This computer's speed could not be measured."
+msgstr "Не вдалося виміряти швидкість цього комп'ютера."
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "Стан: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "Наступний образ дискети у списку"
+
+msgid "Previous floppy image of the playlist"
+msgstr "Попередній образ дискети у списку"
+
+msgid "Next CD image of the playlist"
+msgstr "Наступний образ CD у списку"
+
+msgid "Previous CD image of the playlist"
+msgstr "Попередній образ CD у списку"
+
+msgid "Next removable disk image of the playlist"
+msgstr "Наступний образ знімного диска у списку"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "Попередній образ знімного диска у списку"
+
+msgid "Next MO image of the playlist"
+msgstr "Наступний образ MO у списку"
+
+msgid "Previous MO image of the playlist"
+msgstr "Попередній образ MO у списку"
+
+msgid "Next tape image of the playlist"
+msgstr "Наступний образ магнітної стрічки у списку"
+
+msgid "Previous tape image of the playlist"
+msgstr "Попередній образ магнітної стрічки у списку"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "Наступний образ MD DATA у списку"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "Попередній образ MD DATA у списку"
+
+msgid "Next cassette image of the playlist"
+msgstr "Наступний образ касети у списку"
+
+msgid "Previous cassette image of the playlist"
+msgstr "Попередній образ касети у списку"
+
+msgid "Next cartridge image of the playlist"
+msgstr "Наступний образ картриджа у списку"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "Попередній образ картриджа у списку"
+
+msgid "Status bar"
+msgstr "Рядок стану"
+
+msgid "Dynamic recompiler is active"
+msgstr "Динамічний рекомпілятор увімкнено"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Динамічний рекомпілятор вимкнено"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "Картриджі"
+
+msgid "PC Card slots"
+msgstr "Слоти PC Card"
+
+msgid "Board LEDs"
+msgstr "Світлодіоди плати"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "На цій платі %n слот PCI"
+msgstr[1] "На цій платі %n слоти PCI"
+msgstr[2] "На цій платі %n слотів PCI"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "%n з них вільний для карт USB (за даними останнього запуску машини)."
+msgstr[1] "%n з них вільні для карт USB (за даними останнього запуску машини)."
+msgstr[2] "%n з них вільно для карт USB (за даними останнього запуску машини)."
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Гц (хост виконає передискретизацію)"

@@ -1099,7 +1099,7 @@ QString
 VMManagerMain::machineCountString(QString states) const
 {
     const auto count = vm_model->rowCount(QModelIndex());
-    QString    text  = (count == 1) ? tr("1 machine") : tr("%1 machines").arg(count);
+    QString    text  = tr("%n machine(s)", "", count);
     if (!states.isEmpty())
         text.append(QString::fromUtf8("  ·  ")).append(states);
     return text;
@@ -1131,11 +1131,11 @@ VMManagerMain::modelDataChange()
     const int paused  = modelStats.value(VMManagerSystem::ProcessStatus::Paused);
     const int waiting = modelStats.value(VMManagerSystem::ProcessStatus::PausedWaiting) + modelStats.value(VMManagerSystem::ProcessStatus::RunningWaiting);
     if (running)
-        stats.append(dot(Workbench::running(), tr("%1 running").arg(running)));
+        stats.append(dot(Workbench::running(), tr("%n running", "", running)));
     if (paused)
-        stats.append(dot(Workbench::paused(), tr("%1 paused").arg(paused)));
+        stats.append(dot(Workbench::paused(), tr("%n paused", "", paused)));
     if (waiting)
-        stats.append(dot(Workbench::paused(), tr("%1 waiting").arg(waiting)));
+        stats.append(dot(Workbench::paused(), tr("%n waiting", "", waiting)));
     auto states = stats.join(QString::fromUtf8("  ·  "));
     emit updateStatusRight(machineCountString(states));
     rebuildChips();

@@ -455,34 +455,34 @@ msgid "Memory:"
 msgstr "メモリ:"
 
 msgid "Synchronize with host clock"
-msgstr ""
+msgstr "ホストの時計と同期する"
 
 msgid "Time zone:"
-msgstr ""
+msgstr "タイムゾーン:"
 
 msgid "Local"
-msgstr ""
+msgstr "ローカル"
 
 msgid "UTC"
-msgstr ""
+msgstr "UTC"
 
 msgid "Date:"
-msgstr ""
+msgstr "日付:"
 
 msgid "Match the host"
-msgstr ""
+msgstr "ホストに合わせる"
 
 msgid "Offset the year by:"
-msgstr ""
+msgstr "年をずらす:"
 
 msgid "(currently %1)"
-msgstr ""
+msgstr "(現在は%1)"
 
 msgid "Always use the year:"
-msgstr ""
+msgstr "常に次の年を使用:"
 
 msgid "Do not synchronize the date"
-msgstr ""
+msgstr "日付を同期しない"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
 msgstr "286および386プロセッサには486インタプリタを使用する"
@@ -497,7 +497,7 @@ msgid "Block linking on the dynamic recompiler"
 msgstr "動的再コンパイルでのブロックリンク"
 
 msgid "Debug registers on 486 and later processors"
-msgstr ""
+msgstr "486以降のプロセッサのデバッグレジスタ"
 
 msgid "CPU frame size"
 msgstr "CPUフレームサイズ"
@@ -530,7 +530,7 @@ msgid "IBM PS/55 Display Adapter Graphics"
 msgstr "IBM PS/55ディスプレイアダプターグラフィックス"
 
 msgid "PowerVR PCX1/PCX2 Graphics"
-msgstr ""
+msgstr "PowerVR PCX1/PCX2グラフィックス"
 
 msgid "SCSI:"
 msgstr "SCSI:"
@@ -542,13 +542,13 @@ msgid "Keyboard:"
 msgstr "キーボード:"
 
 msgid "Key repeat:"
-msgstr ""
+msgstr "キーリピート:"
 
 msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
-msgstr ""
+msgstr "キーを押し続けたときのリピートを、エミュレートするキーボードと同じようにエミュレーション時間に従って行うか、ホストのキーリピートに従って行うかを指定します。"
 
 msgid "Emulated keyboard"
-msgstr ""
+msgstr "エミュレートするキーボード"
 
 msgid "Keyboard"
 msgstr "キーボード"
@@ -704,10 +704,10 @@ msgid "Cassette"
 msgstr "カセット"
 
 msgid "Turbo IDE"
-msgstr ""
+msgstr "高速IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr ""
+msgstr "IDE転送モードの速度制限を解除します。ハードディスクとCD-ROMドライブのタイミングは引き続き適用されます。"
 
 msgid "Hard disks:"
 msgstr "ハード ディスク:"
@@ -1197,7 +1197,7 @@ msgid "Internal device"
 msgstr "内蔵デバイス"
 
 msgid "NEC PC-9872 mouse"
-msgstr ""
+msgstr "NEC PC-9872マウス"
 
 msgid "&File"
 msgstr "ファイル(&F)"
@@ -1248,7 +1248,7 @@ msgid "%1 Device Configuration"
 msgstr "%1 のデバイス設定"
 
 msgid "Advanced"
-msgstr ""
+msgstr "詳細設定"
 
 msgid "Compatibility"
 msgstr ""
@@ -1515,33 +1515,33 @@ msgid "Delete virtual machines to Recycle Bin"
 msgstr "仮想マシンをごみ箱へ移動"
 
 msgid "Discord"
-msgstr ""
+msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr ""
+msgstr "実行中のマシンをDiscordのステータスに表示する"
 
 msgid "Details shown:"
-msgstr ""
+msgstr "表示する詳細:"
 
 msgid "Machine name and hardware"
-msgstr ""
+msgstr "マシン名とハードウェア"
 
 msgid "Hardware only"
-msgstr ""
+msgstr "ハードウェアのみ"
 
 msgid "No details"
-msgstr ""
+msgstr "詳細なし"
 
 msgid "Using %1"
-msgstr ""
+msgstr "%1を使用中"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] ""
+msgstr[0] "%n台のマシンがアクティブ"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] ""
+msgstr[0] " (他%n件)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -3587,13 +3587,13 @@ msgid "Dark"
 msgstr "暗闇"
 
 msgid "Style:"
-msgstr ""
+msgstr "スタイル:"
 
 msgid "Windows Native"
-msgstr ""
+msgstr "Windowsネイティブ"
 
 msgid "Windows Classic"
-msgstr ""
+msgstr "Windowsクラシック"
 
 msgid "Force interpretation"
 msgstr "解釈を強制する"
@@ -3635,13 +3635,13 @@ msgid "System Default"
 msgstr "システム既定値"
 
 msgid "Resampler:"
-msgstr ""
+msgstr "リサンプラー:"
 
 msgid "fastest, lowest quality"
-msgstr ""
+msgstr "最速、最低品質"
 
 msgid "slowest, best quality"
-msgstr ""
+msgstr "最も低速、最高品質"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "画像またはフォルダ「%s」を開けません。"
@@ -3818,10 +3818,10 @@ msgid "Audio input sample rate:"
 msgstr "音声入力サンプリング周波数:"
 
 msgid "Rate the emulator mixes to the host output device."
-msgstr ""
+msgstr "エミュレータがホストの出力デバイス向けにミキシングするサンプルレートです。"
 
 msgid "Rate the host input capture device is opened at.\n\n44100 divides evenly by SB16/AWE32 rates of 44.1/22/11 kHz."
-msgstr ""
+msgstr "ホストの入力キャプチャデバイスを開くサンプルレートです。\n\n44100は、SB16/AWE32のレート44.1/22/11 kHzで割り切れます。"
 
 msgid "CGA lightpen"
 msgstr "CGA ライトペン"
@@ -3887,217 +3887,217 @@ msgid "Authentication is required to prepare PCI devices for passthrough to Beig
 msgstr ""
 
 msgid "Built-in"
-msgstr ""
+msgstr "内蔵"
 
 msgid "Advanced Search"
-msgstr ""
+msgstr "詳細検索"
 
 msgid "Name or alias"
-msgstr ""
+msgstr "名前または別名"
 
 msgid "Name:"
-msgstr ""
+msgstr "名前:"
 
 msgid "Chipset:"
-msgstr ""
+msgstr "チップセット:"
 
 msgid " MB"
-msgstr ""
+msgstr " MB"
 
 msgid "Any"
-msgstr ""
+msgstr "指定なし"
 
 msgid "Supports at least:"
-msgstr ""
+msgstr "対応容量（最低）:"
 
 msgid "Checked: must have. Filled: may have. Empty: must not have."
-msgstr ""
+msgstr "チェック: 必須。塗りつぶし: あってもなくてもよい。空欄: 不可。"
 
 msgid "ISA (8-bit)"
-msgstr ""
+msgstr "ISA (8ビット)"
 
 msgid "ISA (16-bit)"
-msgstr ""
+msgstr "ISA (16ビット)"
 
 msgid "MCA"
-msgstr ""
+msgstr "MCA"
 
 msgid "EISA"
-msgstr ""
+msgstr "EISA"
 
 msgid "VLB"
-msgstr ""
+msgstr "VLB"
 
 msgid "PCI"
-msgstr ""
+msgstr "PCI"
 
 msgid "AGP"
-msgstr ""
+msgstr "AGP"
 
 msgid "AC'97 (AMR/CNR)"
-msgstr ""
+msgstr "AC'97 (AMR/CNR)"
 
 msgid "PCMCIA"
-msgstr ""
+msgstr "PCMCIA"
 
 msgid "CardBus"
-msgstr ""
+msgstr "CardBus"
 
 msgid "USB"
-msgstr ""
+msgstr "USB"
 
 msgid "PS/2 ports"
-msgstr ""
+msgstr "PS/2ポート"
 
 msgid "C-BUS"
-msgstr ""
+msgstr "C-BUS"
 
 msgid "PCjr sidecar"
-msgstr ""
+msgstr "PCjrサイドカー"
 
 msgid "Mylex AT/32"
-msgstr ""
+msgstr "Mylex AT/32"
 
 msgid "OPTi local bus"
-msgstr ""
+msgstr "OPTiローカルバス"
 
 msgid "HP HIL"
-msgstr ""
+msgstr "HP HIL"
 
 msgid "On-board devices"
-msgstr ""
+msgstr "オンボードデバイス"
 
 msgid "Video"
-msgstr ""
+msgstr "ビデオ"
 
 msgid "IDE"
-msgstr ""
+msgstr "IDE"
 
 msgid "SCSI"
-msgstr ""
+msgstr "SCSI"
 
 msgid "MFM/RLL"
-msgstr ""
+msgstr "MFM/RLL"
 
 msgid "ESDI"
-msgstr ""
+msgstr "ESDI"
 
 msgid "XTA"
-msgstr ""
+msgstr "XTA"
 
 msgid "Power management and APIC"
-msgstr ""
+msgstr "電源管理とAPIC"
 
 msgid "APM"
 msgstr ""
 
 msgid "ACPI"
-msgstr ""
+msgstr "ACPI"
 
 msgid "APIC"
-msgstr ""
+msgstr "APIC"
 
 msgid "Internal devices"
-msgstr ""
+msgstr "内蔵デバイス"
 
 msgid "Sound:"
-msgstr ""
+msgstr "サウンド:"
 
 msgid "Network:"
-msgstr ""
+msgstr "ネットワーク:"
 
 msgid "Machine type"
-msgstr ""
+msgstr "マシンタイプ"
 
 msgid "Chipset"
-msgstr ""
+msgstr "チップセット"
 
 msgid "On-board video"
-msgstr ""
+msgstr "オンボードビデオ"
 
 msgid "On-board sound"
-msgstr ""
+msgstr "オンボードサウンド"
 
 msgid "On-board network"
-msgstr ""
+msgstr "オンボードネットワーク"
 
 msgid "On-board SCSI"
-msgstr ""
+msgstr "オンボードSCSI"
 
 msgid "Select"
-msgstr ""
+msgstr "選択"
 
 msgid "Machines found: %1"
-msgstr ""
+msgstr "見つかったマシン: %1"
 
 msgid "Loading the machine list..."
-msgstr ""
+msgstr "マシンの一覧を読み込んでいます..."
 
 msgid "Advanced Search..."
-msgstr ""
+msgstr "詳細検索..."
 
 msgid "Disabled"
-msgstr ""
+msgstr "無効"
 
 msgid "Unlimited capacity"
-msgstr ""
+msgstr "容量無制限"
 
 msgid "CD speed:"
-msgstr ""
+msgstr "CD速度:"
 
 msgid "DVD speed:"
-msgstr ""
+msgstr "DVD速度:"
 
 msgid "HD/BD speed:"
-msgstr ""
+msgstr "HD/BD速度:"
 
 msgid "Software-initiated poweroff device (IBM 5140)"
-msgstr ""
+msgstr "ソフトウェア制御の電源オフデバイス (IBM 5140)"
 
 msgid "Accurate"
-msgstr ""
+msgstr "正確"
 
 msgid "Accuracy"
-msgstr ""
+msgstr "精度"
 
 msgid "These settings are only needed by software that depends on very specific hardware behavior. They can greatly reduce performance."
-msgstr ""
+msgstr "これらの設定は、ハードウェアの非常に特殊な動作に依存するソフトウェアにのみ必要です。パフォーマンスが大幅に低下することがあります。"
 
 msgid "Track FPU instruction and data pointers"
-msgstr ""
+msgstr "FPUの命令ポインターとデータポインターを追跡する"
 
 msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
-msgstr ""
+msgstr "8088、8086、V20、V30を、サイクル精度のXTCEコアではなく、以前の86Boxコアで実行します。高速ですが、正確さは低下します。"
 
 msgid "Use the legacy 8088/8086/V20/V30 cores"
-msgstr ""
+msgstr "従来の8088/8086/V20/V30コアを使用する"
 
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
-msgstr ""
+msgstr "エミュレートするプログラマブルインターバルタイマー (PIT) の動作方法です。\n一部のソフトウェアは、正確なタイミングを得るためにこのカウンターを読み取ります。\n\n自動: 選択したマシンに推奨されるモードを使用します。\n正確: 実際のチップと同じようにクロックごとにカウンターを進めますが、低速です。\n速い: 必要なときだけカウンターを更新します。タイミングに敏感なソフトウェアは動作しなくなる可能性があります。"
 
 msgid "Translates guest code into host code in blocks instead of interpreting it one instruction at a time. Much faster, and required by the fastest processors."
-msgstr ""
+msgstr "ゲストのコードを1命令ずつ解釈実行する代わりに、ブロック単位でホストのコードに変換します。はるかに高速で、最速クラスのプロセッサでは必須です。"
 
 msgid "Runs these processors on the faster interpreter used for the 486 instead of their own, more accurate one. Has no effect while the dynamic recompiler is on."
-msgstr ""
+msgstr "これらのプロセッサを、専用のより正確なインタプリタではなく、486用の高速なインタプリタで実行します。動的再コンパイルが有効な場合は効果がありません。"
 
 msgid "Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the faster but less precise 64-bit approximation."
-msgstr ""
+msgstr "高速ながら精度の低い64ビット近似の代わりに、FPUの80ビット演算、丸め、例外を正確にエミュレートします。"
 
 msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, up to date in recompiled code. Some FPU exception handlers and diagnostics need them."
-msgstr ""
+msgstr "FNSTENVとFNSAVEで保存される、FPUの最後の命令ポインターとオペランドポインターを、再コンパイルされたコードでも最新の状態に保ちます。一部のFPU例外ハンドラーや診断プログラムに必要です。"
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
-msgstr ""
+msgstr "デバッグレジスタ (DR0～DR7) に設定したブレークポイントを、486以降のプロセッサで機能させます。デバッガーと、この機能に依存するソフトウェアにのみ必要です。"
 
 msgid "Invalid disk image header or unsupported sector size."
-msgstr ""
+msgstr "ディスクイメージのヘッダーが無効か、セクターサイズに対応していません。"
 
 msgid "&Use Host Floppy Drive"
 msgstr ""
 
 msgid "Tape type:"
-msgstr ""
+msgstr "テープの種類:"
 
 msgid "Audio backend:"
 msgstr ""
@@ -4142,13 +4142,13 @@ msgid "Sound card"
 msgstr ""
 
 msgid "Modem"
-msgstr ""
+msgstr "モデム"
 
 msgid "Network card"
 msgstr ""
 
 msgid "Serial card"
-msgstr ""
+msgstr "シリアルカード"
 
 msgid "USB card"
 msgstr ""
@@ -4157,10 +4157,10 @@ msgid "PCI bridge"
 msgstr ""
 
 msgid "Unknown"
-msgstr ""
+msgstr "不明"
 
 msgid "Port Forwarding…"
-msgstr ""
+msgstr "ポートフォワーディング…"
 
 msgid "SLiRP Port Forwarding (Adapter %1)"
 msgstr ""
@@ -4178,7 +4178,7 @@ msgid "Master"
 msgstr ""
 
 msgid "&Continue"
-msgstr ""
+msgstr "続行(&C)"
 
 msgid "Slang shaders"
 msgstr ""
@@ -4688,52 +4688,1382 @@ msgid "&Properties…"
 msgstr ""
 
 msgid "CD-ROM drive properties"
-msgstr ""
+msgstr "CD-ROMドライブのプロパティ"
 
 msgid "Floppy drive properties"
-msgstr ""
+msgstr "フロッピードライブのプロパティ"
 
 msgid "Hard disk properties"
-msgstr ""
+msgstr "ハードディスクのプロパティ"
 
 msgid "MD DATA drive properties"
-msgstr ""
+msgstr "MD DATAドライブのプロパティ"
 
 msgid "Magneto-optical drive properties"
-msgstr ""
+msgstr "光磁気ドライブのプロパティ"
 
 msgid "Removable disk drive properties"
-msgstr ""
+msgstr "取り外し可能なディスクドライブのプロパティ"
 
 msgid "Tape drive properties"
-msgstr ""
+msgstr "テープドライブのプロパティ"
 
 msgid "FDC %1"
-msgstr ""
+msgstr "FDC %1"
 
 msgid "Add a new CD-ROM drive"
-msgstr ""
+msgstr "新しいCD-ROMドライブを追加"
 
 msgid "Add a new MD DATA drive"
-msgstr ""
+msgstr "新しいMD DATAドライブを追加"
 
 msgid "Add a new floppy drive"
-msgstr ""
+msgstr "新しいフロッピードライブを追加"
 
 msgid "Add a new magneto-optical drive"
-msgstr ""
+msgstr "新しい光磁気ドライブを追加"
 
 msgid "Add a new removable disk drive"
-msgstr ""
+msgstr "新しい取り外し可能なディスクドライブを追加"
 
 msgid "Add a new tape drive"
-msgstr ""
+msgstr "新しいテープドライブを追加"
 
 msgid "No drives"
-msgstr ""
+msgstr "ドライブなし"
 
 msgid "No free channels"
-msgstr ""
+msgstr "空きチャンネルなし"
 
 msgid "Parallel port"
-msgstr ""
+msgstr "パラレルポート"
+
+msgid "Beige Guest Tools are off for this machine.\n\nTurn them on in Settings > Integration first, then install them."
+msgstr "このマシンではBeige Guest Toolsが無効になっています。\n\n先に［設定］>［統合］で有効にしてから、インストールしてください。"
+
+msgid "CD-ROM"
+msgstr "CD-ROM"
+
+msgid "Change shortcut"
+msgstr "ショートカットの変更"
+
+msgid "MD DATA"
+msgstr "MD DATA"
+
+msgid "No setting found"
+msgstr "該当する設定がありません"
+
+msgid "Show the Roland Sound Canvas panel when the synth starts"
+msgstr "シンセの起動時にRoland Sound Canvasパネルを表示する"
+
+msgid "Same as the VM Manager"
+msgstr "VMマネージャーと同じ"
+
+msgid "Shortcut"
+msgstr "ショートカット"
+
+msgid "Find a setting"
+msgstr "設定を検索"
+
+msgid "Add a video card"
+msgstr "ビデオカードを追加"
+
+msgid "Add a 3D or add-on card"
+msgstr "3Dカードまたはアドオンカードを追加"
+
+msgid "The USB keyboard is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBキーボードがUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "The USB mouse is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBマウスがUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "USB game controller %1 is not connected to a USB port: it stays unplugged until you connect it on the USB page."
+msgstr "USBゲームコントローラー%1がUSBポートに接続されていません。USBページで接続するまで、未接続のままになります。"
+
+msgid "USB cards"
+msgstr "USBカード"
+
+msgid "Add a USB card"
+msgstr "USBカードを追加"
+
+msgid "Add a memory card"
+msgstr "メモリカードを追加"
+
+msgid "Add a ROM card"
+msgstr "ROMカードを追加"
+
+msgid "This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen below."
+msgstr "このマザーボードにはUSBコントローラーが内蔵されています。カードを1枚追加するごとに、ポートが2つ増えます。各ポートに接続するデバイスは以下で選択します。"
+
+msgid "Each card has two ports; what is plugged into them is chosen below."
+msgstr "各カードにはポートが2つあります。接続するデバイスは以下で選択します。"
+
+msgid "What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page; host devices are connected from the USB menu while the machine runs."
+msgstr "マシンの起動時に各USBポートに接続されているデバイスです。USBキーボード、マウス、ゲームコントローラーは［入力デバイス］ページで選択します。ホストのデバイスは、マシンの実行中にUSBメニューから接続します。"
+
+msgid "USB ports"
+msgstr "USBポート"
+
+msgid "This machine has no USB controller: choose a motherboard with USB, or fit a USB card above."
+msgstr "このマシンにはUSBコントローラーがありません。USB対応のマザーボードを選択するか、上でUSBカードを装着してください。"
+
+msgid "Add a sound card"
+msgstr "サウンドカードを追加"
+
+msgid "Add a hard disk controller"
+msgstr "ハードディスクコントローラーを追加"
+
+msgid "Add a SCSI controller"
+msgstr "SCSIコントローラーを追加"
+
+msgid "Add a CD-ROM controller"
+msgstr "CD-ROMコントローラーを追加"
+
+msgid "All USB ports of the virtual machine are in use or assigned. Disconnect a device from the USB menu first, or free a port or add a USB hub in Settings > USB."
+msgstr "仮想マシンのUSBポートはすべて使用中または割り当て済みです。先にUSBメニューからデバイスを切断するか、［設定］>［USB］でポートを空けるか、USBハブを追加してください。"
+
+msgid "Add existing"
+msgstr "既存のマシンを追加"
+
+msgid "What do you want to add?"
+msgstr "何を追加しますか？"
+
+msgid "A machine's folder, with its disks and settings"
+msgstr "マシンのフォルダー（ディスクと設定を含む）"
+
+msgid "The folder with the machine's %1"
+msgstr "マシンの%1があるフォルダー"
+
+msgid "Only a configuration, for a new machine"
+msgstr "設定のみ（新しいマシン用）"
+
+msgid "Add an existing machine: choose its folder"
+msgstr "既存のマシンを追加: フォルダーを選択"
+
+msgid "Configuration"
+msgstr "設定"
+
+msgid "Paste the contents of the configuration file here, or load the file."
+msgstr "設定ファイルの内容をここに貼り付けるか、ファイルを読み込んでください。"
+
+msgid "Name and location"
+msgstr "名前と場所"
+
+msgid "Name the machine and choose where it is kept"
+msgstr "マシンの名前を入力し、保存場所を選択してください"
+
+msgid "Name the machine. Its folder gets this name."
+msgstr "マシンの名前を入力してください。フォルダーも同じ名前になります。"
+
+msgid "Location:"
+msgstr "場所:"
+
+msgid "Please enter a name"
+msgstr "名前を入力してください"
+
+msgid "The name cannot contain certain characters"
+msgstr "名前に使用できない文字が含まれています"
+
+msgid "There is a machine with this name already"
+msgstr "同じ名前のマシンがすでにあります"
+
+msgid "Please choose a folder for the machine"
+msgstr "マシンのフォルダーを選択してください"
+
+msgid "The machine gets a folder of its own in the one above"
+msgstr "上記のフォルダー内に、マシン専用のフォルダーが作成されます"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "The settings of the new machine open next, to choose its hardware."
+msgstr "次に新しいマシンの設定が開き、ハードウェアを選択できます。"
+
+msgid "Overview"
+msgstr "概要"
+
+msgid "Hardware"
+msgstr "ハードウェア"
+
+msgid "Notes"
+msgstr "メモ"
+
+msgid "Log"
+msgstr "ログ"
+
+msgid "Notes about this machine: what it is for, what is installed, what to remember…"
+msgstr "このマシンに関するメモ: 用途、インストール済みのソフト、覚えておきたいことなど…"
+
+msgid "Nothing yet: starts, stops and status changes of this machine show here while the manager runs."
+msgstr "まだ何もありません。マネージャーの実行中、このマシンの起動、停止、状態の変化がここに表示されます。"
+
+msgid "Reset"
+msgstr "リセット"
+
+msgid "Shut down"
+msgstr "シャットダウン"
+
+msgid "More actions"
+msgstr "その他の操作"
+
+msgid "Drives"
+msgstr "ドライブ"
+
+msgid "Components"
+msgstr "構成部品"
+
+msgid "Slots"
+msgstr "スロット"
+
+msgid "No machines yet"
+msgstr "マシンはまだありません"
+
+msgid "Create one with New machine, or put machine folders in %1"
+msgstr "［新しいマシン］で作成するか、マシンのフォルダーを%1に置いてください"
+
+msgid "%1, since %2"
+msgstr "%1（%2から）"
+
+msgid "Never"
+msgstr "なし"
+
+msgid "Uptime"
+msgstr "稼働時間"
+
+msgid "Last run"
+msgstr "前回の実行"
+
+msgid "Memory"
+msgstr "メモリ"
+
+msgid "MIDI: %1"
+msgstr "MIDI: %1"
+
+msgid "CD/DVD drive"
+msgstr "CD/DVDドライブ"
+
+msgid "Floppy drive %1:"
+msgstr "フロッピードライブ%1:"
+
+msgid "Floppy drive"
+msgstr "フロッピードライブ"
+
+msgid "Removable disk"
+msgstr "取り外し可能なディスク"
+
+msgid "MO drive"
+msgstr "光磁気ドライブ"
+
+msgid "Tape drive"
+msgstr "テープドライブ"
+
+msgid "MD DATA drive"
+msgstr "MD DATAドライブ"
+
+msgid "Chipset: %1"
+msgstr "チップセット: %1"
+
+msgid "Super I/O"
+msgstr "スーパーI/O"
+
+msgid "Monitoring"
+msgstr "ハードウェア監視"
+
+msgid "Video capture"
+msgstr "ビデオキャプチャ"
+
+msgid "MIDI out"
+msgstr "MIDI出力"
+
+msgid "%1 in all"
+msgstr "合計%1"
+
+msgid "Floppy"
+msgstr "フロッピー"
+
+msgid "Bridge"
+msgstr "ブリッジ"
+
+msgid "Card"
+msgstr "カード"
+
+msgid "I/O"
+msgstr "I/O"
+
+msgid "Empty"
+msgstr "空き"
+
+msgid "Off: a video card is fitted"
+msgstr "無効: ビデオカード装着済み"
+
+msgid "Off: a sound card is fitted"
+msgstr "無効: サウンドカード装着済み"
+
+msgid "Off: a network card is fitted"
+msgstr "無効: ネットワークカード装着済み"
+
+msgid "The board changed since the machine last ran: start it once to see which slot each card is in."
+msgstr "前回の実行後にマザーボードが変更されました。各カードのスロットを確認するには、マシンを一度起動してください。"
+
+msgid "Start the machine once to see which slot each card is in."
+msgstr "各カードのスロットを確認するには、マシンを一度起動してください。"
+
+msgid "As of the machine's last start, %1."
+msgstr "マシンの前回起動時（%1）の情報です。"
+
+msgid "Starting"
+msgstr "起動中"
+
+msgid "Powered off"
+msgstr "電源オフ"
+
+msgid "Process ID %1"
+msgstr "プロセスID %1"
+
+msgid "Resume"
+msgstr "再開"
+
+msgid "Show window"
+msgstr "ウィンドウを表示"
+
+msgid "Active"
+msgstr "アクティブ"
+
+msgid "&Add existing…"
+msgstr "既存のマシンを追加(&A)…"
+
+msgid "Show &window"
+msgstr "ウィンドウを表示(&W)"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "Show every machine"
+msgstr "すべてのマシンを表示"
+
+msgid "Show only machines with this processor family"
+msgstr "このプロセッサファミリーのマシンのみを表示"
+
+msgid "There is no %1 in %2: that folder is not a machine."
+msgstr "%2に%1がありません。このフォルダーはマシンではありません。"
+
+msgid "That machine is already in the list."
+msgstr "そのマシンはすでに一覧にあります。"
+
+msgid "The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is."
+msgstr "マシンは次のマシンフォルダーにコピーされます:\n%1\n\n元のマシンは現在の場所に残ります。"
+
+msgid "The machine could not be copied."
+msgstr "マシンをコピーできませんでした。"
+
+msgid "Search machines, CPUs, cards…"
+msgstr "マシン、CPU、カードを検索…"
+
+msgid "%1 beside %2"
+msgstr "%1（%2と同じ場所）"
+
+msgid "&Machine"
+msgstr "マシン(&M)"
+
+msgid "Add a machine folder from elsewhere"
+msgstr "別の場所にあるマシンフォルダーを追加"
+
+msgid "Search (Ctrl+F)"
+msgstr "検索 (Ctrl+F)"
+
+msgid "Host CPU %1%"
+msgstr "ホストCPU %1%"
+
+msgid "Settings opened"
+msgstr "設定を開きました"
+
+msgid "Machine started"
+msgstr "マシンを起動しました"
+
+msgid "The process ended with exit code %1"
+msgstr "プロセスが終了コード%1で終了しました"
+
+msgid "3D"
+msgstr "3D"
+
+msgid "PC Card"
+msgstr "PCカード"
+
+msgid "Unknown machine"
+msgstr "不明なマシン"
+
+msgid "Unknown CPU"
+msgstr "不明なCPU"
+
+msgid "Screenshot taken"
+msgstr "スクリーンショットを撮りました"
+
+msgid "Waiting for the screen…"
+msgstr "画面を待っています…"
+
+msgid "Live · %1"
+msgstr "ライブ · %1"
+
+msgid "Live"
+msgstr "ライブ"
+
+msgid "To get started, <a href=\"#newmachine\">create a new machine</a> or <a href=\"#addexisting\">add an existing one</a>."
+msgstr "まず、<a href=\"#newmachine\">新しいマシンを作成</a>するか、<a href=\"#addexisting\">既存のマシンを追加</a>してください。"
+
+msgid "Use a custom icon:"
+msgstr "カスタムアイコンを使用する:"
+
+msgid "Images"
+msgstr "画像"
+
+msgid "Could not open the icon file."
+msgstr "アイコンファイルを開けませんでした。"
+
+msgid "%1s"
+msgstr "%1秒"
+
+msgid "%1m"
+msgstr "%1分"
+
+msgid "%1h %2m"
+msgstr "%1時間%2分"
+
+msgid "%1d %2h"
+msgstr "%1日%2時間"
+
+msgid "Never run"
+msgstr "未実行"
+
+msgid "Today, %1"
+msgstr "今日 %1"
+
+msgid "Yesterday"
+msgstr "昨日"
+
+msgid "Pausing"
+msgstr "一時停止"
+
+msgid "Confirmations"
+msgstr "確認"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Startup"
+msgstr "起動"
+
+msgid "When unchecked, Beige starts the emulated machine directly instead of opening the VM Manager. Takes effect the next time Beige is started."
+msgstr "オフにすると、BeigeはVMマネージャーを開かずに、エミュレートするマシンを直接起動します。次回のBeige起動時に有効になります。"
+
+msgid "Use the VM Manager"
+msgstr "VMマネージャーを使用する"
+
+msgid "Keep multimedia keys from the host"
+msgstr "マルチメディアキーをホストに渡さない"
+
+msgid "Change…"
+msgstr "変更…"
+
+msgid "Machines folder:"
+msgstr "マシンフォルダー:"
+
+msgid "Use the classic VM Manager design (takes effect at the next start)"
+msgstr "従来のVMマネージャーのデザインを使用する（次回起動時に有効）"
+
+msgid "The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started."
+msgstr "Workbenchデザイン導入前のVMマネージャーの外観です。次回のVMマネージャー起動時に有効になります。"
+
+msgid "Test again"
+msgstr "再テスト"
+
+msgid "Measure this computer's speed again (about two seconds)"
+msgstr "このコンピューターの速度を再測定します（約2秒）"
+
+msgid "Estimated speed: should keep 100%"
+msgstr "推定速度: 100%を維持できる見込み"
+
+msgid "Estimated speed: may drop below 100%"
+msgstr "推定速度: 100%を下回る可能性あり"
+
+msgid "Estimated speed: unlikely to keep 100%"
+msgstr "推定速度: 100%の維持は困難"
+
+msgid "Estimated speed: testing this computer..."
+msgstr "推定速度: このコンピューターをテスト中..."
+
+msgid "Estimated speed: the test failed"
+msgstr "推定速度: テストに失敗しました"
+
+msgid "Estimated speed: no estimate"
+msgstr "推定速度: 推定値なし"
+
+msgid "Computer"
+msgstr "コンピューター"
+
+msgid "Connections"
+msgstr "接続"
+
+msgid "Other cards"
+msgstr "その他のカード"
+
+msgid "Modems"
+msgstr "モデム"
+
+msgid "Integration"
+msgstr "統合"
+
+msgid "Onboard"
+msgstr "オンボード"
+
+msgid "%n machine(s)"
+msgid_plural "%n machines"
+msgstr[0] "%n台のマシン"
+
+msgid "%n processor(s)"
+msgid_plural "%n processors"
+msgstr[0] "%n個のプロセッサ"
+
+msgid "%n card(s) fitted"
+msgid_plural "%n cards fitted"
+msgstr[0] "%n枚のカードを装着済み"
+
+msgid "%n day(s) ago"
+msgid_plural "%n days ago"
+msgstr[0] "%n日前"
+
+msgid "%n more fit"
+msgid_plural "%n more fit"
+msgstr[0] "あと%n枚装着可能"
+
+msgid "INT%1 (IRQ %2)"
+msgstr "INT%1 (IRQ %2)"
+
+msgid "This file is for \"%1\"."
+msgstr "このファイルは「%1」用です。"
+
+msgid "This file is not for \"%1\"."
+msgstr "このファイルは「%1」用ではありません。"
+
+msgid "PnP assigned"
+msgstr "PnPによる割り当て"
+
+msgid "Not applicable (PnP off)"
+msgstr "対象外（PnPオフ）"
+
+msgid "Not applicable (machine group)"
+msgstr "対象外（マシングループ）"
+
+msgid "&Key Generator..."
+msgstr "キージェネレーター(&K)..."
+
+msgid "Program the board's U9 chip and Abyss key for a serial number and country"
+msgstr "ボードのU9チップとAbyssキーに、シリアル番号と国を書き込みます"
+
+msgid "TouchMaster keys:"
+msgstr "TouchMasterキー:"
+
+msgid "&Properties"
+msgstr "プロパティ(&P)"
+
+msgid "&Add…"
+msgstr "追加(&A)…"
+
+msgid "&Add"
+msgstr "追加(&A)"
+
+msgid "Sparse"
+msgstr "スパース"
+
+msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
+msgstr "イメージを即座に作成します。ディスク容量はデータが書き込まれた分だけ使用されます。スパースファイルに対応したファイルシステムが必要です。"
+
+msgid "Preallocated"
+msgstr "事前割り当て"
+
+msgid "Reserve all of the disk space now without writing it. Where the file system cannot, the image is written with zeros."
+msgstr "書き込みを行わずに、すべてのディスク容量を今すぐ確保します。ファイルシステムが対応していない場合は、イメージ全体にゼロが書き込まれます。"
+
+msgid "Write the whole image with zeros."
+msgstr "イメージ全体にゼロを書き込みます。"
+
+msgid "QCOW2 image (.qcow2)"
+msgstr "QCOW2イメージ (.qcow2)"
+
+msgid "Differencing QCOW2 image (.qcow2)"
+msgstr "QCOW2イメージ (差分) (.qcow2)"
+
+msgid "QCOW2 image"
+msgstr "QCOW2イメージ"
+
+msgid "Differencing QCOW2 image"
+msgstr "QCOW2イメージ (差分)"
+
+msgid "This image does not store its geometry, so the cylinders, heads and sectors above are a guess from its size. If the disk does not start, enter the values it was made with."
+msgstr "このイメージにはジオメトリが保存されていないため、上記のシリンダー、ヘッド、セクターの値はサイズからの推定値です。ディスクが起動しない場合は、作成時の値を入力してください。"
+
+msgid "Allocation:"
+msgstr "割り当て:"
+
+msgid "Cluster size:"
+msgstr "クラスターサイズ:"
+
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+msgid "Parent image not found"
+msgstr "親イメージが見つかりません"
+
+msgid "The parent image of this QCOW2 image was not found:\n%1\n\nDo you want to locate it?"
+msgstr "このQCOW2イメージの親イメージが見つかりませんでした:\n%1\n\n場所を指定しますか？"
+
+msgid "Select the parent image"
+msgstr "親イメージの選択"
+
+msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
+msgstr "差分QCOW2イメージには、QCOW2、VHDまたはRawの親イメージが必要です。"
+
+msgid "Could not change the parent image."
+msgstr "親イメージを変更できませんでした。"
+
+msgid "Detected block device: %1\nSize: %2 MB\nGeometry (CHS): %3, %4, %5"
+msgstr "検出されたブロックデバイス: %1\nサイズ: %2 MB\nジオメトリ (CHS): %3, %4, %5"
+
+msgid "QCOW2, VHD and raw images"
+msgstr "QCOW2、VHD、Rawイメージ"
+
+msgid "Unsupported parent image"
+msgstr "対応していない親イメージ"
+
+msgid "Failed to read the parent image."
+msgstr "親イメージの読み取りに失敗しました。"
+
+msgid "The parent image of this disk image cannot be read."
+msgstr "このディスクイメージの親イメージを読み取れません。"
+
+msgid "256-byte sector images are only offered on PC-98 machines"
+msgstr "256バイトセクターのイメージは、PC-98マシンでのみ選択できます"
+
+msgid "PC-9801-27 uses 256-byte sectors for SASI hard disks"
+msgstr "PC-9801-27は、SASIハードディスクに256バイトセクターを使用します"
+
+msgid "Image creation on this interface uses 512-byte sectors"
+msgstr "このインターフェースでは、イメージの作成に512バイトセクターを使用します"
+
+msgid "Sector size:"
+msgstr "セクターサイズ:"
+
+msgid "Sector size in bytes"
+msgstr "セクターサイズ（バイト単位）"
+
+msgid " (%1 MB, CHS: %2, %3, %4)"
+msgstr " (%1 MB, CHS: %2, %3, %4)"
+
+msgid "%1 (Onboard)"
+msgstr "%1 (オンボード)"
+
+msgid "Onboard %1"
+msgstr "オンボード %1"
+
+msgid "%1: no free channels"
+msgstr "%1: 空きチャンネルなし"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: チャンネル%2を使用中"
+
+msgid "Onboard controller"
+msgstr "オンボードコントローラー"
+
+msgid "No controller"
+msgstr "コントローラーなし"
+
+msgid "Triggers (combined)"
+msgstr "トリガー（結合）"
+
+msgid "GamePad model"
+msgstr "GamePadのモデル"
+
+msgid "Slots 3 and 4 are chained behind slots 1 and 2. A GamePad-I cannot host a chained controller."
+msgstr "スロット3と4は、スロット1と2の後ろに連結されます。GamePad-Iにはコントローラーを連結できません。"
+
+msgid "Processors:"
+msgstr "プロセッサ:"
+
+msgid "Removable disk type:"
+msgstr "取り外し可能なディスクの種類:"
+
+msgid "MO type:"
+msgstr "MOの種類:"
+
+msgid "EGA and VGA cards"
+msgstr "EGAおよびVGAカード"
+
+msgid "&New core (recommended)"
+msgstr "新しいコア（推奨）(&N)"
+
+msgid "&Old core"
+msgstr "古いコア(&O)"
+
+msgid "A change takes effect at the next hard reset. Cards that have not been moved to the new core yet always use the old one."
+msgstr "変更は次回のハードリセット時に有効になります。新しいコアにまだ移行していないカードは、常に古いコアを使用します。"
+
+msgid "The %1 environment variable is set: the old core is used whatever is chosen here."
+msgstr "環境変数%1が設定されています。ここでの選択にかかわらず、古いコアが使用されます。"
+
+msgid "The %1 environment variable is set: the new core is used whatever is chosen here."
+msgstr "環境変数%1が設定されています。ここでの選択にかかわらず、新しいコアが使用されます。"
+
+msgid "The status bar's piano icon shows the panel at any time."
+msgstr "ステータスバーのピアノのアイコンから、いつでもパネルを表示できます。"
+
+msgid "Clear"
+msgstr "クリア"
+
+msgid "Icon order"
+msgstr "アイコンの順序"
+
+msgid "The order of the icons at the bottom left of the window, top to bottom here being left to right there. Drag a group or use the buttons to move it."
+msgstr "ウィンドウの左下に並ぶアイコンの順序です。ここでの上から下が、ウィンドウでは左から右になります。グループをドラッグするか、ボタンを使って移動します。"
+
+msgid "Move &up"
+msgstr "上へ移動(&U)"
+
+msgid "Move &down"
+msgstr "下へ移動(&D)"
+
+msgid "De&fault order"
+msgstr "既定の順序(&F)"
+
+msgid "IDE Conflict"
+msgstr "IDEの競合"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr "次のIDEコントローラーは、他のデバイスがすでに使用しているチャンネルを必要とするため、動作しません:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "それでも設定を保存しますか？"
+
+msgid "BT601 (NTSC/PAL)"
+msgstr "BT601 (NTSC/PAL)"
+
+msgid "BT709 (HDTV)"
+msgstr "BT709 (HDTV)"
+
+msgid "Video #3:"
+msgstr "ビデオカード3:"
+
+msgid "Video #4:"
+msgstr "ビデオカード4:"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98ウィンドウアクセラレータボード"
+
+msgid "unlimited read"
+msgstr "読み取り速度無制限"
+
+msgid "read"
+msgstr "読み取り"
+
+msgid "%1x read"
+msgstr "%1倍速読み取り"
+
+msgid "Model: %1"
+msgstr "モデル: %1"
+
+msgid "Media"
+msgstr "メディア"
+
+msgid "Data file: %1"
+msgstr "データファイル: %1"
+
+msgid "Parent: %1"
+msgstr "親: %1"
+
+msgid "Host disk"
+msgstr "ホストディスク"
+
+msgid "%1 RPM"
+msgstr "%1 RPM"
+
+msgid "File path: %1"
+msgstr "ファイルパス: %1"
+
+msgid "Speed: %1"
+msgstr "速度: %1"
+
+msgid "Image format: %1"
+msgstr "イメージ形式: %1"
+
+msgid "Size"
+msgstr "サイズ"
+
+msgid "Safe writes (QCOW2): order every write on the host disk; slower"
+msgstr "安全な書き込み (QCOW2): ホストディスクへの書き込み順序をすべて保証（低速）"
+
+msgid "Keeps the image consistent if the host crashes or loses power, and makes the guest's cache flushes wait until its data is on the host disk."
+msgstr "ホストのクラッシュや停電が起きてもイメージの整合性を保ちます。ゲストのキャッシュフラッシュは、データがホストディスクに書き込まれるまで待機します。"
+
+msgid "&Add new…"
+msgstr "新規追加(&A)…"
+
+msgid "Add &existing…"
+msgstr "既存のイメージを追加(&E)…"
+
+msgid "GamePad configuration"
+msgstr "GamePadの設定"
+
+msgid "GamePad-I in slot %1 cannot host a chained controller. The controller in slot %2 will not be available."
+msgstr "スロット%1のGamePad-Iにはコントローラーを連結できません。スロット%2のコントローラーは使用できなくなります。"
+
+msgid "CPUs on the same Host CPU Core (Slow)"
+msgstr "すべてのCPUを同じホストCPUコアで実行（低速）"
+
+msgid "Separate threads, in turns"
+msgstr "個別のスレッドで交互に実行"
+
+msgid "At the same time, barrier every period"
+msgstr "同時に実行し、周期ごとに同期"
+
+msgid "CPUs on Multiple Host Cores (80µs - Fast)"
+msgstr "CPUを複数のホストコアで実行（80µs - 高速）"
+
+msgid "CPUs on Multiple Host Cores (160µs - Faster)"
+msgstr "CPUを複数のホストコアで実行（160µs - より高速）"
+
+msgid " per hour"
+msgstr " 回/時"
+
+msgid "Underclocked"
+msgstr "アンダークロック"
+
+msgid "Overclocked"
+msgstr "オーバークロック"
+
+msgid "Engineering Sample"
+msgstr "エンジニアリングサンプル"
+
+msgid "Custom BIOS:"
+msgstr "カスタムBIOS:"
+
+msgid "None (the board's own BIOS)"
+msgstr "なし（マザーボード本来のBIOS）"
+
+msgid "A BIOS image file used instead of the board's own at the next hard reset. The ROM set is not changed."
+msgstr "次回のハードリセット時から、マザーボード本来のBIOSの代わりに使用されるBIOSイメージファイルです。ROMセットは変更されません。"
+
+msgid "Browse..."
+msgstr "参照..."
+
+msgid "Choose a BIOS image"
+msgstr "BIOSイメージの選択"
+
+msgid "BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"
+msgstr "BIOSイメージ (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;すべてのファイル (*)"
+
+msgid "%1 (default); %2 selectable in Configure"
+msgstr "%1（既定値）。［設定］で%2も選択できます"
+
+msgid "Custom file %1 (the board's own: %2)"
+msgstr "カスタムファイル %1（マザーボード本来のBIOS: %2）"
+
+msgid "The file cannot be read: the board's own BIOS will be used."
+msgstr "ファイルを読み取れません。マザーボード本来のBIOSが使用されます。"
+
+msgid "The file must hold 1 byte to 1 MB: the board's own BIOS will be used."
+msgstr "ファイルのサイズは1バイト～1 MBである必要があります。マザーボード本来のBIOSが使用されます。"
+
+msgid "%1. The board's BIOS size is not known."
+msgstr "%1。マザーボードのBIOSサイズは不明です。"
+
+msgid "%1, the size of the board's BIOS."
+msgstr "%1。マザーボードのBIOSと同じサイズです。"
+
+msgid "%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. This may not be a BIOS for this board."
+msgstr "%1。マザーボードのBIOS（%2）より小さいため、BIOS領域を埋めるように繰り返されます。このマザーボード用のBIOSではない可能性があります。"
+
+msgid "%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. This may not be a BIOS for this board."
+msgstr "%1。マザーボードのBIOS（%2）より大きいため、BIOS領域が%3に拡張されます。このマザーボード用のBIOSではない可能性があります。"
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "チップセットによって報告されます。メモリの内容は変更されません。"
+
+msgid "Correctable error rate:"
+msgstr "訂正可能なエラーの発生率:"
+
+msgid "BIOS:"
+msgstr "BIOS:"
+
+msgid "Boards with more than one processor socket can run two or more Intel Pentium, Pentium MMX or P6-family processors, up to the board's count. More processors need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one."
+msgstr "複数のプロセッサソケットを持つマザーボードでは、ソケット数を上限として、Intel Pentium、Pentium MMX、P6ファミリーのプロセッサを2個以上動作させることができます。複数のプロセッサには動的再コンパイルが必要です。1つのホストコアで実行する場合、各プロセッサの速度は1個のときの約1/Nになります。"
+
+msgid "Processor threads:"
+msgstr "プロセッサのスレッド:"
+
+msgid "How the processors run on the host. Same host core: they take turns on one core (the most tested, and runs repeat exactly). Multiple host cores: all run at once, each on a host core of its own, much faster; one may run up to 80 µs or 160 µs ahead of the others before it waits. 160 µs is the fastest, 80 µs keeps the processors' clocks closer."
+msgstr "ホスト上でのプロセッサの実行方法です。同じホストコア: 1つのコアで交互に実行します（最も検証されており、実行結果が正確に再現されます）。複数のホストコア: すべてのプロセッサが、それぞれ専用のホストコアで同時に動作します。はるかに高速ですが、他のプロセッサより最大80 µsまたは160 µs先行してから待機することがあります。160 µsが最も高速で、80 µsではプロセッサ間のクロックのずれが小さくなります。"
+
+msgid "Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a reset, unless the operating system works around it"
+msgstr "Pentiumのエラッタ81: レジスタオペランドを指定したLOCK CMPXCHG8Bを実行すると、オペレーティングシステムが回避策をとらない限り、リセットするまでマシンがハングします"
+
+msgid "Pentium F00F erratum"
+msgstr "PentiumのF00Fエラッタ"
+
+msgid "The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at C0000000h; programs use it beside or instead of a 387"
+msgstr "386DXの隣のソケットに装着するWeitek製浮動小数点コプロセッサです。C0000000hにメモリマップされ、プログラムは387と併用するか、387の代わりに使用します"
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167コプロセッサ"
+
+msgid "Time && Date"
+msgstr "時刻と日付"
+
+msgid "Line: dials out to %1:%2"
+msgstr "回線: %1:%2に発信"
+
+msgid "Line: dials out to the TCP/IP host the guest dials as its number"
+msgstr "回線: ゲストが番号としてダイヤルしたTCP/IPホストに発信"
+
+msgid "Line: telephone network (Beige ISP) at %1"
+msgstr "回線: 電話網 (Beige ISP)、%1"
+
+msgid "number %1"
+msgstr "番号 %1"
+
+msgid "the exchange gives the number"
+msgstr "番号は交換機が割り当て"
+
+msgid "Line: not connected"
+msgstr "回線: 未接続"
+
+msgid "reports %1 bps"
+msgstr "%1 bpsと報告"
+
+msgid "speaker on"
+msgstr "スピーカーオン"
+
+msgid "speaker off"
+msgstr "スピーカーオフ"
+
+msgid "Modems on COM ports (external modems)"
+msgstr "COMポートのモデム（外付けモデム）"
+
+msgid "COM%1:"
+msgstr "COM%1:"
+
+msgid "Internal modem (ISA card)"
+msgstr "内蔵モデム（ISAカード）"
+
+msgid "Now"
+msgstr "現在の状態"
+
+msgid "None (COM%1 is turned off in Ports)"
+msgstr "なし（COM%1は［ポート］で無効）"
+
+msgid "%1 (another device, chosen in Ports)"
+msgstr "%1（［ポート］で選択した別のデバイス）"
+
+msgid "on hook"
+msgstr "オンフック"
+
+msgid "dialling, ringing or training"
+msgstr "ダイヤル中、呼び出し中またはトレーニング中"
+
+msgid "online (carrier up)"
+msgstr "オンライン（キャリアあり）"
+
+msgid "in a voice call"
+msgstr "音声通話中"
+
+msgid "the handset's call"
+msgstr "受話器で通話中"
+
+msgid "unknown"
+msgstr "不明"
+
+msgid "line to %1:%2"
+msgstr "%1:%2への回線"
+
+msgid "line to any TCP/IP host dialled"
+msgstr "ダイヤルした任意のTCP/IPホストへの回線"
+
+msgid "telephone network, number %1"
+msgstr "電話網、番号 %1"
+
+msgid "telephone network, not registered (is Beige ISP running at %1?)"
+msgstr "電話網、未登録（%1でBeige ISPが動作していますか？）"
+
+msgid "no line"
+msgstr "回線なし"
+
+msgid "No modem is running (the machine is off, or has none)."
+msgstr "動作中のモデムはありません（マシンの電源がオフか、モデムがありません）。"
+
+msgid "Custom /24 subnet for this SLiRP adapter, only the first three octets are specified here. Leave empty for the default."
+msgstr "このSLiRPアダプター用のカスタム/24サブネットです。最初の3オクテットのみを指定します。空欄にすると既定値が使用されます。"
+
+msgid "When \"None\" is selected, the network card will not be used."
+msgstr "「なし」を選択すると、ネットワークカードは使用されません。"
+
+msgid "Select TFTP folder"
+msgstr "TFTPフォルダーの選択"
+
+msgid "Select boot file"
+msgstr "ブートファイルの選択"
+
+msgid "Loopback (127.0.0.0/8), class D/E (224.0.0.0/3), and this network (0.0.0.0/24) prefixes are not permitted."
+msgstr "ループバック (127.0.0.0/8)、クラスD/E (224.0.0.0/3)、およびこのネットワーク (0.0.0.0/24) のプレフィックスは使用できません。"
+
+msgid "This prefix is outside the private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).  Internet access may be impaired."
+msgstr "このプレフィックスはプライベートアドレスの範囲 (10.0.0.0/8、172.16.0.0/12、192.168.0.0/16) の外にあります。インターネットへのアクセスに支障が出る可能性があります。"
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "IPv4とARPを802.3 LLC/SNAPとして受信する"
+
+msgid "Subnet:"
+msgstr "サブネット:"
+
+msgid "TFTP folder:"
+msgstr "TFTPフォルダー:"
+
+msgid "Boot file:"
+msgstr "ブートファイル:"
+
+msgid "Card %1:"
+msgstr "カード%1:"
+
+msgid "Devices"
+msgstr "デバイス"
+
+msgid "Memory expansion cards"
+msgstr "メモリ拡張カード"
+
+msgid "ROM cards"
+msgstr "ROMカード"
+
+msgid "Video capture card:"
+msgstr "ビデオキャプチャカード:"
+
+msgid "Beige Guest Tools: the guest's pointer follows the host's without capturing it, the clipboard and files are shared, and files can be dragged in and out. Install the agent in the guest with Tools > Install Beige Guest Tools."
+msgstr "Beige Guest Tools: マウスをキャプチャしなくてもゲストのポインターがホストのポインターに追従し、クリップボードとファイルが共有され、ファイルをドラッグして出し入れできます。［ツール］>［Beige Guest Toolsのインストール］で、ゲストにエージェントをインストールしてください。"
+
+msgid "Arcade IO"
+msgstr "アーケードI/O"
+
+msgid "Capture"
+msgstr "キャプチャ"
+
+msgid "Group"
+msgstr "グループ"
+
+msgid "Location"
+msgstr "場所"
+
+msgid "Name"
+msgstr "名前"
+
+msgid "ROM images"
+msgstr "ROMイメージ"
+
+msgid "Up to four cards; how many PCI slots this board has free is known once it has run."
+msgstr "最大4枚。このマザーボードの空きPCIスロット数は、一度実行すると分かります。"
+
+msgid "A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one."
+msgstr "USBコントローラーカードはPCIカードですが、このマシンにはPCIスロットがありません。装着するには、［マシン］ページでPCIスロットのあるマシンを選択してください。"
+
+msgid "This build has no USB passthrough, so devices on the host cannot be connected."
+msgstr "このビルドはUSBパススルーに対応していないため、ホストのデバイスを接続できません。"
+
+msgid "The USB 1.1 card (UHCI) takes full- and low-speed devices; the USB 2.0 card (EHCI with a UHCI companion) takes any. Both have two ports. Host USB devices are connected from the USB menu; a device connected to the virtual machine is disconnected from the host."
+msgstr "USB 1.1カード (UHCI) はフルスピードとロースピードのデバイスに、USB 2.0カード（EHCIとUHCIコンパニオン）はすべてのデバイスに対応します。どちらもポートは2つです。ホストのUSBデバイスはUSBメニューから接続します。仮想マシンに接続したデバイスは、ホストから切断されます。"
+
+msgid "A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot."
+msgstr "ビデオキャプチャカードはPCIまたは16ビットISAカードですが、このマシンにはどちらのスロットもありません。"
+
+msgid "A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file."
+msgstr "Hauppauge WinTVやATI TV Wonderなどのボードに搭載されている、Brooktree Bt848/849またはConexant Fusion 878A TVキャプチャチップです（チューナーなし）。［設定］で、ビデオ入力に表示する内容（カラーバーまたはRaw YUYVファイル）を選択します。"
+
+msgid "funworld Photo Play / I.G.O. I/O card (8255): six coins, four notes and the two door buttons. Configure sets its I/O address."
+msgstr "funworld Photo Play / I.G.O. I/Oカード (8255): コイン6種、紙幣4種、ドアボタン2つ。［設定］でI/Oアドレスを設定します。"
+
+msgid "Merit Megatouch XL I/O board (CRT-500 Zeus): four coins, Operator Setup, Calibrate, the security key, the CS4231A codec and the U12 ROM window. Configure picks the key dump, board ROM, battery RAM and DIP switches."
+msgstr "Merit Megatouch XL I/Oボード (CRT-500 Zeus): コイン4種、Operator Setup、Calibrate、セキュリティキー、CS4231Aコーデック、U12 ROMウィンドウ。［設定］でキーのダンプ、ボードROM、バッテリーRAM、DIPスイッチを選択します。"
+
+msgid "Merit Megatouch MAXX I/O board (Millennium): four coins, Operator Setup, Calibrate, the security key and the PC Card slots. Configure picks the key dump and DIP switches."
+msgstr "Merit Megatouch MAXX I/Oボード (Millennium): コイン4種、Operator Setup、Calibrate、セキュリティキー、PCカードスロット。［設定］でキーのダンプとDIPスイッチを選択します。"
+
+msgid "Midway Dolphin I/O board (TouchMaster II), ISA at D0000h, IRQ 5: three coins, TEST, Calibrate, and the U9 and Abyss security chips (kept as dolphin_u9.nvr / dolphin_abyss.nvr; blank when missing). Configure sets the DIP switches and whether the Abyss key is fitted."
+msgstr "Midway Dolphin I/Oボード (TouchMaster II)、ISA、D0000h、IRQ 5: コイン3種、TEST、Calibrate、U9およびAbyssセキュリティチップ（dolphin_u9.nvr / dolphin_abyss.nvrとして保存され、ファイルがない場合は空になります）。［設定］でDIPスイッチと、Abyssキーを装着するかどうかを設定します。"
+
+msgid "No arcade I/O board."
+msgstr "アーケードI/Oボードなし。"
+
+msgid "The arcade I/O boards are ISA cards, and this machine has no ISA slot."
+msgstr "アーケードI/OボードはISAカードですが、このマシンにはISAスロットがありません。"
+
+msgid "Choose a machine with ISA slots on the Machine page to fit one."
+msgstr "装着するには、［マシン］ページでISAスロットのあるマシンを選択してください。"
+
+msgid "Configure is unavailable because no board is fitted."
+msgstr "ボードが装着されていないため、設定できません。"
+
+msgid "Select a board above, then configure it."
+msgstr "上でボードを選択してから設定してください。"
+
+msgid "This board has no settings to configure."
+msgstr "このボードには設定項目がありません。"
+
+msgid "Configure the %1."
+msgstr "%1を設定します。"
+
+msgid "Unknown device"
+msgstr "不明なデバイス"
+
+msgid "The ISA card a coin-operated cabinet carries its coin mechanisms and operator buttons on. A machine has at most one. When fitted, its controls appear in the toolbar and the I/O Board menu."
+msgstr "コイン式の筐体で、コイン機構と操作ボタンを接続するISAカードです。1台のマシンに装着できるのは1枚までです。装着すると、操作項目がツールバーと［I/Oボード］メニューに表示されます。"
+
+msgid "Arcade I/O board:"
+msgstr "アーケードI/Oボード:"
+
+msgid "An internal modem on an ISA card: a COM port of its own, Plug and Play or jumpered to a COM port's address."
+msgstr "ISAカードの内蔵モデムです。独自のCOMポートを持ち、プラグアンドプレイ、またはジャンパーでCOMポートのアドレスに設定します。"
+
+msgid "Internal modem:"
+msgstr "内蔵モデム:"
+
+msgid "USB controller:"
+msgstr "USBコントローラー:"
+
+msgid "Mouse integration without capture and a shared clipboard, with the Beige Guest Tools agent running in the guest"
+msgstr "ゲストでBeige Guest Toolsエージェントを実行することで、キャプチャ不要のマウス統合とクリップボードの共有が可能になります"
+
+msgid "Beige Guest Tools"
+msgstr "Beige Guest Tools"
+
+msgid "VFIO"
+msgstr "VFIO"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr "デバイスが見つかりません。システムでVT-dまたはIOMMUが有効になっていることを確認してください。"
+
+msgid "Custom ROM:"
+msgstr "カスタムROM:"
+
+msgid "MD DATA drives"
+msgstr "MD DATAドライブ"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on PC Card adapter cards:\nthe Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\nthe Intel 82092AA, a PCI card with two or four sockets, or\nthe Cirrus Logic CL-PD6729, a PCI card with two sockets, or\nthe Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\nDOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."
+msgstr "ノートPCやPCカードアダプターカードに搭載されている、Intel 82365SL互換のPCカード (PCMCIA) コントローラーです:\nCirrus Logic CL-PD6722: ポート3E0h-3E1hを使用する2ソケットのISAカード\nIntel 82092AA: 2または4ソケットのPCIカード\nCirrus Logic CL-PD6729: 2ソケットのPCIカード\nVadem VG-469: ポート3E0h-3E1hまたは3E2h-3E3hを使用する2ソケットのISAカード\nDOSのカードサービスとソケットサービス、Windows 95/98、Linux (i82365、i82092) で認識されます。"
+
+msgid "PC Card controller:"
+msgstr "PCカードコントローラー:"
+
+msgid "Card:"
+msgstr "カード:"
+
+msgid "The PC Card controllers are ISA and PCI cards, and this machine has neither slot."
+msgstr "PCカードコントローラーはISAおよびPCIカードですが、このマシンにはどちらのスロットもありません。"
+
+msgid "Choose a machine with ISA or PCI slots on the Machine page to fit one."
+msgstr "装着するには、［マシン］ページでISAまたはPCIスロットのあるマシンを選択してください。"
+
+msgid "This PC Card controller is a PCI card, and this machine has no PCI slot."
+msgstr "このPCカードコントローラーはPCIカードですが、このマシンにはPCIスロットがありません。"
+
+msgid "This PC Card controller is an ISA card, and this machine has no ISA slot."
+msgstr "このPCカードコントローラーはISAカードですが、このマシンにはISAスロットがありません。"
+
+msgid "Choose another controller above, or another machine on the Machine page."
+msgstr "上で別のコントローラーを選択するか、［マシン］ページで別のマシンを選択してください。"
+
+msgid "The sockets are unavailable while no controller is fitted."
+msgstr "コントローラーが装着されていないため、ソケットは使用できません。"
+
+msgid "Choose one above to fit it."
+msgstr "装着するには、上で選択してください。"
+
+msgid "Configure is unavailable because the socket is empty.\nSelect a card first."
+msgstr "ソケットが空のため、設定できません。\n先にカードを選択してください。"
+
+msgid "This card has no settings to configure."
+msgstr "このカードには設定項目がありません。"
+
+msgid "Set up in the Modems category (Configure)."
+msgstr "［モデム］カテゴリの［設定］で設定します。"
+
+msgid "Game controllers can also be plugged in, moved or removed here while it runs, without a reset."
+msgstr "ゲームコントローラーは、実行中でもリセットなしで、ここで接続、移動、取り外しができます。"
+
+msgid "Port %1:"
+msgstr "ポート%1:"
+
+msgid "Hub port %1:"
+msgstr "ハブのポート%1:"
+
+msgid "USB keyboard"
+msgstr "USBキーボード"
+
+msgid "USB mouse"
+msgstr "USBマウス"
+
+msgid "USB game controller %1"
+msgstr "USBゲームコントローラー%1"
+
+msgid "USB 1.1 hub (4 ports)"
+msgstr "USB 1.1ハブ（4ポート）"
+
+msgid "USB 2.0 hub (4 ports)"
+msgstr "USB 2.0ハブ（4ポート）"
+
+msgid "Host device %1 (from the USB menu)"
+msgstr "ホストデバイス %1（USBメニューから）"
+
+msgid "Motherboard"
+msgstr "マザーボード"
+
+msgid "Motherboard (second USB controller)"
+msgstr "マザーボード（2つ目のUSBコントローラー）"
+
+msgid "%1 (card %2)"
+msgstr "%1（カード%2）"
+
+msgid "SAASound (more accurate)"
+msgstr "SAASound（より正確）"
+
+msgid "Legacy"
+msgstr "レガシー"
+
+msgid "%1 (not detected)"
+msgstr "%1（未検出）"
+
+msgid "C/MS synth driver:"
+msgstr "C/MSシンセドライバー:"
+
+msgid "Slowest part: 3D on the %1, about %2% of full speed under full load."
+msgstr "最も遅い部分: %1の3D。高負荷時は最高速度の約%2%です。"
+
+msgid "Drawing its 3D on the host GPU (Vulkan), an option of the card, should help."
+msgstr "カードのオプションで、3DをホストのGPU (Vulkan) で描画すると改善する見込みです。"
+
+msgid "2D and DOS programs may still run at full speed."
+msgstr "2DやDOSのプログラムは、最高速度で動作する可能性があります。"
+
+msgid "Programs that use SSE may run at about %1%. Others should keep 100%."
+msgstr "SSEを使用するプログラムは約%1%で動作する可能性があります。その他のプログラムは100%を維持できる見込みです。"
+
+msgid "Slowest part: the processor, about %1% of full speed under full load."
+msgstr "最も遅い部分: プロセッサ。高負荷時は最高速度の約%1%です。"
+
+msgid "Programs that do not load the machine fully can still run at 100%."
+msgstr "マシンに最大の負荷をかけないプログラムは、100%で動作する可能性があります。"
+
+msgid "A fitted 3D card has not been measured; its 3D is not part of the estimate."
+msgstr "装着されている3Dカードは未測定のため、その3D性能は推定に含まれていません。"
+
+msgid "Vulkan did not work on this computer; 3D is taken as drawn on the CPU."
+msgstr "このコンピューターではVulkanが動作しなかったため、3DはCPUで描画するものとして扱います。"
+
+msgid "SoftFloat FPU is slower than this estimate."
+msgstr "SoftFloat FPUでは、この推定より遅くなります。"
+
+msgid "This is an estimate from a short test of this computer on %1."
+msgstr "%1にこのコンピューターで行った短いテストに基づく推定です。"
+
+msgid "Processors before the 386 are not estimated."
+msgstr "386より前のプロセッサは推定の対象外です。"
+
+msgid "This computer's speed could not be measured."
+msgstr "このコンピューターの速度を測定できませんでした。"
+
+msgid "%1 FPU"
+msgstr "%1 FPU"
+
+msgid "Status: %1"
+msgstr "状態: %1"
+
+msgid "Next floppy image of the playlist"
+msgstr "プレイリストの次のフロッピーイメージ"
+
+msgid "Previous floppy image of the playlist"
+msgstr "プレイリストの前のフロッピーイメージ"
+
+msgid "Next CD image of the playlist"
+msgstr "プレイリストの次のCDイメージ"
+
+msgid "Previous CD image of the playlist"
+msgstr "プレイリストの前のCDイメージ"
+
+msgid "Next removable disk image of the playlist"
+msgstr "プレイリストの次の取り外し可能なディスクイメージ"
+
+msgid "Previous removable disk image of the playlist"
+msgstr "プレイリストの前の取り外し可能なディスクイメージ"
+
+msgid "Next MO image of the playlist"
+msgstr "プレイリストの次のMOイメージ"
+
+msgid "Previous MO image of the playlist"
+msgstr "プレイリストの前のMOイメージ"
+
+msgid "Next tape image of the playlist"
+msgstr "プレイリストの次のテープイメージ"
+
+msgid "Previous tape image of the playlist"
+msgstr "プレイリストの前のテープイメージ"
+
+msgid "Next MD DATA image of the playlist"
+msgstr "プレイリストの次のMD DATAイメージ"
+
+msgid "Previous MD DATA image of the playlist"
+msgstr "プレイリストの前のMD DATAイメージ"
+
+msgid "Next cassette image of the playlist"
+msgstr "プレイリストの次のカセットイメージ"
+
+msgid "Previous cassette image of the playlist"
+msgstr "プレイリストの前のカセットイメージ"
+
+msgid "Next cartridge image of the playlist"
+msgstr "プレイリストの次のカートリッジイメージ"
+
+msgid "Previous cartridge image of the playlist"
+msgstr "プレイリストの前のカートリッジイメージ"
+
+msgid "Status bar"
+msgstr "ステータスバー"
+
+msgid "Dynamic recompiler is active"
+msgstr "動的再コンパイル: 有効"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "動的再コンパイル: 無効"
+
+msgid "Roland Sound Canvas"
+msgstr "Roland Sound Canvas"
+
+msgid "Cartridges"
+msgstr "カートリッジ"
+
+msgid "PC Card slots"
+msgstr "PCカードスロット"
+
+msgid "Board LEDs"
+msgstr "ボードのLED"
+
+msgid "This board has %n PCI slot(s)"
+msgid_plural "This board has %n PCI slots"
+msgstr[0] "このマザーボードにはPCIスロットが%n本あります"
+
+msgid "%n of them free for USB cards (as the machine was last started)."
+msgid_plural "%n of them free for USB cards (as the machine was last started)."
+msgstr[0] "そのうち%n本をUSBカードに使用できます（前回のマシン起動時の情報）。"
+
+msgid "Disable pixel and line doubling"
+msgstr "ピクセルとラインの2倍表示を無効にする"
+
+msgid "Socket %1"
+msgstr "ソケット%1"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz（ホストでリサンプリング）"

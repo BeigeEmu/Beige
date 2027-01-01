@@ -31,6 +31,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QStyleHints>
 #include <QTimer>
 #include <QResizeEvent>
@@ -326,6 +327,7 @@ VMManagerMainWindow::updateLanguage()
     actionAddExisting->setText(tr("&Add existing…"));
     machineMenu->setTitle(tr("&Machine"));
     if (newMachineButton) {
+        setToolBarTexts();
         newMachineButton->setText(tr("New machine"));
         vmm->searchField()->setPlaceholderText(tr("Search machines, CPUs, cards…"));
     }
@@ -512,6 +514,7 @@ VMManagerMainWindow::buildToolBar()
     ui->actionNew_Machine->setIcon(lineIcon(LineIcon::Plus));
     actionAddExisting->setIcon(lineIcon(LineIcon::Folder));
     ui->actionPreferences->setIcon(lineIcon(LineIcon::Sliders));
+    setToolBarTexts();
 
     /* No lines between the status bar's parts */
     ui->statusbar->setStyleSheet("QStatusBar::item { border: none; }");
@@ -522,6 +525,16 @@ VMManagerMainWindow::buildToolBar()
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { styleToolBar(); }, Qt::QueuedConnection);
 #endif
     connect(this, &VMManagerMainWindow::preferencesUpdated, this, [this] { styleToolBar(); });
+}
+
+/* Beige: on the toolbar without the accelerator, which Chinese, Japanese and
+   Korean menus show in brackets after the text */
+void
+VMManagerMainWindow::setToolBarTexts()
+{
+    static const QRegularExpression accelerator(QStringLiteral("\\s*\\(&\\w\\)|\\.{3}$|…$|&(?!&)"));
+    for (QAction *action : { actionAddExisting, ui->actionPreferences })
+        action->setIconText(action->text().remove(accelerator));
 }
 
 void
