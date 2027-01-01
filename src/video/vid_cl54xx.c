@@ -4333,13 +4333,13 @@ gd54xx_video_ap_write(gd54xx_t *gd54xx, int mode, uint32_t addr, uint32_t val, i
     cycles = left;
 }
 
-/* With SR17 bits 2 and 6 set the BitBLT registers take 256 bytes of the linear aperture. On the
-   543x, the highest 256 bytes of the linear address space (Alpine TRM, SR17 bit 6): 3FFF00h in
-   the 4 MB aperture whatever the memory size, not the end of the memory. On the 5446 and 5480,
-   the top 256 bytes of the populated memory (5446 TRM 9.4.3.2).
-   Beige: memory under 4 MB repeats in the 4 MB aperture, and so do they. Cirrus's own Win9x driver
-   (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a 5446 whatever its memory size,
-   and with 2 MB polled GR31 at an address that read memory, for ever. */
+/* With SR17 bits 2 and 6 set the BitBLT registers take 256 bytes of the linear aperture: its
+   highest ones, 3FFF00h in the 4 MB aperture, whatever the memory size. On the 5480 they take the
+   top 256 bytes of the populated memory, and of each place it repeats.
+   Beige: the 5446's manual says the top of the populated memory too, but two drivers made for the
+   card use 3FFF00h whatever its memory size: Cirrus's own for Win9x (the ComboTV's CIRMM.DRV 1.41),
+   and SciTech SNAP in OS/2. SNAP also keeps its pointer in the last 1 KB of the memory, so with 2 MB
+   registers at 1FFF00h as well were cleared by each new pointer, and the next fills were lost. */
 static int
 gd54xx_linear_is_mmio(const gd54xx_t *gd54xx, uint32_t addr)
 {
@@ -4347,7 +4347,7 @@ gd54xx_linear_is_mmio(const gd54xx_t *gd54xx, uint32_t addr)
 
     if (!(svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) || !(svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
         return 0;
-    if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5446) || (svga->crtc[0x27] == CIRRUS_ID_CLGD5480))
+    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
         return (addr & (svga->vram_max - 1)) >= (svga->vram_max - 256);
     return (gd54xx->linear_mask >= 0xff) && (addr >= (gd54xx->linear_mask - 0xff));
 }

@@ -277,6 +277,7 @@ static const card_t cards[] = {
     { "5436", CIRRUS_ID_CLGD5436, DEVICE_PCI, 4 },
     { "5440", CIRRUS_ID_CLGD5440 | 0x400, DEVICE_PCI, 2 },
     { "5446", CIRRUS_ID_CLGD5446, DEVICE_PCI, 4 },
+    { "5446 2 MB", CIRRUS_ID_CLGD5446, DEVICE_PCI, 2 },
     { "5446B", CIRRUS_ID_CLGD5446, DEVICE_PCI, 4, 1 },
     { "5480", CIRRUS_ID_CLGD5480, DEVICE_PCI, 4 },
 };
@@ -1956,12 +1957,12 @@ test_linear(void)
     seq(7, 0x01);
 }
 
-/* Where SR17 bits 2 and 6 put the BitBLT registers in the linear aperture: the 543x at its top, the
-   5446 and 5480 at the top of the populated memory and of each place it repeats. */
+/* Where SR17 bits 2 and 6 put the BitBLT registers in the linear aperture: at its top, whatever
+   the memory size; the 5480 at the top of the populated memory and of each place it repeats. */
 static void
 test_linear_mmio(void)
 {
-    const int      populated = (id == CIRRUS_ID_CLGD5446) || (id == CIRRUS_ID_CLGD5480);
+    const int      populated = (id == CIRRUS_ID_CLGD5480);
     const uint32_t top       = 0x400000 - 256;
     const uint32_t memtop    = sv->vram_max - 256;
     const uint8_t  keep      = sv->seqregs[0x17];
