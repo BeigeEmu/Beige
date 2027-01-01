@@ -344,6 +344,7 @@ uint8_t              *_mem_exec[MEM_MAPPINGS_NO];
 /* Moves on whenever the map is rebuilt: a pointer mem_phys_ptr gave holds
    while it is unchanged. */
 _Atomic uint32_t mem_mapping_gen;
+uint32_t         mem_mapping_seq;
 
 /* Device threads (a video card's FIFO or command processor) rebuild their
    own mappings from their own threads, so two rebuilds can run at once.
@@ -2600,12 +2601,45 @@ mem_write_direct(uint32_t addr, uint32_t val, const int size)
     return 1;
 }
 
+/* Beige: with processors at the same time, an access that misses the lookup
+   tables but ends in plain RAM goes without the big lock: the walk, the
+   tables and what an access leaves behind are the processor's own, and the
+   RAM handlers do nothing else but mark a code page dirty, which is atomic
+   and has the evict list's own lock. An OS that empties its TLB at each
+   system call makes millions of them a second. Only the common kind: aligned,
+   paging on, no entry held, no breakpoint, and not a page known to be behind
+   a handler, which needs the lock from the start. */
+static __inline int
+mem_lock_free(uint32_t addr, uint32_t size, int rw)
+{
+    return cpu_atomic_active && !(addr & (size - 1)) && (cr0 >> 31) && !cpu_dr_armed && !mem_held_num &&
+           (mem_hp[rw][MEM_HP_INDEX(addr)].tag != ((addr >> 12) | MEM_HP_VALID)) && !is_pcjr;
+}
+
+/* Whether bus address addr is in a mapping of table whose handler is the one
+   of plain RAM, without the big lock. Not while mem_mapping_recalc() rebuilds
+   the table on another thread: RAM may show there before what covers it is
+   put back. A map another processor changes just after is seen in time: it
+   marks this one's tables stale once the change is complete, so the entry
+   this access makes goes before this processor's next block. (A device
+   thread, which moves only its own card's mappings, never had the big
+   lock.) */
+#define mem_map_is_ram(table, addr, member, handler)                                       \
+    __extension__({                                                                        \
+        const uint32_t       seq_ = __atomic_load_n(&mem_mapping_seq, __ATOMIC_ACQUIRE);   \
+        const mem_mapping_t *map_ = __atomic_load_n(&(table)[(addr) >> MEM_GRANULARITY_BITS], __ATOMIC_RELAXED); \
+        const int            ram_ = (map_ != NULL) && (map_->member == (handler));         \
+                                                                                           \
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);                                           \
+        ram_ && !(seq_ & 1) && (__atomic_load_n(&mem_mapping_seq, __ATOMIC_RELAXED) == seq_); \
+    })
+
 static uint8_t
 readmembl_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint8_t) mem_atomic_access(addr, 1, 0, 0);
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 1, 0)); /* Beige */
     mem_mapping_t *map;
     uint64_t       a;
     const mem_hp_entry_t *hp;
@@ -2640,6 +2674,11 @@ readmembl_o(uint32_t addr)
     }
     addr = (uint32_t) (addr64 & mem_read_rammask(addr));
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(read_mapping, addr, read_b, mem_read_ram))
+            return mem_read_ram(addr, NULL);
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(read_mapping[addr >> MEM_GRANULARITY_BITS]);
     if (map && map->read_b) {
         mem_hp_fill(mem_logical_addr, addr64, 0);
@@ -2667,7 +2706,7 @@ writemembl(uint32_t addr, uint8_t val)
         mem_atomic_access(addr, 1, 1, val);
         return;
     }
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 1, 1)); /* Beige */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -2690,6 +2729,8 @@ writemembl(uint32_t addr, uint8_t val)
     high_page = 0;
 
     if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_b) {
+        if (mem_page_lookup(addr >> 12)->write_b != mem_write_ramb_page)
+            BQL_SCOPE_TAKE();
         mem_page_lookup(addr >> 12)->write_b(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
@@ -2703,6 +2744,13 @@ writemembl(uint32_t addr, uint8_t val)
     }
     addr = (uint32_t) (addr64 & rammask);
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(write_mapping, addr, write_b, mem_write_ram)) {
+            mem_write_ram(addr, val, NULL);
+            return;
+        }
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(write_mapping[addr >> MEM_GRANULARITY_BITS]);
     if (map && map->write_b) {
         mem_hp_fill(mem_logical_addr, addr64, 1);
@@ -2876,7 +2924,7 @@ readmemwl_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint16_t) mem_atomic_access(addr, 2, 0, 0);
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 2, 0)); /* Beige */
     mem_mapping_t *map;
     uint64_t       a;
     const mem_hp_entry_t *hp;
@@ -2943,6 +2991,11 @@ readmemwl_o(uint32_t addr)
 
     addr = addr64a[0] & mem_read_rammask(addr);
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(read_mapping, addr, read_w, mem_read_ramw))
+            return mem_read_ramw(addr, NULL);
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(read_mapping[addr >> MEM_GRANULARITY_BITS]);
 
     if (map && map->read_w) {
@@ -2975,7 +3028,7 @@ writememwl(uint32_t addr, uint16_t val)
         mem_atomic_access(addr, 2, 1, val);
         return;
     }
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 2, 1)); /* Beige */
     mem_mapping_t *map;
     uint64_t       a;
 
@@ -3040,6 +3093,8 @@ writememwl(uint32_t addr, uint16_t val)
     }
 
     if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_w) {
+        if (mem_page_lookup(addr >> 12)->write_w != mem_write_ramw_page)
+            BQL_SCOPE_TAKE();
         mem_page_lookup(addr >> 12)->write_w(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
@@ -3054,6 +3109,13 @@ writememwl(uint32_t addr, uint16_t val)
 
     addr = addr64a[0] & rammask;
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(write_mapping, addr, write_w, mem_write_ramw)) {
+            mem_write_ramw(addr, val, NULL);
+            return;
+        }
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(write_mapping[addr >> MEM_GRANULARITY_BITS]);
 
     if (map && map->write_w) {
@@ -3228,7 +3290,7 @@ readmemll_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint32_t) mem_atomic_access(addr, 4, 0, 0);
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 4, 0)); /* Beige */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -3308,6 +3370,11 @@ readmemll_o(uint32_t addr)
 
     addr = addr64a[0] & mem_read_rammask(addr);
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(read_mapping, addr, read_l, mem_read_raml))
+            return mem_read_raml(addr, NULL);
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(read_mapping[addr >> MEM_GRANULARITY_BITS]);
 
     if (map && map->read_l) {
@@ -3342,7 +3409,7 @@ writememll(uint32_t addr, uint32_t val)
         mem_atomic_access(addr, 4, 1, val);
         return;
     }
-    BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
+    BQL_SCOPE_UNLESS(mem_lock_free(addr, 4, 1)); /* Beige */
     mem_mapping_t *map;
     int            i;
     uint64_t       a = 0x0000000000000000ULL;
@@ -3419,6 +3486,8 @@ writememll(uint32_t addr, uint32_t val)
     }
 
     if (mem_page_lookup(addr >> 12) && mem_page_lookup(addr >> 12)->write_l) {
+        if (mem_page_lookup(addr >> 12)->write_l != mem_write_raml_page)
+            BQL_SCOPE_TAKE();
         mem_page_lookup(addr >> 12)->write_l(addr, val, mem_page_lookup(addr >> 12));
         return;
     }
@@ -3433,6 +3502,13 @@ writememll(uint32_t addr, uint32_t val)
 
     addr = addr64a[0] & rammask;
 
+    if (!bql_scope_) {
+        if (mem_map_is_ram(write_mapping, addr, write_l, mem_write_raml)) {
+            mem_write_raml(addr, val, NULL);
+            return;
+        }
+        BQL_SCOPE_TAKE();
+    }
     map = mem_handler_map(write_mapping[addr >> MEM_GRANULARITY_BITS]);
 
     if (map && map->write_l) {
@@ -5194,6 +5270,8 @@ mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
     thread_wait_mutex(mem_mapping_mutex);
 
     atomic_fetch_add_explicit(&mem_mapping_gen, 1, memory_order_relaxed);
+    __atomic_store_n(&mem_mapping_seq, mem_mapping_seq + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
 
     map = base_mapping;
 
@@ -5337,6 +5415,7 @@ mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
     /* Beige: the map changed under the code too (mem_prefetch_hold_arm()). */
     mem_map_exec_gen++;
 
+    __atomic_store_n(&mem_mapping_seq, mem_mapping_seq + 1, __ATOMIC_RELEASE);
     flushmmucache_nopc();
 
 #ifdef ENABLE_MEM_LOG
