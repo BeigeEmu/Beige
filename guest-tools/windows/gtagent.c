@@ -2429,7 +2429,7 @@ agent_main(void)
 
         if (!do_install && !quiet &&
             (MessageBoxA(NULL, "Install " AGENT_TITLE " so it starts with Windows?\n\n"
-                               "(No runs it this time only.)",
+                               "Clicking \"No\" runs it this time only",
                          AGENT_TITLE, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) == IDYES))
             do_install = 1;
         if (do_install) {
