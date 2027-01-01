@@ -3261,18 +3261,64 @@ p3_is_celeron(void)
 }
 
 static int
-p3_psn_enabled(void)
+p3_model(void)
 {
-    return !p3_is_celeron() && !(cpu_msr.bbl_cr_ctl & (1ULL << 21));
+    return (CPUID >> 4) & 0xf;
 }
 
-/* Brand ID: from model 8 on, 1 the Celeron, 2 the Pentium III */
+/* The Tualatin (model 11) has no serial number either */
+static int
+p3_psn_enabled(void)
+{
+    return !p3_is_celeron() && (p3_model() < 11) && !(cpu_msr.bbl_cr_ctl & (1ULL << 21));
+}
+
+/* Brand ID, from model 8 on: 1 the Celeron, 2 the Pentium III, 3 the Xeon;
+   on the Tualatin 3 is the Celeron (6B1h) and 4 the Pentium III */
 static uint32_t
 p3_brand_id(void)
 {
-    if (((CPUID >> 4) & 0xf) < 8)
+    if (p3_model() < 8)
         return 0;
+    if (p3_model() == 11)
+        return p3_is_celeron() ? 3 : 4;
+    if (cpu_f->package == CPU_PKG_SLOT2)
+        return 3;
     return p3_is_celeron() ? 1 : 2;
+}
+
+/* EBL_CR_POWERON's clock ratio past 8 (bits 27 and 25:22), 0 for any other:
+   as the BIOSes of boards made for these processors read it (ASUS CUV4X-LS,
+   P2B-D, 6A815EPQ: the same table in each) */
+static uint32_t
+p3_high_ratio(void)
+{
+    static const double ratio[16] = { 9.0, 11.0, 12.0, 0.0, 9.5, 11.5, 8.5, 0.0,
+                                      0.0, 0.0, 13.0, 10.0, 14.0, 0.0, 15.0, 10.5 };
+
+    for (uint32_t i = 0; i < 16; i++) {
+        if (ratio[i] == cpu_dmulti)
+            return (1 << 27) | (i << 22);
+    }
+    return 0;
+}
+
+/* The L2 cache's descriptor: 4-way beside the core up to model 7, 8-way on
+   the die from model 8 on, 256 KB unless the part says otherwise */
+static uint8_t
+p3_l2_descriptor(void)
+{
+    if (p3_model() < 8)
+        return cpu_l2_descriptor(0x43);
+    if (p3_is_celeron() && (p3_model() == 8))
+        return 0x41;
+    if (cpu_s->cpu_flags & CPU_L2_2M)
+        return 0x85;
+    if (cpu_s->cpu_flags & CPU_L2_1M)
+        return 0x84;
+    if (cpu_s->cpu_flags & CPU_L2_512K)
+        return 0x83;
+    return 0x82;
 }
 
 /* The serial number's low 64 bits: the machine's own, from its
@@ -4082,7 +4128,7 @@ cpu_CPUID(void)
            21 turns it off until RESET, SDM 2001 vol. 3 B-23), the brand ID on
            model 8 (AP-485 Table 9) and the L2 descriptors of the
            specification updates (Pentium III 43h 512 KB / 82h 256 KB 8-way,
-           Celeron 41h 128 KB) */
+           Celeron 41h 128 KB; the Xeons and the Tualatin: p3_l2_descriptor()) */
         case CPU_PENTIUM3:
             if (!EAX) {
                 EAX = p3_psn_enabled() ? 0x00000003 : 0x00000002;
@@ -4103,12 +4149,7 @@ cpu_CPUID(void)
                                      Instruction TLB: 4 MB pages, fully associative, 2 entries
                                      Data TLB: 4 KB pages, 4-way set associative, 64 entries */
                 EBX = ECX = 0;
-                if (p3_is_celeron())
-                    EDX = 0x0c040841; /* 2nd-level cache: 128 KB, 4-way set associative, 32-byte line size */
-                else if (((CPUID >> 4) & 0xf) >= 8)
-                    EDX = 0x0c040882; /* 2nd-level cache: 256 KB, 8-way set associative, 32-byte line size */
-                else
-                    EDX = 0x0c040843; /* 2nd-level cache: 512 KB, 4-way set associative, 32-byte line size */
+                EDX = 0x0c040800 | p3_l2_descriptor();
                 /* 1st-level data cache: 16 KB, 4-way set associative, 32-byte line size
                    Data TLB: 4 MB pages, 4-way set associative, 8 entries
                    1st-level instruction cache: 16 KB, 4-way set associative, 32-byte line size */
@@ -5213,18 +5254,16 @@ pentium_invalid_rdmsr:
                         EAX |= ((1 << 25) | (1 << 24) | (0 << 23) | (1 << 22));
                     else if (cpu_dmulti == 8)
                         EAX |= ((1 << 25) | (0 << 24) | (1 << 23) | (0 << 22));
-                    /* Beige: the Pentium III's past 8, with bit 27 (not in our
-                       documents: the encoding Linux's speedstep-lib decodes) */
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 8.5))
-                        EAX |= ((1 << 27) | (0 << 25) | (1 << 24) | (1 << 23) | (0 << 22));
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 9))
-                        EAX |= ((1 << 27) | (0 << 25) | (0 << 24) | (0 << 23) | (0 << 22));
-                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_dmulti == 10))
-                        EAX |= ((1 << 27) | (1 << 25) | (0 << 24) | (1 << 23) | (1 << 22));
+                    /* Beige: the Pentium III's past 8, with bit 27 */
+                    else if ((cpu_s->cpu_type == CPU_PENTIUM3) && p3_high_ratio())
+                        EAX |= p3_high_ratio();
                     else
                         EAX |= ((0 << 25) | (1 << 24) | (1 << 23) | (1 << 22));
                     if (cpu_s->cpu_type != CPU_PENTIUMPRO) {
-                        if (cpu_busspeed >= 84000000)
+                        /* Beige: bits 19:18, 01b at 133 MHz on the Pentium III */
+                        if ((cpu_s->cpu_type == CPU_PENTIUM3) && (cpu_busspeed >= 120000000))
+                            EAX |= (1 << 18);
+                        else if (cpu_busspeed >= 84000000)
                             EAX |= (1 << 19);
                     }
                     /* Beige: bits 21:20, the symmetric arbitration (agent)

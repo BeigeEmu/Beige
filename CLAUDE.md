@@ -3059,6 +3059,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     recompiler compiles a few SSE instructions (see "Recompiler SSE/SSE2" above) and calls the handlers for the rest,
     `opcode_0f_modrm_sse` in `codegen.c` decoding the ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
+  - More of `CPU_PENTIUM3` (2026-12-31, branch `p3-variants`), told apart by CPUID model, package and family name:
+    Tualatin P III (`pentium3_tualatin`), P III-S (`_s`, 512 KB) and Celeron (`celeron_tualatin`), all 6B1h, no serial
+    number; P III Xeon with 512 KB, 1 MB, 2 MB (`pentium3_xeon_*`: 673h at 500/550, 6A1h at 700, 6A4h at 900); the Slot 1
+    Coppermine (`pentium3_coppermine_slot1`, platform ID 0, which BIOSes choose the microcode by). L2 descriptor
+    `p3_l2_descriptor()`, brand `p3_brand_id()`; clock ratios past 8 `p3_high_ratio()` (MSR 2Ah bits 27, 25:22, the table
+    in the ASUS and 6A815EPQ BIOSes).
   - Pentium 4 (2026-11-14, branch `pentium4-845`; `Reports\Pentium 4 and Intel 845 2026-11-14.md`):
     `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
     `pentium4_willamette`; plus 0.6 and 0.8 GHz, 6x and 8x parts Intel never sold, added 2026-12-11 at the owner's

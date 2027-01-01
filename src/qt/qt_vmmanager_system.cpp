@@ -1593,7 +1593,7 @@ VMManagerSystem::cpuFamilyGroupFor(const QString &manufacturer, const QString &n
 
     if (has("Pentium 4"))
         return QStringLiteral("Pentium 4");
-    if (has("Pentium III") || has("Celeron (Coppermine)"))
+    if (has("Pentium III") || has("Celeron (Coppermine)") || has("Celeron (Tualatin)"))
         return QStringLiteral("Pentium III");
     if (has("C3") || has("Cyrix III"))
         return QStringLiteral("VIA C3");

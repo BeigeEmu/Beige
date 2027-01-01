@@ -450,10 +450,12 @@ bcd_ok(uint8_t b)
 static void
 scan_microcode(bid_info_t *info, const uint8_t *buf, uint32_t size, const char *where)
 {
-    for (uint32_t off = 0; off + 48 <= size; off += 16) {
+    /* Every offset: Award's cpucode.exe has them on no 16-byte boundary.
+       Off one, only an update whose checksum is right counts. */
+    for (uint32_t off = 0; off + 48 <= size; off++) {
         const uint8_t *p = buf + off;
 
-        if ((rd32(p) != 1) || (rd32(p + 0x14) != 1))
+        if ((p[0] != 1) || (rd32(p) != 1) || (rd32(p + 0x14) != 1))
             continue;
         const uint32_t date = rd32(p + 8);
         const uint8_t  mon  = (uint8_t) (date >> 24), day = (uint8_t) (date >> 16);
@@ -473,6 +475,16 @@ scan_microcode(bid_info_t *info, const uint8_t *buf, uint32_t size, const char *
         if ((tsize < dsize + 48) || (tsize > 0x10000) || (tsize & 3))
             continue;
 
+        int sum_ok = 0;
+        if (off + tsize <= size) {
+            uint32_t sum = 0;
+            for (uint32_t i = 0; i < tsize; i += 4)
+                sum += rd32(p + i);
+            sum_ok = (sum == 0);
+        }
+        if ((off & 15) && !sum_ok)
+            continue;
+
         GROW(info->microcode, info->n_microcode);
         bid_microcode_t *m = &info->microcode[info->n_microcode++];
         strncpy(m->where, where, sizeof(m->where) - 1);
@@ -482,13 +494,9 @@ scan_microcode(bid_info_t *info, const uint8_t *buf, uint32_t size, const char *
         m->date      = date;
         m->platforms = rd32(p + 0x18);
         m->size      = tsize;
-        if (off + tsize <= size) {
-            uint32_t sum = 0;
-            for (uint32_t i = 0; i < tsize; i += 4)
-                sum += rd32(p + i);
-            m->sum_ok = (sum == 0);
-        }
-        off += ((m->size > 16) ? (m->size - 16) : 0) & ~15u;
+        m->sum_ok    = sum_ok;
+        if (sum_ok)
+            off += tsize - 1;
     }
 }
 
