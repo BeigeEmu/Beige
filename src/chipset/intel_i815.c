@@ -450,7 +450,6 @@ i815_read(int func, int addr, UNUSED(int len), void *priv)
     return dev->regs[addr];
 }
 
-/* The 810's power-on defaults (290656 Table 3; 290676 Table 3). */
 static void
 i815_reset(void *priv)
 {
