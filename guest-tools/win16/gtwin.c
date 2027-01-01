@@ -8,6 +8,9 @@
  * and off. The channel is described in guest_tools_proto.h; the emulator
  * opens its ports to programs, so there is no driver.
  *
+ * It also runs inside Win-OS/2, for the full-screen sessions OS/2's own agent
+ * cannot steer the pointer in; that one tells it when to (GT_PORT_TURN).
+ *
  *   GTWIN /install     copy to the Windows directory, start from WIN.INI
  *   GTWIN /uninstall   stop it and remove it
  *   GTWIN /quiet       no messages
@@ -50,6 +53,8 @@ static WORD      last_y        = 0xffff;
 static DWORD     last_seq;
 static int       have_seq;
 static DWORD     last_move;
+static int       on_os2;  /* in a Win-OS/2 session */
+static int       greeted; /* HELLO said since our turn began */
 
 /* The clipboard text last exchanged with the host (Unicode). */
 static HGLOBAL   last_mem;
@@ -142,6 +147,22 @@ gt_hello(void)
     return 1;
 }
 
+/* Whether the channel is ours now: in Win-OS/2, OS/2's agent comes first. An
+   emulator that cannot say whose turn it is leaves it to that one. */
+static int
+our_turn(void)
+{
+    WORD turn;
+
+    if (!on_os2)
+        return 1;
+    turn = inpw(GT_PORT_TURN);
+    if ((turn == GT_TURN_NONE) || (turn == GT_TURN_WINOS2))
+        return 1;
+    greeted = 0;
+    return 0;
+}
+
 /* ---- Pointer ----------------------------------------------------------- */
 
 /* A program that confines the pointer wants the mouse to itself; Windows'
@@ -178,6 +199,14 @@ poll(void)
     WORD  y;
     int   follow = opt_pointer && !pointer_confined();
     DWORD status;
+
+    if (!our_turn())
+        return 0;
+    if (!greeted) {
+        greeted = gt_hello();
+        last_x   = 0xffff;
+        have_seq = 0;
+    }
 
     state = follow ? GT_STATE_POINTER : 0;
     put_dword(state);
@@ -259,7 +288,7 @@ guest_clipboard_changed(void)
     WORD       n = 0;
     WORD       i;
 
-    if (!opt_clipboard || !(host_features & GT_FEAT_CLIP_OUT) || (GetClipboardOwner() == hwnd))
+    if (!opt_clipboard || !our_turn() || !(host_features & GT_FEAT_CLIP_OUT) || (GetClipboardOwner() == hwnd))
         return;
     if (!OpenClipboard(hwnd))
         return;
@@ -315,7 +344,7 @@ host_clipboard_changed(void)
     WORD FAR  *text;
     BYTE FAR  *dst;
 
-    if (!opt_clipboard || !(host_features & GT_FEAT_CLIP_IN))
+    if (!opt_clipboard || !our_turn() || !(host_features & GT_FEAT_CLIP_IN))
         return;
     if (command(GT_CMD_CLIP_GET) != GT_OK)
         return;
@@ -567,14 +596,15 @@ wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
 
         case WM_ENDSESSION:
-            if (wp)
+            if (wp && our_turn())
                 command(GT_CMD_BYE);
             return 0;
 
         case WM_DESTROY:
             KillTimer(wnd, 1);
             ChangeClipboardChain(wnd, next_viewer);
-            command(GT_CMD_BYE);
+            if (our_turn())
+                command(GT_CMD_BYE);
             PostQuitMessage(0);
             return 0;
     }
@@ -612,7 +642,8 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     HMENU    menu;
 
     (void) show; /* it always starts as an icon */
-    hinst = inst;
+    hinst  = inst;
+    on_os2 = HIBYTE(HIWORD(GetVersion())) >= 20; /* the DOS version: OS/2 2.0 is 20 */
 
     if (has_switch(cmdline, "uninstall")) {
         uninstall(quiet);
@@ -649,7 +680,9 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     opt_pointer   = GetProfileInt(SECTION, "Pointer", 1) != 0;
     opt_clipboard = GetProfileInt(SECTION, "Clipboard", 1) != 0;
 
-    if (!gt_hello()) {
+    if (our_turn())
+        greeted = gt_hello();
+    if (our_turn() && !greeted) {
         if (!quiet)
             MessageBox(NULL, "The emulator did not answer the agent.", AGENT_TITLE, MB_OK | MB_ICONSTOP);
         return 1;
@@ -675,7 +708,8 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     AppendMenu(menu, MF_STRING, ID_CLIPBOARD, "Shared &clipboard");
     AppendMenu(menu, MF_STRING, ID_ABOUT, "&About...");
     check_menu();
-    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+    if (our_turn()) /* not in a Win-OS/2 window, where OS/2's agent does it all */
+        ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
 
     /* Windows 3.x timers tick every 55 ms: while the host pointer moves over
        the display, poll from the message loop instead (other programs still
