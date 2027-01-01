@@ -46,6 +46,7 @@ typedef struct guest_tools_t {
 
     int      hello;
     uint16_t agent_os;
+    uint16_t turn; /* GT_PORT_TURN */
     uint32_t agent_caps;
     uint32_t clip_seq_delivered;
 
@@ -835,6 +836,8 @@ gt_inb(uint16_t port, void *priv)
         return (GT_MAGIC >> ((port - GT_PORT_CMD) * 8)) & 0xff;
     if (port == GT_PORT_DATA)
         return gt_reply_get(dev);
+    if ((port == GT_PORT_TURN) || (port == (GT_PORT_TURN + 1)))
+        return (dev->turn >> ((port - GT_PORT_TURN) * 8)) & 0xff;
     return 0xff;
 }
 
@@ -882,7 +885,8 @@ gt_outw(uint16_t port, uint16_t val, void *priv)
     else if (port == GT_PORT_DATA) {
         gt_req_put(dev, val & 0xff);
         gt_req_put(dev, val >> 8);
-    }
+    } else if (port == GT_PORT_TURN)
+        dev->turn = val;
 }
 
 static void
@@ -911,6 +915,7 @@ guest_tools_reset(void *priv)
     dev->req_overflow = 0;
     dev->reply_len    = 0;
     dev->reply_pos    = 0;
+    dev->turn         = GT_TURN_NONE;
     atomic_store(&gt_pointer_ready, 0);
 }
 

@@ -8,6 +8,10 @@
  * features on and off. The channel is described in guest_tools_proto.h; the
  * emulator opens its ports to programs, so there is no driver.
  *
+ * PM's pointer is not the one of a full-screen Win-OS/2 session: the Windows
+ * 3.x agent runs in there, installed along with this one, and this one leaves
+ * it the channel while such a session is in front (GT_PORT_TURN).
+ *
  *   GTOS2 /install     copy to \OS2 on the boot drive, start with the desktop
  *   GTOS2 /uninstall   stop it and remove it
  *   GTOS2 /quiet       no messages
@@ -54,6 +58,11 @@
 #define POLL_SLOW_MS 50
 #define DRAG_DROP_MS 2000 /* the arrow may stay hidden this long after a drag's button */
 
+#define ASIDE_NO     0
+#define ASIDE_YES    1 /* a full-screen DOS or Win-OS/2 session's agent has the channel */
+#define ASIDE_BACK   2 /* ours again; from here up, waiting for that one to stop */
+#define ASIDE_END    6
+
 static HAB            hab;
 static HMQ            hmq;
 static HWND           hwnd;
@@ -67,6 +76,9 @@ static USHORT         last_y        = 0xffff;
 static ULONG          last_seq;
 static int            have_seq;
 static int            moved;
+static int            turns;      /* the emulator has GT_PORT_TURN */
+static int            aside;      /* ASIDE_* */
+static int            clip_dirty; /* the clipboard changed while aside */
 static volatile int   poll_fast;
 static volatile int   poll_pending;
 static volatile int   stopping;
@@ -284,6 +296,10 @@ guest_clipboard_changed(void)
     ULONG   i;
     ULONG   o = 0;
 
+    if (aside) {
+        clip_dirty = 1;
+        return;
+    }
     if (!opt_clipboard || !(host_features & GT_FEAT_CLIP_OUT))
         return;
     if (!WinOpenClipbrd(hab))
@@ -391,6 +407,9 @@ host_clipboard_changed(void)
 
 /* ---- Pointer ----------------------------------------------------------- */
 
+#define FULL_OTHER 1
+#define FULL_DOS   2 /* DOS, Win-OS/2 perhaps: both may be listed as PROG_VDM */
+
 /* Whether a session has the whole screen, by its entry in the switch list. */
 static int
 session_full_screen(ULONG session)
@@ -421,10 +440,12 @@ session_full_screen(ULONG session)
         last = session;
         switch (list->aswentry[i].swctl.bProgType) {
             case PROG_FULLSCREEN:
+                last_full = FULL_OTHER;
+                break;
             case PROG_VDM:
             case PROG_31_ENH:
             case PROG_31_STD:
-                last_full = 1;
+                last_full = FULL_DOS;
                 break;
         }
     }
@@ -445,19 +466,29 @@ button_down(void)
    foreground session is 1 for all of PM by the book, but newer kernels give
    the windowed session's own number. */
 static int
-pointer_free(int following)
+front_full_screen(ULONG *number)
 {
-    static int   dragging;
-    static ULONG drag_time;
-    ULONG        session = 1;
-    ULONG        now     = 0;
+    ULONG session = 1;
 
     if (DosQuerySysInfo(QSV_FOREGROUND_FS_SESSION, QSV_FOREGROUND_FS_SESSION,
                         &session, sizeof(session)) == NO_ERROR) {
         session &= 0xff; /* ArcaOS sets a bit above the number for full screen */
-        if ((session != 1) && session_full_screen(session))
-            return 0;
+        *number = session;
+        if (session != 1)
+            return session_full_screen(session);
     }
+    return 0;
+}
+
+static int
+pointer_free(int following, int full)
+{
+    static int   dragging;
+    static ULONG drag_time;
+    ULONG        now = 0;
+
+    if (full)
+        return 0;
     if (WinQuerySysValue(HWND_DESKTOP, SV_POINTERLEVEL) == 0) {
         dragging = 0;
         return 1;
@@ -473,11 +504,50 @@ pointer_free(int following)
     return following && dragging && ((now - drag_time) < DRAG_DROP_MS);
 }
 
+/* Whether the channel is the session's agent's now (in a plain DOS session
+   nobody takes it, and the emulator captures the mouse). Its last POLL may be half
+   done when the session leaves the front: it gets a few ticks to end it. */
+static int
+stand_aside(int full, ULONG session)
+{
+    static USHORT turn;
+
+    if (full == FULL_DOS) {
+        if (aside == ASIDE_NO) {
+            put_dword(0);
+            command(GT_CMD_POLL);
+        }
+        if ((aside != ASIDE_YES) || (turn != (GT_TURN_SESSION | session))) {
+            turn = (USHORT) (GT_TURN_SESSION | session);
+            outpw(GT_PORT_TURN, turn);
+        }
+        aside = ASIDE_YES;
+        return 1;
+    }
+    if (aside == ASIDE_NO)
+        return 0;
+    if (aside == ASIDE_YES)
+        outpw(GT_PORT_TURN, GT_TURN_OS2);
+    if (++aside < ASIDE_END)
+        return 1;
+    aside = ASIDE_NO;
+    gt_hello();
+    last_x = last_y = 0xffff;
+    have_seq        = 0;
+    if (clip_dirty) {
+        clip_dirty = 0;
+        guest_clipboard_changed();
+    }
+    return 0;
+}
+
 static void
 poll(void)
 {
     static int following;
-    int        follow = opt_pointer && pointer_free(following);
+    ULONG      session = 1;
+    int        full    = front_full_screen(&session);
+    int        follow  = opt_pointer && pointer_free(following, full);
     ULONG  status;
     ULONG  flags;
     ULONG  seq;
@@ -485,6 +555,10 @@ poll(void)
     USHORT y;
 
     following = follow;
+    if (turns && stand_aside(full, session)) {
+        poll_fast = 0;
+        return;
+    }
     put_dword(follow ? (GT_STATE_POINTER | (moved ? GT_STATE_NUDGE : 0)) : 0);
     moved  = 0;
     status = command(GT_CMD_POLL);
@@ -625,6 +699,143 @@ delete_agent(const char *path)
     }
 }
 
+/* ---- Win-OS/2's agent -------------------------------------------------- */
+
+#define WIN_EXE "GTWIN.EXE"
+
+/* load= in WIN.INI's [windows] gets (or loses) our name. */
+static void
+winos2_load(const char *ini, int add)
+{
+    FILE *f = fopen(ini, "rb");
+    char *old;
+    char *out;
+    char *p;
+    char *o;
+    long  size;
+    int   in_windows = 0;
+    int   done       = 0;
+
+    if (f == NULL)
+        return;
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    old = malloc(size + 1);
+    out = malloc(size + 64);
+    if ((old == NULL) || (out == NULL) || (fread(old, 1, size, f) != (size_t) size)) {
+        fclose(f);
+        free(old);
+        free(out);
+        return;
+    }
+    fclose(f);
+    old[size] = 0;
+
+    for (p = old, o = out; *p;) {
+        char *end = strchr(p, '\n');
+        int   len = (end != NULL) ? (int) (end + 1 - p) : (int) strlen(p);
+
+        if (*p == '[') {
+            in_windows = (strnicmp(p, "[windows]", 9) == 0);
+            memcpy(o, p, len);
+            o += len;
+            /* Without a load= line of its own it gets one here. */
+            if (in_windows && add && !done) {
+                char *q = end;
+
+                while ((q != NULL) && (q[1] != '[') && strnicmp(q + 1, "load=", 5))
+                    q = strchr(q + 1, '\n');
+                if (((q == NULL) || (q[1] == '[')) && (end != NULL)) {
+                    o += sprintf(o, "load=" WIN_EXE "\r\n");
+                    done = 1;
+                }
+            }
+        } else if (in_windows && !done && (strnicmp(p, "load=", 5) == 0)) {
+            char *q     = p + 5;
+            char *stop  = p + len;
+            int   first = 1;
+
+            memcpy(o, p, 5);
+            o += 5;
+            while ((stop > q) && ((stop[-1] == '\n') || (stop[-1] == '\r')))
+                stop--;
+            while (q < stop) {
+                char *word = q;
+                int   n;
+
+                while ((q < stop) && (*q != ' '))
+                    q++;
+                n = (int) (q - word);
+                while ((q < stop) && (*q == ' '))
+                    q++;
+                if (!n || ((n >= 9) && (strnicmp(word + n - 9, WIN_EXE, 9) == 0) &&
+                           ((n == 9) || (word[n - 10] == '\\'))))
+                    continue;
+                if (!first)
+                    *o++ = ' ';
+                memcpy(o, word, n);
+                o += n;
+                first = 0;
+            }
+            if (add)
+                o += sprintf(o, first ? WIN_EXE : " " WIN_EXE);
+            memcpy(o, stop, p + len - stop);
+            o += p + len - stop;
+            done = 1;
+        } else {
+            memcpy(o, p, len);
+            o += len;
+        }
+        p += len;
+    }
+
+    if (done && (((o - out) != size) || memcmp(old, out, size))) {
+        f = fopen(ini, "wb");
+        if (f != NULL) {
+            fwrite(out, 1, o - out, f);
+            fclose(f);
+        }
+    }
+    free(old);
+    free(out);
+}
+
+/* The Windows agent goes in and out with this one, where there is Win-OS/2. */
+static void
+winos2_agent(const char *self)
+{
+    char        from[CCHMAXPATH];
+    char        dest[CCHMAXPATH];
+    char        ini[CCHMAXPATH];
+    char       *name;
+    FILESTATUS3 fs;
+
+    installed_path(dest);
+    sprintf(ini, "%c:\\OS2\\MDOS\\WINOS2\\WIN.INI", dest[0]);
+    sprintf(dest + 3, "OS2\\MDOS\\WINOS2\\" WIN_EXE);
+    if (DosQueryPathInfo((PSZ) ini, FIL_STANDARD, &fs, sizeof(fs)) != NO_ERROR)
+        return;
+    if (self == NULL) {
+        winos2_load(ini, 0);
+        if (DosQueryPathInfo((PSZ) dest, FIL_STANDARD, &fs, sizeof(fs)) == NO_ERROR)
+            delete_agent(dest);
+        return;
+    }
+    strcpy(from, self);
+    name = strrchr(from, '\\');
+    if (name == NULL)
+        return;
+    strcpy(name + 1, WIN_EXE);
+    if (copy_agent(from, dest) != NO_ERROR)
+        return;
+    if (DosQueryPathInfo((PSZ) dest, FIL_STANDARD, &fs, sizeof(fs)) == NO_ERROR) {
+        fs.attrFile &= ~FILE_READONLY;
+        DosSetPathInfo((PSZ) dest, FIL_STANDARD, &fs, sizeof(fs), 0);
+    }
+    winos2_load(ini, 1);
+}
+
 static int
 install(int quiet, const char *self, const char *dest)
 {
@@ -643,6 +854,7 @@ install(int quiet, const char *self, const char *dest)
         fs.attrFile &= ~FILE_READONLY;
         DosSetPathInfo((PSZ) dest, FIL_STANDARD, &fs, sizeof(fs), 0);
     }
+    winos2_agent(self);
     sprintf(setup, "EXENAME=%s;PARAMETERS=/quiet;PROGTYPE=PM;MINIMIZED=YES;OBJECTID=" AGENT_OBJECT, dest);
     if (WinCreateObject("WPProgram", AGENT_TITLE, setup, "<WP_START>", CO_REPLACEIFEXISTS) == NULLHANDLE) {
         if (!quiet)
@@ -687,6 +899,7 @@ uninstall(int quiet, const char *self)
     if (object != NULLHANDLE)
         WinDestroyObject(object);
     PrfWriteProfileData(HINI_USERPROFILE, AGENT_TITLE, NULL, NULL, 0);
+    winos2_agent(NULL);
     installed_path(path);
     if (stricmp(self, path) != 0)
         delete_agent(path);
@@ -926,6 +1139,7 @@ failed(const char *what)
     sprintf(text, "%s failed, error %08lX", what, (ULONG) WinGetLastError(hab));
     host_log(text);
     command(GT_CMD_BYE);
+    outpw(GT_PORT_TURN, GT_TURN_NONE);
     return 1;
 }
 
@@ -946,6 +1160,8 @@ agent(void)
 
     if (!gt_hello())
         return 1;
+    outpw(GT_PORT_TURN, GT_TURN_OS2);
+    turns = (inpw(GT_PORT_TURN) == GT_TURN_OS2); /* not in Beige 0.4.0 and before */
     host_log("OS/2 agent " GT_TOOLS_VERSION_STR " running");
 
     if (!WinRegisterClass(hab, AGENT_CLASS, wnd_proc, CS_CLIPCHILDREN, 0))
@@ -974,7 +1190,9 @@ agent(void)
     WinStopTimer(hab, hwnd, TIMER_CLIP);
     if (WinQueryClipbrdViewer(hab) == hwnd)
         WinSetClipbrdViewer(hab, NULLHANDLE);
-    command(GT_CMD_BYE);
+    if (!aside)
+        command(GT_CMD_BYE);
+    outpw(GT_PORT_TURN, GT_TURN_NONE);
     WinDestroyWindow(hframe);
     DosFreeMem(shared_hwnd);
     return 0;

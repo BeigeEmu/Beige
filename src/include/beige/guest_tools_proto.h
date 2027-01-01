@@ -37,6 +37,16 @@
 #define GT_PORT_DATA      (GT_PORT_BASE + 4)
 #define GT_PORT_COUNT     8
 
+/* Whose turn it is, where OS/2's agent and those inside full-screen Win-OS/2
+   sessions share the channel: a 16-bit register, so that reading or writing it
+   is one instruction. OS/2's agent writes it; one in a session stays away from
+   the other ports unless it names that session. An emulator without it reads
+   FFFFh. */
+#define GT_PORT_TURN      (GT_PORT_BASE + 6)
+#define GT_TURN_NONE      0x0000 /* no OS/2 agent */
+#define GT_TURN_OS2       0x0001 /* OS/2's agent uses the channel */
+#define GT_TURN_SESSION   0x0100 /* + session number: it stands aside for that one's */
+
 #define GT_MAGIC          0x58423638UL /* "86BX" */
 #define GT_PROTO_VERSION  1
 

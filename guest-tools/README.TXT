@@ -44,6 +44,11 @@ Run GTOS2.EXE from this disk and answer Yes to install it: it copies itself
 into the \OS2 directory of the boot drive and adds itself to the Startup
 folder. It runs minimized; open its window to turn mouse integration and the
 shared clipboard on and off. Text only: files are not shared.
+Where there is Win-OS/2, it also copies GTWIN.EXE there and adds it to the
+load= line of its WIN.INI: that one moves the pointer in full-screen Win-OS/2
+sessions. Close Win-OS/2 sessions before installing or uninstalling. This needs
+Beige 0.4.1 or later; with an older one a full-screen session has the mouse to
+itself.
 
     GTOS2 /install, /uninstall, /quiet   as above
 
@@ -63,6 +68,7 @@ Notes
 - Shut OS/2 down normally after installing or uninstalling: it writes the
   Startup folder to disk only then.
 - OS/2 keeps text in the session's code page (850 in most of Europe): the
-  same goes for it. A full-screen session has the mouse to itself.
+  same goes for it. A full-screen DOS or OS/2 session has the mouse to
+  itself.
 - Windows 3.x checks the pointer every 55 ms while it rests and keeps
   checking as fast as it can while it moves.
