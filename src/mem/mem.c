@@ -1055,6 +1055,14 @@ mem_tlb_select(int n)
     mem_xlat_bump(); /* another processor's translations (Phase 4a) */
 }
 
+/* Beige: whether another processor made the running one's TLB stale
+   (mem_tlb_check_stale()). */
+int
+mem_tlb_is_stale(void)
+{
+    return __atomic_load_n(&mem_tlb->stale, __ATOMIC_ACQUIRE);
+}
+
 /* Beige (MTTCG phase 4b): with processors at the same time, an
    invalidation another made (a flush, a page that now holds code) reaches
    the running processor's TLB at its next block, not its next turn: a

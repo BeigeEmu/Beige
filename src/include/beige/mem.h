@@ -565,6 +565,7 @@ extern uint32_t mem_tlb_gen;
 /* mem_xlat_gen (Phase 4a) is in cpu_state (cpu.h). */
 extern void     mem_tlb_leave(void);
 extern void     mem_tlb_check_stale(void);
+extern int      mem_tlb_is_stale(void);
 extern void     mem_atomic_init(void);
 extern void     mem_atomic_begin(void);
 extern int      mem_atomic_end(void);
