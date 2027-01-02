@@ -57,6 +57,11 @@ static DWORD     last_move;
 static int       on_os2;  /* in a Win-OS/2 session */
 static int       greeted; /* HELLO said since our turn began */
 
+/* Shared with the system timer's routine (see system_tick()). */
+static volatile int busy;      /* the channel is in the middle of something */
+static volatile int following; /* the last POLL said that we move the pointer */
+static volatile int quiet;     /* system timer ticks since the last poll() */
+
 /* The clipboard text last exchanged with the host (Unicode). */
 static HGLOBAL   last_mem;
 static WORD      last_chars;
@@ -219,10 +224,101 @@ pointer_confined(void)
     return confined && clip_at_up;
 }
 
+/* While a system-modal box is up ("This will end your Windows session", and
+   Win-OS/2's own), or a program doesn't yield, Windows gives us no time: the
+   emulator would take us for gone and capture the mouse. SYSTEM.DRV's timer
+   still runs then, at interrupt time, so its routine polls once poll() has been
+   quiet for a while. There, only the ports and USER's mouse_event (what a mouse
+   driver calls with its motions) may be used, and SS is not our data segment:
+   no address of a local variable. */
+#define QUIET_TICKS 4 /* of 55 ms; our window's timer polls every tick */
+
+#define ME_MOVE     0x0001
+#define ME_ABSOLUTE 0x8000
+
+typedef WORD(FAR PASCAL *create_system_timer_t)(WORD ms, FARPROC proc);
+typedef WORD(FAR PASCAL *kill_system_timer_t)(WORD id);
+
+/* It takes its arguments in registers. */
+typedef void __far mouse_event_t(WORD flags, WORD x, WORD y, WORD buttons);
+#pragma aux mouse_event_t parm [ax] [bx] [cx] [dx] modify [ax bx cx dx si di es];
+
+static mouse_event_t *mouse_event_proc;
+static WORD           system_timer;
+
+void save_registers(void);
+#pragma aux save_registers = "pusha" "push es" modify exact [];
+void restore_registers(void);
+#pragma aux restore_registers = "pop es" "popa" modify exact [];
+
+static void
+quiet_poll(void)
+{
+    DWORD flags;
+    WORD  x;
+    WORD  y;
+
+    if (quiet < QUIET_TICKS) {
+        quiet++;
+        return;
+    }
+    if (busy || !greeted || !our_turn())
+        return;
+    put_dword(following ? GT_STATE_POINTER : 0);
+    if (command(GT_CMD_POLL) != GT_OK)
+        return; /* poll() says HELLO again */
+    flags = get_dword();
+    x     = get_word();
+    y     = get_word();
+    if (following && (flags & GT_POLL_POINTER) && (flags & GT_POLL_INSIDE) &&
+        ((x != last_x) || (y != last_y))) {
+        last_x = x;
+        last_y = y;
+        mouse_event_proc(ME_MOVE | ME_ABSOLUTE, x, y, 0);
+    }
+}
+
+void FAR PASCAL __export
+system_tick(void)
+{
+    save_registers();
+    quiet_poll();
+    restore_registers();
+}
+
+static void
+start_system_timer(void)
+{
+    HMODULE               sys    = GetModuleHandle("SYSTEM");
+    HMODULE               user   = GetModuleHandle("USER");
+    create_system_timer_t create = (create_system_timer_t) GetProcAddress(sys, MAKEINTRESOURCE(2));
+    FARPROC               proc;
+
+    mouse_event_proc = (mouse_event_t *) GetProcAddress(user, MAKEINTRESOURCE(299));
+    proc             = MakeProcInstance((FARPROC) system_tick, hinst);
+    if ((create == NULL) || (mouse_event_proc == NULL) || (proc == NULL))
+        return;
+    /* What runs at interrupt time must not be paged out. */
+    GlobalPageLock((HGLOBAL) HIWORD((DWORD) (FARPROC) system_tick));
+    GlobalPageLock((HGLOBAL) HIWORD((DWORD) (void FAR *) &quiet));
+    GlobalPageLock((HGLOBAL) HIWORD((DWORD) proc));
+    system_timer = create(55, proc);
+}
+
+static void
+stop_system_timer(void)
+{
+    kill_system_timer_t kill_timer = (kill_system_timer_t) GetProcAddress(GetModuleHandle("SYSTEM"), MAKEINTRESOURCE(3));
+
+    if ((system_timer != 0) && (kill_timer != NULL))
+        kill_timer(system_timer);
+    system_timer = 0;
+}
+
 /* One POLL; returns non-zero while the host pointer is over the display
    and integration is on, i.e. while it is worth polling quickly. */
 static int
-poll(void)
+poll_now(void)
 {
     DWORD state;
     DWORD flags;
@@ -242,7 +338,8 @@ poll(void)
             ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
     }
 
-    state = follow ? GT_STATE_POINTER : 0;
+    following = follow;
+    state     = follow ? GT_STATE_POINTER : 0;
     put_dword(state);
     status = command(GT_CMD_POLL);
     if (status == GT_ERR_NO_AGENT) {
@@ -279,6 +376,18 @@ poll(void)
         last_move = GetTickCount();
     }
     return 1;
+}
+
+static int
+poll(void)
+{
+    int ret;
+
+    busy++;
+    ret   = poll_now();
+    quiet = 0;
+    busy--;
+    return ret;
 }
 
 /* ---- Clipboard --------------------------------------------------------- */
@@ -595,7 +704,9 @@ wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
 
         case WM_DRAWCLIPBOARD:
+            busy++;
             guest_clipboard_changed();
+            busy--;
             if (next_viewer != NULL)
                 SendMessage(next_viewer, msg, wp, lp);
             return 0;
@@ -608,7 +719,9 @@ wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
 
         case WM_HOST_CLIP:
+            busy++;
             host_clipboard_changed();
+            busy--;
             return 0;
 
         case WM_SYSCOMMAND:
@@ -630,12 +743,16 @@ wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
 
         case WM_ENDSESSION:
-            if (wp && our_turn())
-                command(GT_CMD_BYE);
+            if (wp) {
+                stop_system_timer();
+                if (our_turn())
+                    command(GT_CMD_BYE);
+            }
             return 0;
 
         case WM_DESTROY:
             KillTimer(wnd, 1);
+            stop_system_timer();
             ChangeClipboardChain(wnd, next_viewer);
             if (our_turn())
                 command(GT_CMD_BYE);
@@ -746,6 +863,8 @@ WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     check_menu();
     if (greeted) /* else once its turn comes */
         ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+
+    start_system_timer();
 
     /* Windows 3.x timers tick every 55 ms: while the host pointer moves over
        the display, poll from the message loop instead (other programs still
