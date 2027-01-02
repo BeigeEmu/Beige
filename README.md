@@ -53,16 +53,15 @@ What each release added is on the [What's new](https://beigeemu.github.io/whats-
 Getting Beige
 -------------
 
-Builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases): Windows x64, with Linux and macOS builds to follow. The Windows build is static: one `Beige.exe`, no DLLs.
+Builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases): Windows x64, Linux x86_64 (AppImage), macOS arm64 and Haiku x86_64. The Windows build is static: one `Beige.exe`, no DLLs.
 
 The ROMs are not included: get [the Beige ROM set](https://github.com/BeigeEmu/Beige-romset) and put it in a folder named `roms` next to the program.
 
 Building Beige
 --------------
 
-Beige builds with CMake and Ninja, a C/C++ compiler with C++20, and Qt 6. A few parts are optional and simply left out when their library is missing:
+Beige builds with CMake and Ninja, a C/C++ compiler with C++20, Qt 6 and the Vulkan headers. Vulkan itself is only used when the program runs, to draw 3D on the host's GPU. A few parts are optional and simply left out when their library is missing:
 - **FFmpeg:** TV channels from video files, streams and capture devices.
-- **Vulkan:** drawing 3D on the host's GPU.
 - **libusb:** passing host USB devices through to the guest.
 
 ### Windows
@@ -70,7 +69,7 @@ Beige builds with CMake and Ninja, a C/C++ compiler with C++20, and Qt 6. A few 
 Install [MSYS2](https://www.msys2.org/), open its **UCRT64** shell and install the tools and libraries:
 
 ```sh
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,qt6-static,qt6-tools,sdl3,rtmidi,openal,fluidsynth,libslirp,libserialport,libsndfile,libarchive,libpng,libtiff,libwebp,freetype,zlib,zstd,libusb,vulkan-headers,vulkan-loader,shaderc}
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,qt6-static,qt6-tools,sdl3,rtmidi,openal,fluidsynth,libslirp,libserialport,libsndfile,libarchive,libpng,libtiff,libwebp,freetype,zlib,zstd,libusb,vulkan-headers,vulkan-loader}
 ```
 
 Then, in that shell, build a static `Beige.exe`:
@@ -82,7 +81,15 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTATIC_BUILD=ON -DVINP
 cmake --build build
 ```
 
-The program is `build/src/Beige.exe`. To build it with FFmpeg, build a minimal static FFmpeg with `tools/build-ffmpeg-min.sh` and configure with `-DFFMPEG_ROOT=<its folder>` instead of `-DVINPUT_FFMPEG=OFF`. MSYS2's own FFmpeg package can't be linked statically.
+The program is `build/src/Beige.exe`. MSYS2's own FFmpeg package can't be linked statically, so to build with FFmpeg, first build a minimal static one from its source, in the same `Beige` folder:
+
+```sh
+pacman -S --needed make diffutils mingw-w64-ucrt-x86_64-nasm
+curl -L -o ../ffmpeg-9.0.1.tar.xz https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz
+bash tools/build-ffmpeg-min.sh ../ffmpeg-9.0.1.tar.xz ~/ffmpeg-min
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTATIC_BUILD=ON -DVINPUT_FFMPEG=ON -DFFMPEG_ROOT="$(cygpath -m ~/ffmpeg-min)"
+cmake --build build
+```
 
 ### macOS
 
@@ -111,7 +118,7 @@ sudo apt install build-essential cmake ninja-build pkg-config git \
   qt6-base-dev qt6-base-private-dev qt6-tools-dev libqt6opengl6-dev libxkbcommon-x11-dev \
   libsdl3-dev librtmidi-dev libopenal-dev libfluidsynth-dev libslirp-dev libserialport-dev \
   libsndfile1-dev libarchive-dev libfreetype-dev libpng-dev libzstd-dev libevdev-dev \
-  libusb-1.0-0-dev libvulkan-dev glslc
+  libusb-1.0-0-dev libvulkan-dev
 git clone https://github.com/BeigeEmu/Beige.git
 cd Beige
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
